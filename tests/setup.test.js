@@ -36,7 +36,7 @@ test("README: every file it points to exists", () => {
 
 test("OpenCode's plugin passes on what the read tool read, in both versions", async t => {
   const home = folder(), log = join(home, "log"), mod = join(home, ".config/herdr-app/mods/showcase");
-  write(join(mod, "on-read.sh"), `cat >> '${log}'; echo >> '${log}'\n`);
+  write(join(mod, "on-read.sh"), `line=$(cat); printf '%s\\n' "$line" >> '${log}'\n`);
   write(join(home, "package.json"), '{"type":"module"}');
   const saved = { HOME: process.env.HOME, HC_TERMINAL_ID: process.env.HC_TERMINAL_ID };
   t.after(() => { for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
