@@ -14,6 +14,7 @@
 #   media.sh play  <src> <from-seconds> <marker>  starts playing, prints the pid
 #   media.sh stop  <pid> [marker]             stops a player started by "play"; creating the marker
 #                                             stops every player that was given it, even a later one
+#   media.sh hush                            stops every player
 #   media.sh inbox <file> <pane>              notes the pane in <file>.pane; the file's mtime, then its lines
 #   media.sh sweep <dir>...                   makes the folders, deletes files in them older than two days
 here=$(cd "$(dirname "$0")" && pwd)
@@ -161,6 +162,10 @@ stop)
   case "$(ps -o command= -p "$2" 2>/dev/null)" in *"$here/player.js"*) kill "$2" ;; esac
   exit 0
   ;;
+hush)
+  pkill -f "$here/player.js"
+  exit 0
+  ;;
 inbox)
   if [ -n "$3" ] && [ "$3" != "$(cat "$2.pane" 2>/dev/null)" ]; then printf %s "$3" >"$2.pane"; fi
   [ -e "$2" ] || exit 0
@@ -172,5 +177,5 @@ sweep)
   mkdir -p "$@" && find "$@" -type f -mtime +2 -delete 2>/dev/null
   exit 0
   ;;
-*) echo "usage: media.sh root|scan|thumb|full|look|page|text|wave|play|stop|inbox|sweep" >&2; exit 2 ;;
+*) echo "usage: media.sh root|scan|thumb|full|look|page|text|wave|play|stop|hush|inbox|sweep" >&2; exit 2 ;;
 esac

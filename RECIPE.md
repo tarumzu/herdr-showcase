@@ -54,7 +54,8 @@ can't be previewed.
   scrolls when larger than its space. A video opens in the default app. The waveform seeks.
 - **Keys:** up/down or k/j step through the list. Space plays or pauses a sound, opens a video, or
   switches between fitted and actual size. Left/right move 5 seconds in a sound or one page in a PDF.
-- **Dragging:** a dropped file is shown. Rows can be dragged out as file paths.
+- **Filters:** choosing one moves the preview to a file of that kind, unless a sound is playing.
+- **Dragging:** a file dropped from another app is shown. Rows can be dragged out as file paths.
 - **Closing** the pane or quitting Herdr stops the sound, even right after play was pressed.
 - **From an agent:** `show.sh <file>...` shows the first file and lists the rest. It uses the pane in
   that terminal's tab, or splits one off to the right, and leaves the keyboard and the shown tab alone.
@@ -96,6 +97,10 @@ One mod, `mods/showcase/`. No layout and no shipped mods.
   container without an error: play ogg and opus from a WAV copy made by `afconvert`.
 - A player takes about 250ms to be heard, and its pid arrives after that. A pane closed in between
   would leave it playing, so give each view a marker file that its players watch.
+- Saving a mod's file reloads it without calling `close()`, so the first copy of a new version stops
+  the players that the old one left.
+- Text can be selected only if no `on_mouse_down` above it stops the event. It then has the keyboard,
+  which is lost when another file replaces it: focus the view again, if its pane is the focused one.
 - Start `watchFolder` before the scan, or a file made in between is missed. Never walk a home folder
   or a whole disk: scan only its top level every 5 seconds, without watching.
 - Leave source code out of the list. Every edit would be the newest file.

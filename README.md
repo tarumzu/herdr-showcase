@@ -51,7 +51,7 @@ While **Latest** is on, the preview moves to each new file. Choosing a file your
 | `Space` | Play or pause a sound, open a video, or switch a picture between fitted and actual size |
 | `←` `→` | Back or forward 5 seconds in a sound, or one page in a PDF |
 
-You can drop a file on Showcase to see it, and drag one from the list into a terminal.
+You can drop a file from Finder on Showcase to see it, and drag one from the list into a terminal.
 
 ## Let agents show you things
 

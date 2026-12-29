@@ -47,6 +47,7 @@ const WORDS = {
   },
 };
 let words = WORDS.en;
+let fresh = true; // no copy of this version of the mod has started yet
 
 const typeOf = path => /\.([^./]+)$/.exec(path)?.[1].toLowerCase() ?? "";
 const kindOf = path => KINDS.find(k => k.types.split(" ").includes(typeOf(path)))?.id ?? null;
@@ -115,7 +116,10 @@ export default class Showcase extends View {
       this.worded = true;
       cx.notify();
     });
+    const reloaded = fresh;
+    fresh = false;
     cx.spawn(async cx => {
+      if (reloaded) await media("hush").catch(() => null); // a reload doesn't call close()
       await media("sweep", `${appHome()}/${CACHE}`, `${appHome()}/${OPEN}`).catch(() => null);
       this.inboxLoop(cx, Boolean(p.overlay));
     });
@@ -191,7 +195,7 @@ export default class Showcase extends View {
   // Shows what should be shown now. Never takes a sound away while it plays.
   settle(cx) {
     const now = this.current(), top = this.latest();
-    if (top && !this.sound.playing && (!now || (this.follow && now.path !== top.path))) this.select(top, cx, false);
+    if (top && !this.sound.playing && (!now || !this.passes(now) || (this.follow && now.path !== top.path))) this.select(top, cx, false);
     else if (now && this.shown?.key !== keyOf(now)) this.show(now, cx); // rewritten on disk
   }
 
@@ -298,11 +302,12 @@ export default class Showcase extends View {
     const listed = new Set(this.items.map(i => i.path));
     return [...this.extra.filter(e => !listed.has(e.path)), ...this.items];
   }
-  visible() { return this.all().filter(i => this.filter === "all" || i.kind === this.filter); }
+  passes(item) { return this.filter === "all" || item.kind === this.filter; }
+  visible() { return this.all().filter(i => this.passes(i)); }
   reveal() { const at = this.visible().findIndex(i => i.path === this.selected); if (at >= 0) this.listScroll.scroll_to_item(at); }
   latest() {
-    const top = this.items.find(i => this.filter === "all" || i.kind === this.filter);
-    const given = this.given && (!top || top.mtime <= this.given.at) ? this.all().find(i => i.path === this.given.path) : null;
+    const top = this.items.find(i => this.passes(i));
+    const given = this.given && (!top || top.mtime <= this.given.at) ? this.visible().find(i => i.path === this.given.path) : null;
     return given ?? top ?? null;
   }
   current() { return this.all().find(i => i.path === this.selected) ?? null; }
@@ -310,6 +315,10 @@ export default class Showcase extends View {
   select(item, cx, byHand = true) {
     if (byHand) this.follow = false;
     if (this.selected !== item.path) this.actual = false;
+    if (this.inText && this.selected !== item.path) { // the text goes away, and the keyboard with it
+      this.inText = false;
+      if (props()?.overlay || focused()?.pane === this.pane) this.handle.focus();
+    }
     this.selected = item.path;
     this.show(item, cx);
   }
@@ -511,7 +520,7 @@ export default class Showcase extends View {
   text(shown, t) {
     return v_flex().size_full().min_h(0)
       .child(div().id("preview-text").flex_1().min_h(0).overflow_hidden()
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()) // keep the keyboard on the text, to copy
+        .on_mouse_down("left", () => { this.pressed = "text"; }) // comes before the one in render()
         .child(TextView.markdown(`text-${shown.key}`, shown.text).raw_html(false).selectable(true).scrollable(true)))
       .when(shown.cut, el => el.child(div().flex_none().pt(6).text_size(11).text_color(t.dim).child(words.cut)));
   }
@@ -615,7 +624,11 @@ export default class Showcase extends View {
     const box = { width: size.width - 24, height: size.height - HEADER - DETAILS - rows - 24 };
     return v_flex().id("showcase").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13).opacity(this.worded ? 1 : 0)
       .track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
-      .on_mouse_down("left", () => this.handle.focus())
+      .on_mouse_down("left", () => {
+        this.inText = this.pressed === "text"; // the text keeps the keyboard, to copy from it
+        this.pressed = null;
+        if (!this.inText) this.handle.focus();
+      })
       .on_drop((e, cx) => cx.spawn(async cx => { for (const path of e.paths) await this.open(path, cx); }))
       .on_size_change((s, cx) => {
         const zoom = Number(settings()?.zoom) || 1;
