@@ -1,0 +1,30 @@
+#!/bin/sh
+# Stands in for macOS's open in Herdr's terminals: pictures, sounds, videos and documents that an
+# agent opens are shown in Showcase instead. Everything else goes to the real one: what a person
+# opens, links, folders, web pages and any call with an option (open -a, open -R).
+# It works by coming before /usr/bin in PATH, which the shell's startup file sees to:
+#   [ -n "$HC_TERMINAL_ID" ] && PATH="$HOME/.config/herdr-app/mods/showcase/bin:$PATH"
+
+# Showcase can show all of them. The types are those in main.js, but for HTML, which needs a browser.
+ours() {
+  [ -n "$HC_TERMINAL_ID" ] && [ $# -gt 0 ] || return 1
+  # An agent reads what a command prints; a person has it on screen.
+  [ -n "$CLAUDECODE" ] || [ ! -t 1 ] || return 1
+  for file; do
+    case "$file" in -*) return 1 ;; esac
+    [ -f "$file" ] || return 1
+    case "$(printf %s "${file##*.}" | tr '[:upper:]' '[:lower:]')" in
+    png | jpg | jpeg | gif | webp | svg | bmp | tif | tiff | heic | avif) ;;
+    mp3 | wav | m4a | aac | aif | aiff | flac | caf | ogg | opus) ;;
+    mp4 | mov | m4v | webm) ;;
+    pdf | md | markdown | txt | csv | tsv | docx | xlsx | pptx | rtf) ;;
+    *) return 1 ;;
+    esac
+  done
+}
+
+if ours "$@"; then
+  sh "$(dirname "$0")/../show.sh" "$@" && exit
+  echo "Showcase couldn't show it; opening it in the default app" >&2
+fi
+exec /usr/bin/open "$@"

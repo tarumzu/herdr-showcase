@@ -1,0 +1,607 @@
+// Pictures, sounds, videos and documents in the focused terminal's project, newest first, with a
+// preview and a sound player.
+//
+// image() only reads files inside Herdr's own folder and doesn't follow links, so what is shown is
+// copied to data/showcase/cache first. Mods have no sound element: player.js plays through macOS.
+import { View, div, svg, image } from "gpui-kit";
+import { v_flex, h_flex, ScrollHandle, TextView } from "gpui-base";
+import { appHome, checking, closeOverlay, exec, focused, home, nextCommand, notify, panes, props, run, settings, spaces, theme, watchFolder, window } from "herdr";
+
+// What is listed. Source code and settings are left out: every edit would come up as the newest.
+const KINDS = [
+  { id: "image", label: "画像", types: "png jpg jpeg gif webp svg bmp tif tiff heic avif" },
+  { id: "sound", label: "音声", types: "mp3 wav m4a aac aif aiff flac caf ogg opus" },
+  { id: "video", label: "動画", types: "mp4 mov m4v webm" },
+  { id: "doc", label: "文書", types: "pdf md markdown txt csv tsv html htm docx xlsx pptx rtf" },
+];
+const OGG = /\.(ogg|opus)$/i, MARKDOWN = /\.(md|markdown)$/i, PLAIN = /\.(txt|csv|tsv)$/i, PDF = /\.pdf$/i;
+const CACHE = "data/showcase/cache";
+const OPEN = "data/showcase/open"; // see inboxLoop
+const BARS = 72;
+const HEADER = 40, DETAILS = 44, ROW = 48, PAGER = 32;
+const PLAYER_START = 250; // ms from asking for a player until it is heard
+
+const typeOf = path => /\.([^./]+)$/.exec(path)?.[1].toLowerCase() ?? "";
+const kindOf = path => KINDS.find(k => k.types.split(" ").includes(typeOf(path)))?.id ?? null;
+// How a document is drawn: its text, its pages, or the one picture Quick Look makes of it.
+const drawnAs = path => PDF.test(path) ? "pages" : MARKDOWN.test(path) || PLAIN.test(path) || !kindOf(path) ? "text" : "look";
+const baseName = path => path.split("/").pop();
+const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
+const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const bytes = n => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+const hash = text => { let h = 5381; for (const c of text) h = ((h * 33) ^ c.codePointAt(0)) >>> 0; return h.toString(36); };
+const keyOf = item => `${hash(item.path)}-${item.mtime}-${item.size}`;
+// Plain text as a Markdown code block, with a fence longer than any in the text.
+const fenced = text => {
+  const fence = "`".repeat(Math.max(3, ...(text.match(/`+/g) ?? []).map(run => run.length + 1)));
+  return `${fence}\n${text}\n${fence}`;
+};
+
+function ago(mtime) {
+  const s = Math.max(0, Date.now() / 1000 - mtime);
+  if (s < 60) return "たった今";
+  if (s < 3600) return `${Math.floor(s / 60)}分前`;
+  if (s < 86400) return `${Math.floor(s / 3600)}時間前`;
+  return `${Math.floor(s / 86400)}日前`;
+}
+
+async function media(...args) {
+  const r = await exec("sh", [`${appHome()}/mods/showcase/media.sh`, ...args.map(String)], { timeout: 60000 });
+  if (r.code !== 0) throw new Error(r.stderr.trim() || "failed");
+  return r.stdout;
+}
+
+// The folder of the focused terminal. While the keyboard is in a pane without one (this mod, right
+// after it opens), the terminal used last in this tab, else the tab's first.
+function place(last) {
+  const f = focused();
+  const here = panes().filter(p => p.tab === f?.tab && p.terminal && p.cwd);
+  const pane = here.find(p => p.pane === f?.pane) ?? here.find(p => p.pane === last) ?? here[0];
+  const space = spaces().find(s => s.active);
+  const cwd = (!f?.pane && f?.cwd) || pane?.cwd || space?.folder; // no pane: a layout's own terminal
+  return cwd ? { cwd, machine: space?.machine ?? null, pane: pane?.pane ?? null } : null;
+}
+
+export default class Showcase extends View {
+  init(_props, cx) {
+    const p = props() ?? {};
+    this.handle = cx.focus_handle();
+    this.listScroll = ScrollHandle.new();
+    this.items = [];      // { path, mtime, size, kind }
+    this.extra = [];      // from outside the list: links, drops, commands, agents
+    this.given = null;    // what an agent asked to show: { path, at }, the latest until a newer file
+    this.thumbs = {};     // key -> cached file, or false when it can't be drawn
+    this.filter = "all";
+    this.follow = !p.file; // show whatever was made last
+    this.from = p.from;    // the terminal pane an agent opened this beside
+    this.selected = null;
+    this.shown = null;    // what the preview holds: { key, status, ... }
+    this.actual = false;  // picture at 100% instead of fitted
+    this.sound = { pid: null, from: 0, startedAt: 0, playing: false, turn: 0 };
+    this.closed = `${appHome()}/${CACHE}/${hash(`${Date.now()} ${Math.random()}`)}.closed`; // see close()
+    this.status = "loading";
+    if (checking()) return;
+    cx.spawn(async cx => {
+      await media("sweep", `${appHome()}/${CACHE}`, `${appHome()}/${OPEN}`).catch(() => null);
+      this.inboxLoop(cx, Boolean(p.overlay));
+    });
+    cx.spawn(async cx => {
+      for (;;) { this.command(await nextCommand(), cx); cx.notify(); }
+    });
+    if (p.file) cx.spawn(async cx => { await this.open(p.file, cx); });
+    if (p.overlay) this.handle.focus();
+    this.watchLoop(cx);
+    // Only the clock and playhead need this; it does nothing while no sound plays.
+    cx.timer.every(250, cx => this.tick(cx));
+  }
+
+  async close() {
+    this.watch?.cancel();
+    this.boxWatch?.cancel();
+    // The marker also stops a player that was asked for but hasn't said its pid yet.
+    if (this.sound.turn) await media("stop", this.sound.pid ?? 0, this.closed).catch(() => null);
+  }
+
+  // ---- finding files
+
+  moveTo(where, cx) {
+    this.where = where;
+    this.root = null;
+    this.items = [];
+    this.status = where.machine ? "remote" : "loading";
+    this.watch?.cancel();
+    if (where.machine) return;
+    cx.spawn(async cx => {
+      try {
+        const [root, mode] = (await media("root", where.cwd)).split("\n");
+        if (this.where !== where) return;
+        this.root = root;
+        this.mode = mode;
+        await this.scan(cx);
+      } catch (error) {
+        if (this.where === where) { this.status = "error"; this.error = String(error?.message ?? error); cx.notify(); }
+      }
+    });
+  }
+
+  async scan(cx) {
+    const root = this.root;
+    if (!root) return;
+    const out = await media("scan", root, this.mode, `${appHome()}/data`, ...KINDS.map(k => k.types.replaceAll(" ", ",")));
+    await this.recheck();
+    if (this.root !== root) return;
+    const first = !this.items.length;
+    this.items = out.split("\n").filter(Boolean).map(line => {
+      const [mtime, size, ...path] = line.split("\t");
+      return { path: path.join("\t"), mtime: Number(mtime), size: Number(size), kind: kindOf(path.join("\t")) };
+    });
+    this.status = "ready";
+    this.settle(cx);
+    if (first) this.reveal();
+    this.drawThumbs(cx);
+    cx.notify();
+  }
+
+  // Files from outside the list aren't watched: see which still exist, and as what.
+  async recheck() {
+    if (!this.extra.length) return;
+    const r = await exec("stat", ["-f", "%m\t%z\t%N", ...this.extra.map(e => e.path)]).catch(() => null);
+    if (!r) return;
+    const found = new Map(r.stdout.split("\n").filter(Boolean).map(line => {
+      const [mtime, size, ...path] = line.split("\t");
+      return [path.join("\t"), { mtime: Number(mtime), size: Number(size) }];
+    }));
+    this.extra = this.extra.filter(e => found.has(e.path)).map(e => ({ ...e, ...found.get(e.path) }));
+  }
+
+  // Shows what should be shown now. Never takes a sound away while it plays.
+  settle(cx) {
+    const now = this.current(), top = this.latest();
+    if (top && !this.sound.playing && (!now || (this.follow && now.path !== top.path))) this.select(top, cx, false);
+    else if (now && this.shown?.key !== keyOf(now)) this.show(now, cx); // rewritten on disk
+  }
+
+  watchLoop(cx) {
+    cx.spawn(async cx => {
+      let due = false;
+      for (;;) {
+        if (!this.root) { await cx.sleep(300); continue; }
+        if (this.mode === "shallow") { // a home folder or disk is too big to watch
+          await cx.sleep(5000);
+          if (window()?.visible) await this.scan(cx).catch(() => null);
+          continue;
+        }
+        const root = this.root, cache = `${appHome()}/data/`;
+        try {
+          const watch = this.watch = watchFolder(root); // before the scan, so nothing falls between
+          if (due) {
+            await cx.sleep(300); // let the file finish
+            await this.scan(cx);
+          }
+          const paths = await watch;
+          due = this.root === root && paths.some(p => p === root || (kindOf(p) && !p.startsWith(cache)));
+        } catch {
+          await cx.sleep(5000);
+          await this.scan(cx).catch(() => null);
+        }
+      }
+    });
+  }
+
+  // The other end of show.sh, for agents: it writes the files to show to data/showcase/open/<tab>.
+  // <tab>.pane next to it says which pane shows them, so show.sh doesn't open another.
+  inboxLoop(cx, overlay) {
+    cx.spawn(async cx => {
+      let last = null;
+      for (;;) {
+        if (!this.box) { await cx.sleep(300); continue; }
+        const { box, pane } = this;
+        try {
+          const watch = this.boxWatch = watchFolder(`${appHome()}/${OPEN}`);
+          const [at, ...paths] = (await media("inbox", box, pane ?? "")).split("\n").filter(Boolean);
+          const note = [box, at, ...paths].join("\n");
+          // A dialog was opened for something else: only what comes in after that is for it.
+          if (paths.length && note !== last && !(overlay && last === null)) await this.give(paths, Number(at), cx);
+          last = note;
+          if (this.box === box && this.pane === pane) await Promise.race([watch, cx.sleep(30000)]);
+          watch.cancel();
+        } catch { await cx.sleep(3000); }
+      }
+    });
+  }
+
+  async give(paths, at, cx) {
+    this.extra = [...paths.map(path => ({ path, kind: kindOf(path) ?? "doc" })), ...this.extra.filter(e => !paths.includes(e.path))].slice(0, 20);
+    await this.recheck();
+    const first = paths.find(path => this.extra.some(e => e.path === path));
+    if (!first) return;
+    this.given = { path: first, at };
+    this.follow = true;
+    this.filter = "all";
+    this.settle(cx);
+    this.reveal();
+    this.drawThumbs(cx);
+    cx.notify();
+  }
+
+  drawThumbs(cx) {
+    if (this.drawing) { this.drawAgain = true; return; }
+    this.drawing = true;
+    cx.spawn(async cx => {
+      try {
+        do {
+          this.drawAgain = false;
+          for (const item of this.all()) {
+            const key = keyOf(item);
+            if (item.kind === "sound" || (item.kind === "doc" && drawnAs(item.path) === "text") || this.thumbs[key] !== undefined) continue;
+            const file = `${CACHE}/${key}.thumb.png`;
+            this.thumbs[key] = await media(item.kind === "image" ? "thumb" : "look", item.path, `${appHome()}/${file}`, 160).then(() => file, () => false);
+            cx.notify();
+          }
+        } while (this.drawAgain);
+      } finally { this.drawing = false; }
+    });
+  }
+
+  // Opens one file from anywhere: a clicked link, a drop, `herdr-app do showcase.open:<path>`.
+  async open(path, cx) {
+    if (path.startsWith("~/")) path = `${home()}${path.slice(1)}`;
+    const r = await exec("stat", ["-f", "%m %z", path]);
+    if (r.code !== 0) { notify({ title: "Showcase", body: `ファイルが見つかりません: ${path}`, level: "error" }); return; }
+    const [mtime, size] = r.stdout.trim().split(" ").map(Number);
+    const item = { path, mtime, size, kind: kindOf(path) ?? "doc" };
+    this.extra = [item, ...this.extra.filter(e => e.path !== path)].slice(0, 20);
+    this.filter = "all";
+    this.select(item, cx);
+    this.reveal();
+    this.drawThumbs(cx);
+    cx.notify();
+  }
+
+  // ---- choosing
+
+  all() {
+    const listed = new Set(this.items.map(i => i.path));
+    return [...this.extra.filter(e => !listed.has(e.path)), ...this.items];
+  }
+  visible() { return this.all().filter(i => this.filter === "all" || i.kind === this.filter); }
+  reveal() { const at = this.visible().findIndex(i => i.path === this.selected); if (at >= 0) this.listScroll.scroll_to_item(at); }
+  latest() {
+    const top = this.items.find(i => this.filter === "all" || i.kind === this.filter);
+    const given = this.given && (!top || top.mtime <= this.given.at) ? this.all().find(i => i.path === this.given.path) : null;
+    return given ?? top ?? null;
+  }
+  current() { return this.all().find(i => i.path === this.selected) ?? null; }
+
+  select(item, cx, byHand = true) {
+    if (byHand) this.follow = false;
+    if (this.selected !== item.path) this.actual = false;
+    this.selected = item.path;
+    this.show(item, cx);
+  }
+
+  step(by, cx) {
+    const list = this.visible();
+    if (!list.length) return;
+    const at = list.findIndex(i => i.path === this.selected);
+    const next = clamp(at < 0 ? 0 : at + by, 0, list.length - 1);
+    this.select(list[next], cx);
+    this.listScroll.scroll_to_item(next);
+  }
+
+  show(item, cx) {
+    const key = keyOf(item);
+    if (this.shown?.key === key) return;
+    this.stop(cx);
+    this.sound.from = 0;
+    const shown = this.shown = { key, status: "loading" };
+    cx.spawn(async cx => {
+      try {
+        Object.assign(shown, await this.load(item, key), { status: "ready" });
+      } catch { shown.status = "error"; }
+      cx.notify();
+    });
+  }
+
+  async load(item, key) {
+    const out = `${CACHE}/${key}`;
+    if (item.kind === "image") {
+      const [, file, w, h] = (await media("full", item.path, `${appHome()}/${out}`)).trim().match(/^(.*) (\d+) (\d+)$/);
+      return { file: `${CACHE}/${file}`, w: Number(w), h: Number(h) };
+    }
+    if (item.kind === "sound") {
+      // macOS decodes Ogg but its player won't play it, so that plays from a WAV copy.
+      const copy = OGG.test(item.path) ? `${appHome()}/${out}.wav` : null;
+      const [seconds, peaks = ""] = (await media("wave", item.path, BARS, copy ?? "")).split("\n");
+      return { play: copy ?? item.path, duration: Number(seconds), peaks: peaks.trim().split(" ").filter(Boolean).map(Number) };
+    }
+    const look = async () => {
+      const [w, h, seconds] = (await media("look", item.path, `${appHome()}/${out}.png`, 1600)).trim().split(" ").map(Number);
+      return { file: `${out}.png`, w, h, duration: seconds };
+    };
+    if (item.kind === "video") return look();
+    const how = drawnAs(item.path);
+    if (how === "pages") return this.loadPage(item, key, 1);
+    if (how === "look") return { ...await look(), paper: true, firstOnly: !/\.html?$/i.test(item.path) };
+    try {
+      const text = await media("text", item.path);
+      const at = text.indexOf("\n"), body = text.slice(at + 1).trimEnd();
+      return { text: MARKDOWN.test(item.path) ? body : fenced(body), cut: text.slice(0, at) === "cut" };
+    } catch (error) {
+      if (kindOf(item.path)) throw error;
+      return look(); // some other kind of file, opened by hand
+    }
+  }
+
+  async loadPage(item, key, n) {
+    const file = `${CACHE}/${key}.p${n}.png`;
+    const [w, h, page, pages] = (await media("page", item.path, `${appHome()}/${file}`, n)).trim().split(" ").map(Number);
+    return { file, w, h, page, pages, paper: true };
+  }
+
+  turnPage(by, cx) {
+    const shown = this.shown, item = this.current();
+    const n = clamp((shown.want ?? shown.page) + by, 1, shown.pages);
+    if (n === (shown.want ?? shown.page)) return;
+    shown.want = n;
+    cx.spawn(async cx => {
+      const next = await this.loadPage(item, shown.key, n).catch(() => null);
+      if (shown.want !== n) return; // turned again meanwhile
+      if (next) Object.assign(shown, next);
+      cx.notify();
+    });
+  }
+
+  // ---- sound
+
+  position() {
+    const s = this.sound, end = this.shown?.duration ?? 0;
+    return clamp(s.playing ? s.from + Math.max(0, Date.now() - s.startedAt) / 1000 : s.from, 0, end);
+  }
+
+  play(cx, from = this.position()) {
+    const item = this.current();
+    if (item?.kind !== "sound" || this.shown?.status !== "ready") return;
+    this.stop(cx);
+    const s = this.sound, turn = ++s.turn, file = this.shown.play;
+    if (from >= this.shown.duration - 0.05) from = 0;
+    Object.assign(s, { from, playing: true, startedAt: Date.now() + PLAYER_START });
+    cx.spawn(async cx => {
+      try {
+        const pid = (await media("play", file, from, this.closed)).trim();
+        if (s.turn !== turn) { await media("stop", pid); return; } // stopped or moved meanwhile
+        s.pid = pid;
+      } catch {
+        if (s.turn === turn) s.playing = false;
+        notify({ title: "Showcase", body: "再生できませんでした", level: "error" });
+        cx.notify();
+      }
+    });
+  }
+
+  stop(cx) {
+    const s = this.sound, pid = s.pid;
+    s.from = this.position();
+    s.playing = false;
+    s.pid = null;
+    s.turn++;
+    if (pid) cx.spawn(async () => { await media("stop", pid).catch(() => null); });
+  }
+
+  toggle(cx) { if (this.sound.playing) this.stop(cx); else this.play(cx); }
+
+  seek(to, cx) {
+    to = clamp(to, 0, this.shown?.duration ?? 0);
+    if (this.sound.playing) this.play(cx, to);
+    else this.sound.from = to;
+  }
+
+  tick(cx) {
+    if (!this.sound.playing) return;
+    if (this.position() >= this.shown.duration) {
+      Object.assign(this.sound, { playing: false, pid: null, from: 0 });
+      this.settle(cx);
+      cx.notify();
+    } else if (window()?.visible) cx.notify();
+  }
+
+  // ---- input
+
+  command(c, cx) {
+    if (c === "focus") this.handle.focus();
+    else if (c === "wake") return; // show.sh asks whether a copy is on screen
+    else if (c === "next") this.step(1, cx);
+    else if (c === "prev") this.step(-1, cx);
+    else if (c === "play") this.toggle(cx);
+    else if (c.startsWith("open:")) cx.spawn(async cx => { await this.open(c.slice(5), cx); });
+  }
+
+  key(e, cx) {
+    const item = this.current(), sound = item?.kind === "sound", pages = this.shown?.pages > 1;
+    if (e.keystroke === "down" || e.keystroke === "j") this.step(1, cx);
+    else if (e.keystroke === "up" || e.keystroke === "k") this.step(-1, cx);
+    else if (e.keystroke === "space") { if (sound) this.toggle(cx); else if (item?.kind === "video") this.external("/usr/bin/open", [item.path], cx); else this.actual = !this.actual; }
+    else if (sound && e.keystroke === "left") this.seek(this.position() - 5, cx);
+    else if (sound && e.keystroke === "right") this.seek(this.position() + 5, cx);
+    else if (pages && e.keystroke === "left") this.turnPage(-1, cx);
+    else if (pages && e.keystroke === "right") this.turnPage(1, cx);
+    else return;
+    cx.stop_propagation();
+    cx.notify();
+  }
+
+  external(command, args, cx, done) {
+    cx.spawn(async () => {
+      const r = await exec(command, args).catch(() => null);
+      if (r?.code !== 0) notify({ title: "Showcase", body: "開けませんでした", level: "error" });
+      else if (done) notify({ title: "Showcase", body: done, level: "success", timeout: 2000 });
+    });
+  }
+
+  // ---- drawing
+
+  button(id, label, t, onClick, on = false) {
+    return div().id(id).h(24).px(8).flex().flex_none().items_center().rounded(6).text_size(12).cursor_pointer()
+      .text_color(on ? t.foreground : t.muted).when(on, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
+      .on_click((_e, cx) => { onClick(cx); cx.notify(); }).child(label);
+  }
+
+  note(title, hint, t) {
+    return v_flex().size_full().items_center().justify_center().gap(6).p(20)
+      .child(div().text_color(t.muted).child(title))
+      .when(Boolean(hint), el => el.child(div().text_size(12).text_color(t.dim).text_center().child(hint)));
+  }
+
+  picture(shown, box, t) {
+    const unknown = !shown.w; // SVG: let it fill the box
+    const fit = unknown ? 1 : Math.min(1, box.width / shown.w, box.height / shown.h);
+    const scale = this.actual ? 1 : fit;
+    const w = unknown ? box.width : Math.round(shown.w * scale), h = unknown ? box.height : Math.round(shown.h * scale);
+    const pic = image(shown.file).flex_none().w(w).h(h)
+      .when(Boolean(shown.paper), el => el.bg("#ffffff").border(1).border_color(t.border)); // a page may have no background
+    const area = div().id("preview-picture").size_full().cursor_pointer().on_click((_e, cx) => { this.actual = !this.actual; cx.notify(); });
+    return this.actual && fit < 1 ? area.overflow_scroll().child(pic)
+      : area.flex().items_center().justify_center().overflow_hidden().child(pic);
+  }
+
+  video(item, shown, box, t) {
+    const scale = Math.min(1, box.width / shown.w, box.height / shown.h), w = Math.round(shown.w * scale), h = Math.round(shown.h * scale);
+    return div().size_full().flex().items_center().justify_center().overflow_hidden()
+      .child(div().id("preview-video").relative().flex_none().w(w).h(h).cursor_pointer().on_click((_e, cx) => this.external("/usr/bin/open", [item.path], cx))
+        .child(image(shown.file).w(w).h(h))
+        .child(div().absolute().top(0).left(0).w(w).h(h).flex().items_center().justify_center()
+          .child(div().size(48).flex().items_center().justify_center().rounded(24).bg(t.solid).opacity(0.9)
+            .child(svg("mods/showcase/play.svg").size(20).text_color(t.solid_foreground)))));
+  }
+
+  text(shown, t) {
+    return v_flex().size_full().min_h(0)
+      .child(div().id("preview-text").flex_1().min_h(0).overflow_hidden()
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation()) // keep the keyboard on the text, to copy
+        .child(TextView.markdown(`text-${shown.key}`, shown.text).raw_html(false).selectable(true).scrollable(true)))
+      .when(shown.cut, el => el.child(div().flex_none().pt(6).text_size(11).text_color(t.dim).child("長いので途中まで表示しています。全体は「開く」で見られます")));
+  }
+
+  pages(shown, box, t) {
+    return v_flex().size_full().min_h(0)
+      .child(div().flex_1().min_h(0).child(this.picture(shown, { width: box.width, height: box.height - PAGER }, t)))
+      .child(h_flex().h(PAGER).flex_none().items_center().justify_center().gap(8)
+        .child(this.button("page-prev", "‹", t, cx => this.turnPage(-1, cx)))
+        .child(div().text_size(12).text_color(t.muted).child(`${shown.page} / ${shown.pages}`))
+        .child(this.button("page-next", "›", t, cx => this.turnPage(1, cx))));
+  }
+
+  player(shown, box, t) {
+    const at = this.position(), part = shown.duration ? at / shown.duration : 0;
+    const width = Math.max(80, Math.min(560, box.width - 24)), tall = clamp(box.height - 90, 32, 120);
+    const peaks = shown.peaks.length ? shown.peaks : Array(BARS).fill(8);
+    return v_flex().size_full().items_center().justify_center().gap(14)
+      .child(h_flex().id("wave").w(width).h(tall).items_center().justify_between().cursor_pointer()
+        .on_mouse_down("left", (e, cx) => {
+          if (!e.local_position || !e.bounds) return;
+          this.seek(e.local_position.x / e.bounds.width * shown.duration, cx);
+          cx.notify();
+        })
+        .children(peaks.map((peak, i) => div().flex_none().rounded(1).w(Math.max(1, width / peaks.length - 2))
+          .h(Math.max(2, peak / 100 * tall)).bg((i + 0.5) / peaks.length <= part ? t.accent : t.border))))
+      .child(h_flex().gap(12).items_center()
+        .child(div().w(44).text_size(12).text_color(t.muted).text_right().child(clock(at)))
+        .child(div().id("play").size(40).flex().items_center().justify_center().rounded(20).bg(t.solid).cursor_pointer()
+          .hover(s => s.opacity(0.85)).on_click((_e, cx) => { this.toggle(cx); cx.notify(); })
+          .child(svg(`mods/showcase/${this.sound.playing ? "pause" : "play"}.svg`).size(18).text_color(t.solid_foreground)))
+        .child(div().w(44).text_size(12).text_color(t.dim).child(clock(shown.duration))));
+  }
+
+  preview(item, box, t) {
+    if (!item) return this.empty(t);
+    const shown = this.shown;
+    if (!shown || shown.status === "loading") return this.note("読み込み中…", null, t);
+    if (shown.status === "error") return this.note("プレビューできませんでした", "ファイルが壊れているか、対応していない形式です", t);
+    if (item.kind === "sound") return this.player(shown, box, t);
+    if (item.kind === "video") return this.video(item, shown, box, t);
+    if (shown.text !== undefined) return this.text(shown, t);
+    return shown.pages > 1 ? this.pages(shown, box, t) : this.picture(shown, box, t);
+  }
+
+  empty(t) {
+    if (this.status === "remote") return this.note("別のマシンのフォルダには未対応です", null, t);
+    if (this.status === "error") return this.note("フォルダを読めませんでした", this.error, t);
+    if (this.status === "loading") return this.note("探しています…", null, t);
+    return this.note("まだ何もありません", "画像・音声・動画・文書がこのフォルダに作られると、ここに出ます", t);
+  }
+
+  details(item, narrow, t) {
+    const shown = this.shown;
+    const size = shown?.w && (item.kind === "image" || item.kind === "video") ? `${shown.w}×${shown.h}` : null;
+    const facts = [size, shown?.firstOnly ? "先頭だけ表示" : null, shown?.duration ? clock(shown.duration) : null, bytes(item.size), ago(item.mtime)];
+    return h_flex().h(DETAILS).flex_none().px(12).gap(4).items_center().border_t(1).border_color(t.border)
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().truncate().child(baseName(item.path)))
+        .child(div().truncate().text_size(11).text_color(t.dim).child(facts.filter(Boolean).join(" · "))))
+      .when(!narrow, el => el
+        .child(this.button("copy", "パスをコピー", t, cx => this.external("sh", ["-c", 'printf %s "$1" | LC_ALL=en_US.UTF-8 pbcopy', "copy", item.path], cx, "パスをコピーしました")))
+        .child(this.button("reveal", "Finder", t, cx => this.external("open", ["-R", item.path], cx))))
+      .child(this.button("app", "開く", t, cx => this.external("/usr/bin/open", [item.path], cx)));
+  }
+
+  row(item, t) {
+    const on = item.path === this.selected, thumb = this.thumbs[keyOf(item)];
+    const folder = this.root && item.path.startsWith(`${this.root}/`) ? item.path.slice(this.root.length + 1) : item.path;
+    const under = folder.includes("/") ? folder.slice(0, folder.lastIndexOf("/")) : "";
+    return h_flex().id(`row-${item.path}`).h(ROW).flex_none().px(8).gap(10).items_center().rounded(6).cursor_pointer()
+      .when(on, el => el.bg(t.selected)).when(!on, el => el.hover(s => s.bg(t.hover)))
+      .drag_paths([item.path])
+      .on_click((_e, cx) => { this.select(item, cx); cx.notify(); })
+      .child(div().size(36).flex_none().flex().items_center().justify_center().rounded(4).overflow_hidden().bg(t.raised)
+        .child(thumb ? image(thumb).size(36).when(item.kind === "doc", el => el.bg("#ffffff")) : svg(`mods/showcase/${item.kind}.svg`).size(16).text_color(t.dim)))
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().truncate().child(baseName(item.path)))
+        .when(Boolean(under), el => el.child(div().truncate().text_size(11).text_color(t.dim).child(under))))
+      .child(div().flex_none().text_size(11).text_color(t.dim).child(ago(item.mtime)));
+  }
+
+  render(cx) {
+    const where = place(this.source);
+    if (where) this.source = where.pane;
+    const tab = focused()?.tab;
+    if (!checking() && tab) {
+      const box = `${appHome()}/${OPEN}/${tab.replace(/[^\w-]/g, "_")}`, pane = panes().find(p => p.mod === "showcase" && p.tab === tab)?.pane;
+      if (box !== this.box || pane !== this.pane) { Object.assign(this, { box, pane }); this.boxWatch?.cancel(); }
+      // A new pane takes the keyboard. Nobody asked for that when an agent opened it: give it back.
+      const from = this.from;
+      this.from = null;
+      if (from && pane && focused().pane === pane) cx.spawn(async () => { try { run("pane.focus", { pane: from }); } catch { /* closed since */ } });
+    }
+    if (!checking() && where && (where.cwd !== this.where?.cwd || where.machine !== this.where?.machine)) this.moveTo(where, cx);
+    const t = theme(), overlay = props()?.overlay;
+    const size = this.size ?? { width: 420, height: 700 };
+    const narrow = size.width < 340;
+    const list = this.visible(), item = this.current(), have = new Set(this.all().map(i => i.kind));
+    const rows = item ? clamp(Math.round(size.height * 0.36), ROW + 12, list.length * ROW + 12) : 0;
+    const box = { width: size.width - 24, height: size.height - HEADER - DETAILS - rows - 24 };
+    return v_flex().id("showcase").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13)
+      .track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
+      .on_mouse_down("left", () => this.handle.focus())
+      .on_drop((e, cx) => cx.spawn(async cx => { for (const path of e.paths) await this.open(path, cx); }))
+      .on_size_change((s, cx) => {
+        const zoom = Number(settings()?.zoom) || 1;
+        this.size = { width: s.width / zoom, height: s.height / zoom };
+        cx.notify();
+      })
+      .child(h_flex().h(HEADER).flex_none().px(12).gap(2).items_center().border_b(1).border_color(t.border)
+        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(narrow ? "" : this.root ? baseName(this.root) || "/" : "Showcase"))
+        .children([{ id: "all", label: "すべて" }, ...KINDS.filter(k => k.id === this.filter || have.has(k.id))]
+          .map(({ id, label }) => this.button(`filter-${id}`, label, t, cx => { this.filter = id; this.settle(cx); }, this.filter === id)))
+        .child(div().w(1).h(16).mx(6).flex_none().bg(t.border))
+        .child(this.button("follow", narrow ? "最新" : "最新を追う", t, cx => {
+          this.follow = !this.follow;
+          this.settle(cx);
+        }, this.follow))
+        .when(Boolean(overlay), el => el.child(this.button("close", "閉じる", t, () => closeOverlay(overlay)))))
+      .child(div().flex_1().min_h(0).p(12).child(this.preview(item, box, t)))
+      .when(Boolean(item), el => el.child(this.details(item, narrow, t))
+        .child(v_flex().id("list").h(rows).flex_none().p(6).border_t(1).border_color(t.border)
+          .overflow_y_scroll().track_scroll(this.listScroll)
+          .children(list.map(i => this.row(i, t)))));
+  }
+}

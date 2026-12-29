@@ -1,0 +1,13 @@
+{
+  "place": "none",
+  "title": "Showcase",
+  "focusable": true,
+  "overlay": { "kind": "dialog", "width": 760, "height": 0.85 },
+  "link_handlers": [
+    { "kind": "file", "pattern": "(?i)\\.(png|jpe?g|gif|webp|svg|bmp|tiff?|heic|avif|mp3|wav|m4a|aac|aiff?|flac|caf|ogg|opus|mp4|mov|m4v|webm|pdf)$" }
+  ],
+  "palette": [
+    { "title": "Showcase: 横に開く", "command": "pane.split", "args": { "direction": "right", "mod": "showcase" }, "words": "ショーケース open beside image picture audio sound video document preview 画像 音声 動画 文書 プレビュー" },
+    { "title": "Showcase: ダイアログで開く", "command": "mod.open", "args": { "name": "showcase" }, "words": "ショーケース open dialog image picture audio sound video document preview 画像 音声 動画 文書 プレビュー" }
+  ]
+}
