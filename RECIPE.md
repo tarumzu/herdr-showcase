@@ -1,0 +1,124 @@
+# Showcase
+
+A pane beside the terminal that shows what agents make. It lists the pictures, sounds, videos and
+documents in the focused terminal's project, newest first, with a large preview of one of them: a
+picture, a sound player with a waveform, a still from a video, or a document. When a new file
+appears, the preview moves to it. Agents can also put files there themselves.
+
+![Showcase](preview.png)
+
+## What you see
+
+One column, all colors from `theme()`, 13px text. From top to bottom:
+
+1. **Header, 40px**, with a border below. On the left the project folder's name in `muted`. On the
+   right, 24px-high text buttons (12px, 6px corners; `selected` background when on): All, then one
+   filter for each kind that has files: Images, Audio, Video, Docs. A 1px divider, then Latest. In a
+   dialog, also Close.
+2. **Preview**, the space that is left, with 12px padding:
+   - *Picture:* fitted and centered, never enlarged.
+   - *Sound:* 72 bars, up to 560px wide and 32–120px tall, `accent` up to the playhead and `border`
+     after it. Below them the position, a 40px round play/pause button in `solid`, and the length.
+   - *Video:* a still with a 48px round play button in the middle.
+   - *PDF:* one page on white with a 1px border. With more than one page, a 32px row below it with
+     ‹, `2 / 5` and ›.
+   - *Markdown:* rendered. *Text, CSV, TSV:* a code block. Both can be selected and scrolled.
+   - *HTML, Word, Excel, PowerPoint, RTF:* Quick Look's picture of it, on white.
+3. **Details, 44px**, with a border above. The file name over an 11px line in `dim`: pixel size for
+   pictures and videos, "start only" for Office and RTF files, length, file size, age. On the right
+   Copy path, Finder and Open.
+4. **List**, up to 36% of the height, scrolling. Rows are 48px: a 36px thumbnail, or an icon for
+   sounds and text; the name over its folder; the age on the right. The chosen row has `selected`
+   behind it.
+
+Narrower than 340px, the folder name, Copy path and Finder go away. Below 380px the header's buttons
+move closer together, so that they fit down to about 300px.
+
+All wording exists in English and Japanese. Japanese is used if it is among the languages chosen in
+macOS (`defaults read -g AppleLanguages`), anywhere in the list.
+
+With no files it says "Nothing here yet" and what would appear here. There are also
+messages for looking, loading, a folder on another machine, an unreadable folder and a file that
+can't be previewed.
+
+## How it behaves
+
+- **Which folder:** the git root of the focused terminal's folder, or the folder itself. While the
+  keyboard is in Showcase, the terminal used last in this tab. It changes when the focus does.
+- **Agent status:** not shown. Working, blocked, done and idle look the same.
+- **Following:** while Latest is on, a new file takes over the preview, but not while a sound
+  plays; it catches up when the sound ends or is paused and something changes. Choosing a file by
+  hand turns following off.
+- **Changed files:** a file rewritten on disk is loaded again. A deleted one leaves the list.
+- **Clicks:** a row shows that file. A picture or page switches between fitted and actual size, and
+  scrolls when larger than its space. A video opens in the default app. The waveform seeks.
+- **Keys:** up/down or k/j step through the list. Space plays or pauses a sound, opens a video, or
+  switches between fitted and actual size. Left/right move 5 seconds in a sound or one page in a PDF.
+- **Dragging:** a dropped file is shown. Rows can be dragged out as file paths.
+- **Closing** the pane or quitting Herdr stops the sound, even right after play was pressed.
+- **From an agent:** `show.sh <file>...` shows the first file and lists the rest. It uses the pane in
+  that terminal's tab, or splits one off to the right, and leaves the keyboard and the shown tab alone.
+- **What moves:** the playhead and its clock, four times a second while a sound plays.
+
+## Built from
+
+One mod, `mods/showcase/`. No layout and no shipped mods.
+
+- `mod.json`: `"place": "none"`, focusable, a dialog of 760px by 85% height, two palette entries
+  (`pane.split` to the right with this mod, and `mod.open`), and a link rule for file paths.
+- `main.js`: the view. From `herdr`: `focused`, `panes`, `spaces`, `props`, `exec`, `watchFolder`,
+  `nextCommand`, `notify`, `run`, `settings`, `theme`, `window`, `home`, `appHome`, `checking`,
+  `closeOverlay`. From `gpui-base`: `ScrollHandle` and `TextView`.
+- Its `props`: `file` (show this one and don't follow), `from` (the terminal an agent opened it
+  beside, which gets the keyboard back), `overlay` (set by Herdr in a dialog).
+- Its commands: `showcase.next`, `.prev`, `.play`, `.focus`, `.open:<path>`, and `.wake`, which does
+  nothing and tells `show.sh` whether a copy is on screen.
+- `media.sh`: everything that touches files, with tools that ship with macOS: `find`, `stat`,
+  `sips`, `qlmanage`, `avmediainfo`, `afinfo`, `afconvert`, `iconv`, `osascript`. Also `git`.
+- `player.js` (`AVAudioPlayer`) and `page.js` (`PDFKit`): JavaScript for Automation, run by `osascript`.
+- `link.js`: opens a clicked path in the dialog.
+- `show.sh`: writes the paths to `data/showcase/open/<tab>`, which the view watches. `<tab>.pane`
+  beside it holds the pane's id. It calls `herdr-app ls`, `status` and `do` with `pane.split`,
+  `pane.resize`, `pane.focus` and `showcase.wake`.
+- `bin/open`: comes before `/usr/bin/open` in `PATH`. Passes media and documents that an agent opens
+  to `show.sh`, and everything else to the real one.
+- `on-read.sh`: a Claude Code `PostToolUse` hook for `Read` that passes pictures to `show.sh`, one at
+  a time through `lockf`.
+- Art: six small SVG icons, for the four kinds of file plus play and pause.
+
+## Watch out
+
+- `image()` only reads files inside Herdr's folder and doesn't follow links. Copy what you show to
+  `data/showcase/cache`, named by path, time and size, and delete copies older than two days.
+- Opening the pane moves the focus to it, so "the focused terminal" is gone at once. Fall back to the
+  terminal used last, then to the first one in the tab, or it stays on "looking" forever.
+- `afplay` can't start partway through a file, so seeking needs `AVAudioPlayer`. That refuses the Ogg
+  container without an error: play ogg and opus from a WAV copy made by `afconvert`.
+- A player takes about 250ms to be heard, and its pid arrives after that. A pane closed in between
+  would leave it playing, so give each view a marker file that its players watch.
+- Start `watchFolder` before the scan, or a file made in between is missed. Never walk a home folder
+  or a whole disk: scan only its top level every 5 seconds, without watching.
+- Leave source code out of the list. Every edit would be the newest file.
+- `sips` draws only the first page of a PDF. CSV files from Excel in Japan are often Shift_JIS.
+- White pages vanish on a light theme without the border.
+- `pane.resize` by 0px tells whether a pane still exists, also in a hidden tab. Without that check
+  `show.sh` opens a second pane.
+- The view's own Open must call `/usr/bin/open` by its full path, or `bin/open` sends the file back.
+- The link rule does nothing in the shipped `main` layout, which has no `link_handlers`. A duplicated
+  layout gets the rule.
+- Limits: 30 files of each kind, 8 folders deep, 64 KB of text, 4096px pictures, 1600px pages.
+  Folders on other machines aren't supported. macOS only.
+
+## Done when
+
+- `herdr-app check mods/showcase` passes, and `herdr-app status` lists no errors with the pane open.
+- Opened from the palette beside a terminal, it lists that project's files, newest first.
+- A picture saved into the project appears in the preview by itself.
+- A picture saved while a sound plays doesn't interrupt it.
+- `herdr-app do showcase.play` plays the chosen sound and the bars fill up; running it again pauses.
+- An `.ogg` file can be heard.
+- After the pane is closed during a sound, no `player.js` process is left.
+- `show.sh a.png` in a terminal without the pane opens one and the keyboard stays in the terminal.
+  Running it again doesn't open a second.
+- A broken picture shows "Couldn't preview this file" and the rest still works.
+- It is readable in light and dark themes and in a pane 300px wide, in both languages.

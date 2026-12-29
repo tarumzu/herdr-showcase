@@ -1,0 +1,119 @@
+# Showcase
+
+See and hear what your agents make, right beside the terminal. Showcase is a mod for the
+[Herdr](https://herdr.dev) desktop app: it lists the pictures, sounds, videos and documents in the
+focused terminal's project, newest first, and previews the one that was just made.
+
+![Showcase beside a terminal, showing a picture that was just made](preview.png)
+
+- **Pictures:** png, jpg, gif, webp, svg, bmp, tiff, heic, avif. Click for actual size.
+- **Sounds:** mp3, wav, m4a, aac, aiff, flac, caf, ogg, opus, with a waveform to click through.
+- **Videos:** mp4, mov, m4v, webm, as a still. Click to play in your default app.
+- **Documents:** PDF page by page; Markdown, text, CSV and TSV as text you can select; a picture of
+  the page for HTML, and of the start of Word, Excel, PowerPoint and RTF files.
+
+| Sound | Video | PDF |
+|---|---|---|
+| ![The sound player, with a waveform and a pause button](screenshots/sound.png) | ![A still from a video with a play button on it](screenshots/video.png) | ![The second of three pages of a PDF](screenshots/pdf.png) |
+
+It moves to new files as they appear, but never cuts off a sound that is playing. Source code and
+settings files aren't listed, because every edit would come up as the newest file.
+
+The interface is in English, or in Japanese if that is among the languages chosen in macOS.
+
+## Install
+
+Showcase needs macOS. It was made and tested with Herdr 0.1.21 on macOS 27.3.
+
+```sh
+git clone https://github.com/tarumzu/herdr-showcase.git
+cp -R herdr-showcase/mods/showcase ~/.config/herdr-app/mods/
+herdr-app check ~/.config/herdr-app/mods/showcase
+```
+
+Or ask an agent in Herdr: *Add the mod at github.com/tarumzu/herdr-showcase to my Herdr.*
+
+To remove it, delete `~/.config/herdr-app/mods/showcase` and `~/.config/herdr-app/data/showcase`,
+and undo whichever of the two settings below you added.
+
+## Use
+
+Press `Cmd+Shift+P`, type `showcase`, and choose one:
+
+- **Showcase: Open beside** opens it beside the terminal, to stay there.
+- **Showcase: Open in a dialog** opens it over the window. `Esc` closes it.
+
+While **Latest** is on, the preview moves to each new file. Choosing a file yourself turns it off.
+
+| Key | |
+|---|---|
+| `↑` `↓` or `k` `j` | Previous or next file |
+| `Space` | Play or pause a sound, open a video, or switch a picture between fitted and actual size |
+| `←` `→` | Back or forward 5 seconds in a sound, or one page in a PDF |
+
+You can drop a file on Showcase to see it, and drag one from the list into a terminal.
+
+## Let agents show you things
+
+An agent running in a Herdr terminal can show files beside it. The pane opens if it isn't there, and
+your keyboard stays where it was:
+
+```sh
+sh ~/.config/herdr-app/mods/showcase/show.sh picture.png song.mp3
+```
+
+You can tell your agents about that command, or use either of these so that you don't have to.
+
+### When an agent runs `open`
+
+Add this to `~/.zshrc`, after anything else that changes `PATH`, then start the agent in a new terminal:
+
+```sh
+[ -n "$HC_TERMINAL_ID" ] && PATH="$HOME/.config/herdr-app/mods/showcase/bin:$PATH"
+```
+
+In Herdr's terminals, `open song.mp3` from an agent now shows the file in Showcase. What you type
+yourself still goes to the real `open`, and so do links, folders, web pages and calls with options
+such as `open -a`.
+
+### When Claude Code reads a picture
+
+Add this to the `PostToolUse` list under `hooks` in `~/.claude/settings.json`:
+
+```json
+{
+  "matcher": "Read",
+  "hooks": [
+    {
+      "type": "command",
+      "command": "sh ~/.config/herdr-app/mods/showcase/on-read.sh 2>/dev/null || true",
+      "async": true
+    }
+  ]
+}
+```
+
+This includes the screenshots Claude takes to check its own work. Pictures read by subagents are
+left out. It needs `/usr/bin/jq`, which recent versions of macOS include.
+
+## What it touches
+
+Showcase doesn't use the network. It runs programs that come with macOS (such as `sips`, `qlmanage`,
+`afconvert` and `osascript`), `git` to find the project's folder, and `herdr-app`. It reads the files
+it lists, plus any you or an agent open in it, and keeps copies for display in
+`~/.config/herdr-app/data/showcase`. Copies older than two days are deleted the next time it opens.
+
+## Limits
+
+- Folders on another machine aren't supported.
+- It lists the newest 30 files of each kind, up to eight folders deep, and skips folders such as
+  `node_modules`. In a home folder or at the top of a disk it only looks at the folder itself.
+- Text is shown up to 64 KB.
+- Cmd+click on a file path in a terminal opens it in Showcase only in a layout of your own (one
+  you duplicated), not in the one that ships with Herdr.
+
+[RECIPE.md](RECIPE.md) describes the mod closely enough for an agent to build its own version.
+
+## License
+
+[MIT](LICENSE)
