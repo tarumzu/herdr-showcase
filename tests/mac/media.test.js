@@ -25,12 +25,14 @@ test("root is the repository's folder, and never a whole home folder or disk", (
 
 test("scan lists the newest files of each kind", () => {
   const dir = folder(), skip = join(dir, "cache");
-  const names = { "old.png": 30, "new one.PNG": 1, "deep/er/song.mp3": 10, "cache/copy.png": 0, "node_modules/x/logo.png": 0, ".git/x.png": 0, "code.js": 0, "empty.png": 0 };
+  const names = { "old.png": 30, "new one.PNG": 1, "deep/er/song.mp3": 10, "cache/copy.png": 0, "node_modules/x/logo.png": 0, ".git/x.png": 0, "code.js": 0, "empty.png": 0,
+    "app/build/intermediates/half.png": 0, "app/build/outputs/app.apk": 20 };
   for (const [name, minutes] of Object.entries(names)) { const path = write(join(dir, name), name === "empty.png" ? "" : "abc"); aged(path, minutes); }
   const scan = (mode, ...kinds) => good("scan", dir, mode, skip, ...kinds).split("\n").filter(Boolean).map(l => l.split("\t"));
   const all = scan("deep", "png,jpg", "mp3");
   assert.deepEqual(all.map(f => f[2]), ["new one.PNG", "deep/er/song.mp3", "old.png"].map(f => join(dir, f)));
   assert.equal(all[0][1], "3");
+  assert.deepEqual(scan("deep", "apk,zip").map(f => f[2]), [join(dir, "app/build/outputs/app.apk")]);
   assert.deepEqual(scan("shallow", "png,jpg", "mp3").map(f => f[2]), ["new one.PNG", "old.png"].map(f => join(dir, f)));
   for (let i = 0; i < 35; i++) write(join(dir, `many/${i}.png`), "abc");
   const many = scan("deep", "png,jpg", "mp3");
@@ -51,6 +53,24 @@ test("pictures: a thumbnail, and a copy to show", () => {
   assert.equal(size(join(dir, "out/h.png"))[0], 4096);
   execFileSync("sips", ["-s", "format", "tiff", src, "--out", join(dir, "c.tiff")]);
   assert.equal(good("full", join(dir, "c.tiff"), join(dir, "out/c")), "c.png 300 200\n");
+});
+
+test("look gives up on a file that Quick Look never finishes", () => {
+  const dir = folder(), pid = join(dir, "pid"), out = join(dir, "out.png");
+  write(join(dir, "bin/qlmanage"), `#!/bin/sh\necho $$ > '${pid}'\nexec sleep 30\n`, 0o755);
+  const start = Date.now();
+  const r = sh(join(MOD, "media.sh"), ["look", write(join(dir, "a.zip"), "x"), out, "100", "1"], { env: { PATH: `${join(dir, "bin")}:/usr/bin:/bin:/usr/sbin:/sbin` } });
+  assert.notEqual(r.code, 0);
+  assert.match(r.err, /can't draw this/);
+  assert.ok(Date.now() - start < 8000);
+  assert.throws(() => process.kill(Number(read(pid)), 0), { code: "ESRCH" });
+  assert.ok(!existsSync(out));
+});
+
+test("look draws a document", () => {
+  const dir = folder();
+  assert.match(good("look", write(join(dir, "a.html"), "<h1>Hello</h1>"), join(dir, "out.png"), 300), /^\d+ \d+\n$/);
+  assert.ok(Math.max(...size(join(dir, "out.png"))) <= 600);
 });
 
 test("text in the encodings that turn up", () => {

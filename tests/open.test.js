@@ -11,7 +11,7 @@ const parts = read(script).split("exec /usr/bin/open ");
 assert.equal(parts.length, 2);
 write(script, parts.join(`exec '${real}' `), 0o755);
 write(join(dir, "mod/show.sh"), `[ -z "$FAIL" ] || exit 1\necho "showcase: $*" >> "$LOG"\n`);
-for (const name of ["a.png", "b.MP3", "c.mp4", "d.pdf", "e.md", "page.html", "code.js"]) write(join(dir, name), "x");
+for (const name of ["a.png", "b.MP3", "c.mp4", "d.pdf", "e.md", "f.apk", "page.html", "code.js", "g.zip"]) write(join(dir, name), "x");
 let n = 0;
 
 /** What an agent gets: its output is read, not on a terminal. */
@@ -22,12 +22,12 @@ function agent(args, more) {
   return { did: read(mine).trim(), err: r.err };
 }
 
-for (const name of ["a.png", "b.MP3", "c.mp4", "d.pdf", "e.md"]) test(`an agent's ${name} is shown`, () => {
+for (const name of ["a.png", "b.MP3", "c.mp4", "d.pdf", "e.md", "f.apk"]) test(`an agent's ${name} is shown`, () => {
   assert.equal(agent([name]).did, `showcase: ${name}`);
 });
 test("several files are shown together", () => assert.equal(agent(["a.png", "d.pdf"]).did, "showcase: a.png d.pdf"));
 
-for (const args of [["page.html"], ["code.js"], ["https://example.com/a.png"], ["."], ["missing.png"], ["-a", "Preview", "a.png"], ["-R", "a.png"], ["a.png", "code.js"], []])
+for (const args of [["page.html"], ["code.js"], ["g.zip"], ["https://example.com/a.png"], ["."], ["missing.png"], ["-a", "Preview", "a.png"], ["-R", "a.png"], ["a.png", "code.js"], []])
   test(`the real one gets: open ${args.join(" ")}`, () => assert.equal(agent(args).did, `real: ${args.join(" ")}`.trim()));
 
 test("outside Herdr the real one gets everything", () => assert.equal(agent(["a.png"], { HC_TERMINAL_ID: "" }).did, "real: a.png"));

@@ -1,8 +1,8 @@
 # Showcase
 
 See and hear what your agents make, right beside the terminal. Showcase is a mod for the
-[Herdr](https://herdr.dev) desktop app: it lists the pictures, sounds, videos and documents in the
-focused terminal's project, newest first, and previews the one that was just made.
+[Herdr](https://herdr.dev) desktop app: it lists the pictures, sounds, videos, documents and app
+packages in the focused terminal's project, newest first, and previews the one that was just made.
 
 ![Files are made in a terminal, and Showcase beside it moves to each one: a picture, a sound that plays, and a PDF whose pages turn](screenshots/demo.webp)
 
@@ -13,6 +13,8 @@ focused terminal's project, newest first, and previews the one that was just mad
 - **Videos:** mp4, mov, m4v, webm, as a still. Click to play in your default app.
 - **Documents:** PDF page by page; Markdown, text, CSV and TSV as text you can select; a picture of
   the page for HTML, and of the start of Word, Excel, PowerPoint and RTF files.
+- **Packages:** apk, aab, ipa, zip and dmg, with the size, the time, and buttons for the path and
+  Finder. What is inside isn't shown.
 
 | Sound | Video | PDF |
 |---|---|---|
@@ -72,8 +74,8 @@ for f in ~/.zshrc ~/.zprofile; do
 done
 ```
 
-What you type yourself still goes to the real `open`, and so do links, folders, web pages and calls
-with options such as `open -a`.
+What you type yourself still goes to the real `open`, and so do links, folders, web pages, zip and
+dmg files, and calls with options such as `open -a`.
 
 **Codex** also needs your permission: its sandbox blocks `open`, so allow it when Codex asks.
 

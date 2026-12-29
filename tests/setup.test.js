@@ -65,3 +65,11 @@ test("English and Japanese have the same wording", () => {
   assert.deepEqual(Object.keys(ja).sort(), Object.keys(en).sort());
   for (const key of Object.keys(en)) assert.equal(typeof ja[key], typeof en[key], key);
 });
+
+test("open passes on every type that is listed, but for those with a better place to go", () => {
+  const listed = [...read(join(MOD, "main.js")).matchAll(/^ {2}\{ id: "\w+", types: "(.*?)" \}/gm)].flatMap(m => m[1].split(" "));
+  const passed = [...read(join(MOD, "bin/open")).matchAll(/^ {4}(\w+(?: \| \w+)+)\) ;;$/gm)].flatMap(m => m[1].split(" | "));
+  assert.ok(listed.length > 30);
+  assert.deepEqual(listed.filter(type => !passed.includes(type)).sort(), ["dmg", "htm", "html", "zip"]);
+  assert.deepEqual(passed.filter(type => !listed.includes(type)), []);
+});
