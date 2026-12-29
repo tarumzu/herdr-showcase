@@ -21,7 +21,7 @@ const BARS = 72;
 const HEADER = 40, DETAILS = 44, ROW = 48, PAGER = 32;
 const PLAYER_START = 250; // ms from asking for a player until it is heard
 
-// Japanese if it is among the languages chosen in macOS, else English. Set in init.
+// Japanese if it is the first of the preferred languages in macOS, else English. Set in init.
 const WORDS = {
   en: {
     all: "All", image: "Images", sound: "Audio", video: "Video", doc: "Docs", follow: "Latest", followShort: "Latest", close: "Close",
@@ -112,7 +112,7 @@ export default class Showcase extends View {
     if (checking()) return;
     cx.spawn(async cx => {
       const r = await exec("defaults", ["read", "-g", "AppleLanguages"]).catch(() => null);
-      words = /\bja\b/.test(r?.stdout ?? "") ? WORDS.ja : WORDS.en;
+      words = /^\(\s*"?ja\b/.test(r?.stdout ?? "") ? WORDS.ja : WORDS.en;
       this.worded = true;
       cx.notify();
     });

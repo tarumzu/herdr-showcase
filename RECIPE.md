@@ -34,8 +34,8 @@ One column, all colors from `theme()`, 13px text. From top to bottom:
 Narrower than 340px, the folder name, Copy path and Finder go away. Below 380px the header's buttons
 move closer together, so that they fit down to about 300px.
 
-All wording exists in English and Japanese. Japanese is used if it is among the languages chosen in
-macOS (`defaults read -g AppleLanguages`), anywhere in the list.
+All wording exists in English and Japanese. Japanese is used if it is the first of the
+preferred languages in macOS (`defaults read -g AppleLanguages`).
 
 With no files it says "Nothing here yet" and what would appear here. There are also
 messages for looking, loading, a folder on another machine, an unreadable folder and a file that

@@ -19,7 +19,8 @@ focused terminal's project, newest first, and previews the one that was just mad
 It moves to new files as they appear, but never cuts off a sound that is playing. Source code and
 settings files aren't listed, because every edit would come up as the newest file.
 
-The interface is in English, or in Japanese if that is among the languages chosen in macOS.
+The interface is in Japanese if that is the first of your preferred languages in macOS, and in English
+otherwise.
 
 ## Install
 
