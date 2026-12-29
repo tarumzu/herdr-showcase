@@ -4,7 +4,9 @@ See and hear what your agents make, right beside the terminal. Showcase is a mod
 [Herdr](https://herdr.dev) desktop app: it lists the pictures, sounds, videos and documents in the
 focused terminal's project, newest first, and previews the one that was just made.
 
-![Showcase beside a terminal, showing a picture that was just made](preview.png)
+![Files are made in a terminal, and Showcase beside it moves to each one: a picture, a sound that plays, and a PDF whose pages turn](screenshots/demo.webp)
+
+*Small scripts stand in for an agent here. The timing is real.*
 
 - **Pictures:** png, jpg, gif, webp, svg, bmp, tiff, heic, avif. Click for actual size.
 - **Sounds:** mp3, wav, m4a, aac, aiff, flac, caf, ogg, opus, with a waveform to click through.
