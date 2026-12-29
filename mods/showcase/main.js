@@ -9,10 +9,10 @@ import { appHome, checking, closeOverlay, exec, focused, home, nextCommand, noti
 
 // What is listed. Source code and settings are left out: every edit would come up as the newest.
 const KINDS = [
-  { id: "image", label: "画像", types: "png jpg jpeg gif webp svg bmp tif tiff heic avif" },
-  { id: "sound", label: "音声", types: "mp3 wav m4a aac aif aiff flac caf ogg opus" },
-  { id: "video", label: "動画", types: "mp4 mov m4v webm" },
-  { id: "doc", label: "文書", types: "pdf md markdown txt csv tsv html htm docx xlsx pptx rtf" },
+  { id: "image", types: "png jpg jpeg gif webp svg bmp tif tiff heic avif" },
+  { id: "sound", types: "mp3 wav m4a aac aif aiff flac caf ogg opus" },
+  { id: "video", types: "mp4 mov m4v webm" },
+  { id: "doc", types: "pdf md markdown txt csv tsv html htm docx xlsx pptx rtf" },
 ];
 const OGG = /\.(ogg|opus)$/i, MARKDOWN = /\.(md|markdown)$/i, PLAIN = /\.(txt|csv|tsv)$/i, PDF = /\.pdf$/i;
 const CACHE = "data/showcase/cache";
@@ -20,6 +20,33 @@ const OPEN = "data/showcase/open"; // see inboxLoop
 const BARS = 72;
 const HEADER = 40, DETAILS = 44, ROW = 48, PAGER = 32;
 const PLAYER_START = 250; // ms from asking for a player until it is heard
+
+// Japanese if it is among the languages chosen in macOS, else English. Set in init.
+const WORDS = {
+  en: {
+    all: "All", image: "Images", sound: "Audio", video: "Video", doc: "Docs", follow: "Latest", followShort: "Latest", close: "Close",
+    copy: "Copy path", open: "Open", copied: "Path copied", firstOnly: "start only",
+    now: "just now", minutes: n => `${n} min ago`, hours: n => `${n} h ago`, days: n => `${n} d ago`,
+    looking: "Looking for files…", loading: "Loading…",
+    none: "Nothing here yet", noneHint: "Images, audio, video and documents made in this folder show up here",
+    remote: "Folders on another machine aren't supported", unreadable: "Couldn't read the folder",
+    broken: "Couldn't preview this file", brokenHint: "It may be damaged, or in a format that isn't supported",
+    cut: "Only the start is shown. Open the file to see the rest.",
+    missing: path => `File not found: ${path}`, cantPlay: "Couldn't play this file", cantOpen: "Couldn't open this file",
+  },
+  ja: {
+    all: "すべて", image: "画像", sound: "音声", video: "動画", doc: "文書", follow: "最新を追う", followShort: "最新", close: "閉じる",
+    copy: "パスをコピー", open: "開く", copied: "パスをコピーしました", firstOnly: "先頭だけ表示",
+    now: "たった今", minutes: n => `${n}分前`, hours: n => `${n}時間前`, days: n => `${n}日前`,
+    looking: "探しています…", loading: "読み込み中…",
+    none: "まだ何もありません", noneHint: "画像・音声・動画・文書がこのフォルダに作られると、ここに出ます",
+    remote: "別のマシンのフォルダには未対応です", unreadable: "フォルダを読めませんでした",
+    broken: "プレビューできませんでした", brokenHint: "ファイルが壊れているか、対応していない形式です",
+    cut: "長いので途中まで表示しています。全体は「開く」で見られます",
+    missing: path => `ファイルが見つかりません: ${path}`, cantPlay: "再生できませんでした", cantOpen: "開けませんでした",
+  },
+};
+let words = WORDS.en;
 
 const typeOf = path => /\.([^./]+)$/.exec(path)?.[1].toLowerCase() ?? "";
 const kindOf = path => KINDS.find(k => k.types.split(" ").includes(typeOf(path)))?.id ?? null;
@@ -39,10 +66,10 @@ const fenced = text => {
 
 function ago(mtime) {
   const s = Math.max(0, Date.now() / 1000 - mtime);
-  if (s < 60) return "たった今";
-  if (s < 3600) return `${Math.floor(s / 60)}分前`;
-  if (s < 86400) return `${Math.floor(s / 3600)}時間前`;
-  return `${Math.floor(s / 86400)}日前`;
+  if (s < 60) return words.now;
+  if (s < 3600) return words.minutes(Math.floor(s / 60));
+  if (s < 86400) return words.hours(Math.floor(s / 3600));
+  return words.days(Math.floor(s / 86400));
 }
 
 async function media(...args) {
@@ -80,7 +107,14 @@ export default class Showcase extends View {
     this.sound = { pid: null, from: 0, startedAt: 0, playing: false, turn: 0 };
     this.closed = `${appHome()}/${CACHE}/${hash(`${Date.now()} ${Math.random()}`)}.closed`; // see close()
     this.status = "loading";
+    this.worded = checking(); // nothing is drawn before the language is known
     if (checking()) return;
+    cx.spawn(async cx => {
+      const r = await exec("defaults", ["read", "-g", "AppleLanguages"]).catch(() => null);
+      words = /\bja\b/.test(r?.stdout ?? "") ? WORDS.ja : WORDS.en;
+      this.worded = true;
+      cx.notify();
+    });
     cx.spawn(async cx => {
       await media("sweep", `${appHome()}/${CACHE}`, `${appHome()}/${OPEN}`).catch(() => null);
       this.inboxLoop(cx, Boolean(p.overlay));
@@ -247,7 +281,7 @@ export default class Showcase extends View {
   async open(path, cx) {
     if (path.startsWith("~/")) path = `${home()}${path.slice(1)}`;
     const r = await exec("stat", ["-f", "%m %z", path]);
-    if (r.code !== 0) { notify({ title: "Showcase", body: `ファイルが見つかりません: ${path}`, level: "error" }); return; }
+    if (r.code !== 0) { notify({ title: "Showcase", body: words.missing(path), level: "error" }); return; }
     const [mtime, size] = r.stdout.trim().split(" ").map(Number);
     const item = { path, mtime, size, kind: kindOf(path) ?? "doc" };
     this.extra = [item, ...this.extra.filter(e => e.path !== path)].slice(0, 20);
@@ -373,7 +407,7 @@ export default class Showcase extends View {
         s.pid = pid;
       } catch {
         if (s.turn === turn) s.playing = false;
-        notify({ title: "Showcase", body: "再生できませんでした", level: "error" });
+        notify({ title: "Showcase", body: words.cantPlay, level: "error" });
         cx.notify();
       }
     });
@@ -433,15 +467,15 @@ export default class Showcase extends View {
   external(command, args, cx, done) {
     cx.spawn(async () => {
       const r = await exec(command, args).catch(() => null);
-      if (r?.code !== 0) notify({ title: "Showcase", body: "開けませんでした", level: "error" });
+      if (r?.code !== 0) notify({ title: "Showcase", body: words.cantOpen, level: "error" });
       else if (done) notify({ title: "Showcase", body: done, level: "success", timeout: 2000 });
     });
   }
 
   // ---- drawing
 
-  button(id, label, t, onClick, on = false) {
-    return div().id(id).h(24).px(8).flex().flex_none().items_center().rounded(6).text_size(12).cursor_pointer()
+  button(id, label, t, onClick, on = false, pad = 8) {
+    return div().id(id).h(24).px(pad).flex().flex_none().items_center().rounded(6).text_size(12).cursor_pointer()
       .text_color(on ? t.foreground : t.muted).when(on, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
       .on_click((_e, cx) => { onClick(cx); cx.notify(); }).child(label);
   }
@@ -479,7 +513,7 @@ export default class Showcase extends View {
       .child(div().id("preview-text").flex_1().min_h(0).overflow_hidden()
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation()) // keep the keyboard on the text, to copy
         .child(TextView.markdown(`text-${shown.key}`, shown.text).raw_html(false).selectable(true).scrollable(true)))
-      .when(shown.cut, el => el.child(div().flex_none().pt(6).text_size(11).text_color(t.dim).child("長いので途中まで表示しています。全体は「開く」で見られます")));
+      .when(shown.cut, el => el.child(div().flex_none().pt(6).text_size(11).text_color(t.dim).child(words.cut)));
   }
 
   pages(shown, box, t) {
@@ -515,8 +549,8 @@ export default class Showcase extends View {
   preview(item, box, t) {
     if (!item) return this.empty(t);
     const shown = this.shown;
-    if (!shown || shown.status === "loading") return this.note("読み込み中…", null, t);
-    if (shown.status === "error") return this.note("プレビューできませんでした", "ファイルが壊れているか、対応していない形式です", t);
+    if (!shown || shown.status === "loading") return this.note(words.loading, null, t);
+    if (shown.status === "error") return this.note(words.broken, words.brokenHint, t);
     if (item.kind === "sound") return this.player(shown, box, t);
     if (item.kind === "video") return this.video(item, shown, box, t);
     if (shown.text !== undefined) return this.text(shown, t);
@@ -524,24 +558,24 @@ export default class Showcase extends View {
   }
 
   empty(t) {
-    if (this.status === "remote") return this.note("別のマシンのフォルダには未対応です", null, t);
-    if (this.status === "error") return this.note("フォルダを読めませんでした", this.error, t);
-    if (this.status === "loading") return this.note("探しています…", null, t);
-    return this.note("まだ何もありません", "画像・音声・動画・文書がこのフォルダに作られると、ここに出ます", t);
+    if (this.status === "remote") return this.note(words.remote, null, t);
+    if (this.status === "error") return this.note(words.unreadable, this.error, t);
+    if (this.status === "loading") return this.note(words.looking, null, t);
+    return this.note(words.none, words.noneHint, t);
   }
 
   details(item, narrow, t) {
     const shown = this.shown;
     const size = shown?.w && (item.kind === "image" || item.kind === "video") ? `${shown.w}×${shown.h}` : null;
-    const facts = [size, shown?.firstOnly ? "先頭だけ表示" : null, shown?.duration ? clock(shown.duration) : null, bytes(item.size), ago(item.mtime)];
+    const facts = [size, shown?.firstOnly ? words.firstOnly : null, shown?.duration ? clock(shown.duration) : null, bytes(item.size), ago(item.mtime)];
     return h_flex().h(DETAILS).flex_none().px(12).gap(4).items_center().border_t(1).border_color(t.border)
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().child(baseName(item.path)))
         .child(div().truncate().text_size(11).text_color(t.dim).child(facts.filter(Boolean).join(" · "))))
       .when(!narrow, el => el
-        .child(this.button("copy", "パスをコピー", t, cx => this.external("sh", ["-c", 'printf %s "$1" | LC_ALL=en_US.UTF-8 pbcopy', "copy", item.path], cx, "パスをコピーしました")))
+        .child(this.button("copy", words.copy, t, cx => this.external("sh", ["-c", 'printf %s "$1" | LC_ALL=en_US.UTF-8 pbcopy', "copy", item.path], cx, words.copied)))
         .child(this.button("reveal", "Finder", t, cx => this.external("open", ["-R", item.path], cx))))
-      .child(this.button("app", "開く", t, cx => this.external("/usr/bin/open", [item.path], cx)));
+      .child(this.button("app", words.open, t, cx => this.external("/usr/bin/open", [item.path], cx)));
   }
 
   row(item, t) {
@@ -575,11 +609,11 @@ export default class Showcase extends View {
     if (!checking() && where && (where.cwd !== this.where?.cwd || where.machine !== this.where?.machine)) this.moveTo(where, cx);
     const t = theme(), overlay = props()?.overlay;
     const size = this.size ?? { width: 420, height: 700 };
-    const narrow = size.width < 340;
+    const narrow = size.width < 340, pad = size.width < 380 ? 5 : 8; // the header's buttons just fit at 300
     const list = this.visible(), item = this.current(), have = new Set(this.all().map(i => i.kind));
     const rows = item ? clamp(Math.round(size.height * 0.36), ROW + 12, list.length * ROW + 12) : 0;
     const box = { width: size.width - 24, height: size.height - HEADER - DETAILS - rows - 24 };
-    return v_flex().id("showcase").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13)
+    return v_flex().id("showcase").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13).opacity(this.worded ? 1 : 0)
       .track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .on_mouse_down("left", () => this.handle.focus())
       .on_drop((e, cx) => cx.spawn(async cx => { for (const path of e.paths) await this.open(path, cx); }))
@@ -588,16 +622,16 @@ export default class Showcase extends View {
         this.size = { width: s.width / zoom, height: s.height / zoom };
         cx.notify();
       })
-      .child(h_flex().h(HEADER).flex_none().px(12).gap(2).items_center().border_b(1).border_color(t.border)
+      .child(h_flex().h(HEADER).flex_none().px(narrow ? 8 : 12).gap(2).items_center().border_b(1).border_color(t.border)
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(narrow ? "" : this.root ? baseName(this.root) || "/" : "Showcase"))
-        .children([{ id: "all", label: "すべて" }, ...KINDS.filter(k => k.id === this.filter || have.has(k.id))]
-          .map(({ id, label }) => this.button(`filter-${id}`, label, t, cx => { this.filter = id; this.settle(cx); }, this.filter === id)))
-        .child(div().w(1).h(16).mx(6).flex_none().bg(t.border))
-        .child(this.button("follow", narrow ? "最新" : "最新を追う", t, cx => {
+        .children([{ id: "all" }, ...KINDS.filter(k => k.id === this.filter || have.has(k.id))]
+          .map(({ id }) => this.button(`filter-${id}`, words[id], t, cx => { this.filter = id; this.settle(cx); }, this.filter === id, pad)))
+        .child(div().w(1).h(16).mx(narrow ? 3 : 6).flex_none().bg(t.border))
+        .child(this.button("follow", narrow ? words.followShort : words.follow, t, cx => {
           this.follow = !this.follow;
           this.settle(cx);
-        }, this.follow))
-        .when(Boolean(overlay), el => el.child(this.button("close", "閉じる", t, () => closeOverlay(overlay)))))
+        }, this.follow, pad))
+        .when(Boolean(overlay), el => el.child(this.button("close", words.close, t, () => closeOverlay(overlay)))))
       .child(div().flex_1().min_h(0).p(12).child(this.preview(item, box, t)))
       .when(Boolean(item), el => el.child(this.details(item, narrow, t))
         .child(v_flex().id("list").h(rows).flex_none().p(6).border_t(1).border_color(t.border)

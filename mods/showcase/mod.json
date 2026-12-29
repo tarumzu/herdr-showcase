@@ -7,7 +7,7 @@
     { "kind": "file", "pattern": "(?i)\\.(png|jpe?g|gif|webp|svg|bmp|tiff?|heic|avif|mp3|wav|m4a|aac|aiff?|flac|caf|ogg|opus|mp4|mov|m4v|webm|pdf)$" }
   ],
   "palette": [
-    { "title": "Showcase: 横に開く", "command": "pane.split", "args": { "direction": "right", "mod": "showcase" }, "words": "ショーケース open beside image picture audio sound video document preview 画像 音声 動画 文書 プレビュー" },
-    { "title": "Showcase: ダイアログで開く", "command": "mod.open", "args": { "name": "showcase" }, "words": "ショーケース open dialog image picture audio sound video document preview 画像 音声 動画 文書 プレビュー" }
+    { "title": "Showcase: Open beside (横に開く)", "command": "pane.split", "args": { "direction": "right", "mod": "showcase" }, "words": "ショーケース open beside image picture audio sound video document preview 画像 音声 動画 文書 プレビュー" },
+    { "title": "Showcase: Open in a dialog (ダイアログで開く)", "command": "mod.open", "args": { "name": "showcase" }, "words": "ショーケース open dialog image picture audio sound video document preview 画像 音声 動画 文書 プレビュー" }
   ]
 }
