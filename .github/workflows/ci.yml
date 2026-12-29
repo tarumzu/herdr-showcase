@@ -41,7 +41,7 @@ jobs:
           node-version: 24
       - run: npm run test:portable
 
-  # What is built on the tools that ship with macOS, and whether Herdr can load the mod.
+  # All tests, with those for what is built on the tools that ship with macOS.
   mac:
     name: Test on macOS
     runs-on: macos-latest
@@ -54,5 +54,14 @@ jobs:
         with:
           node-version: 24
       - run: npm test
-      - run: brew install --cask herdr-app
-      - run: herdr-app check mods/showcase
+
+  herdr:
+    name: Loads in Herdr
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: curl -fsSL https://releases.herdr.dev/app/install.sh | sh
+      - run: ~/.local/bin/herdr-app check mods/showcase
