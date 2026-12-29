@@ -1,6 +1,6 @@
 #!/bin/sh
-# Stands in for macOS's open in Herdr's terminals: pictures, sounds, videos and documents that an
-# agent opens are shown in Showcase instead. Everything else goes to the real one: what a person
+# Stands in for macOS's open in Herdr's terminals: pictures, sounds, videos, documents and apps for a
+# phone that an agent opens are shown in Showcase instead. Everything else goes to the real one: what a person
 # opens, links, folders, web pages and any call with an option (open -a, open -R).
 # It works by coming before /usr/bin in PATH, which the shell's startup files see to:
 #   [ -n "$HC_TERMINAL_ID" ] && PATH="$HOME/.config/herdr-app/mods/showcase/bin:$PATH"
@@ -19,7 +19,8 @@ EOF
   return 1
 }
 
-# Showcase can show all of them. The types are those in main.js, but for HTML, which needs a browser.
+# Showcase can show all of them. The types are those in main.js, but for what has a better place to
+# go: HTML (a browser), and zip and dmg (unpacked or mounted).
 ours() {
   [ -n "$HC_TERMINAL_ID" ] && [ $# -gt 0 ] || return 1
   # An agent reads what a command prints; a person has it on screen.
@@ -32,6 +33,7 @@ ours() {
     mp3 | wav | m4a | aac | aif | aiff | flac | caf | ogg | opus) ;;
     mp4 | mov | m4v | webm) ;;
     pdf | md | markdown | txt | csv | tsv | docx | xlsx | pptx | rtf) ;;
+    apk | aab | ipa) ;;
     *) return 1 ;;
     esac
   done

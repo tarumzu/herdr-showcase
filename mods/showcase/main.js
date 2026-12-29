@@ -1,5 +1,5 @@
-// Pictures, sounds, videos and documents in the focused terminal's project, newest first, with a
-// preview and a sound player.
+// Pictures, sounds, videos, documents and packages in the focused terminal's project, newest first,
+// with a preview and a sound player.
 //
 // image() only reads files inside Herdr's own folder and doesn't follow links, so what is shown is
 // copied to data/showcase/cache first. Mods have no sound element: player.js plays through macOS.
@@ -13,8 +13,10 @@ const KINDS = [
   { id: "sound", types: "mp3 wav m4a aac aif aiff flac caf ogg opus" },
   { id: "video", types: "mp4 mov m4v webm" },
   { id: "doc", types: "pdf md markdown txt csv tsv html htm docx xlsx pptx rtf" },
+  { id: "other", types: "apk aab ipa zip dmg" }, // and any other file that is opened by hand
 ];
 const OGG = /\.(ogg|opus)$/i, MARKDOWN = /\.(md|markdown)$/i, PLAIN = /\.(txt|csv|tsv)$/i, PDF = /\.pdf$/i;
+const APP = /\.(apk|aab|ipa)$/i; // for a phone: nothing on a Mac opens them
 const CACHE = "data/showcase/cache";
 const OPEN = "data/showcase/open"; // see inboxLoop
 const BARS = 72;
@@ -24,22 +26,22 @@ const PLAYER_START = 250; // ms from asking for a player until it is heard
 // Japanese if it is the first of the preferred languages in macOS, else English. Set in init.
 const WORDS = {
   en: {
-    all: "All", image: "Images", sound: "Audio", video: "Video", doc: "Docs", follow: "Latest", followShort: "Latest", close: "Close",
+    all: "All", image: "Images", sound: "Audio", video: "Video", doc: "Docs", other: "Other", follow: "Latest", followShort: "Latest", close: "Close",
     copy: "Copy path", open: "Open", copied: "Path copied", firstOnly: "start only",
     now: "just now", minutes: n => `${n} min ago`, hours: n => `${n} h ago`, days: n => `${n} d ago`,
     looking: "Looking for files…", loading: "Loading…",
-    none: "Nothing here yet", noneHint: "Images, audio, video and documents made in this folder show up here",
+    none: "Nothing here yet", noneHint: "Images, audio, video, documents and packages made in this folder show up here",
     remote: "Folders on another machine aren't supported", unreadable: "Couldn't read the folder",
     broken: "Couldn't preview this file", brokenHint: "It may be damaged, or in a format that isn't supported",
     cut: "Only the start is shown. Open the file to see the rest.",
     missing: path => `File not found: ${path}`, cantPlay: "Couldn't play this file", cantOpen: "Couldn't open this file",
   },
   ja: {
-    all: "すべて", image: "画像", sound: "音声", video: "動画", doc: "文書", follow: "最新を追う", followShort: "最新", close: "閉じる",
+    all: "すべて", image: "画像", sound: "音声", video: "動画", doc: "文書", other: "その他", follow: "最新を追う", followShort: "最新", close: "閉じる",
     copy: "パスをコピー", open: "開く", copied: "パスをコピーしました", firstOnly: "先頭だけ表示",
     now: "たった今", minutes: n => `${n}分前`, hours: n => `${n}時間前`, days: n => `${n}日前`,
     looking: "探しています…", loading: "読み込み中…",
-    none: "まだ何もありません", noneHint: "画像・音声・動画・文書がこのフォルダに作られると、ここに出ます",
+    none: "まだ何もありません", noneHint: "画像・音声・動画・文書・アプリのファイルがこのフォルダに作られると、ここに出ます",
     remote: "別のマシンのフォルダには未対応です", unreadable: "フォルダを読めませんでした",
     broken: "プレビューできませんでした", brokenHint: "ファイルが壊れているか、対応していない形式です",
     cut: "長いので途中まで表示しています。全体は「開く」で見られます",
@@ -57,6 +59,10 @@ const baseName = path => path.split("/").pop();
 const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
 const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const bytes = n => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`;
+const stamp = mtime => {
+  const d = new Date(mtime * 1000), two = n => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+};
 const hash = text => { let h = 5381; for (const c of text) h = ((h * 33) ^ c.codePointAt(0)) >>> 0; return h.toString(36); };
 const keyOf = item => `${hash(item.path)}-${item.mtime}-${item.size}`;
 // Plain text as a Markdown code block, with a fence longer than any in the text.
@@ -249,7 +255,7 @@ export default class Showcase extends View {
   }
 
   async give(paths, at, cx) {
-    this.extra = [...paths.map(path => ({ path, kind: kindOf(path) ?? "doc" })), ...this.extra.filter(e => !paths.includes(e.path))].slice(0, 20);
+    this.extra = [...paths.map(path => ({ path, kind: kindOf(path) ?? "other" })), ...this.extra.filter(e => !paths.includes(e.path))].slice(0, 20);
     await this.recheck();
     const first = paths.find(path => this.extra.some(e => e.path === path));
     if (!first) return;
@@ -271,7 +277,7 @@ export default class Showcase extends View {
           this.drawAgain = false;
           for (const item of this.all()) {
             const key = keyOf(item);
-            if (item.kind === "sound" || (item.kind === "doc" && drawnAs(item.path) === "text") || this.thumbs[key] !== undefined) continue;
+            if (item.kind === "sound" || item.kind === "other" || (item.kind === "doc" && drawnAs(item.path) === "text") || this.thumbs[key] !== undefined) continue;
             const file = `${CACHE}/${key}.thumb.png`;
             this.thumbs[key] = await media(item.kind === "image" ? "thumb" : "look", item.path, `${appHome()}/${file}`, 160).then(() => file, () => false);
             cx.notify();
@@ -287,7 +293,7 @@ export default class Showcase extends View {
     const r = await exec("stat", ["-f", "%m %z", path]);
     if (r.code !== 0) { notify({ title: "Showcase", body: words.missing(path), level: "error" }); return; }
     const [mtime, size] = r.stdout.trim().split(" ").map(Number);
-    const item = { path, mtime, size, kind: kindOf(path) ?? "doc" };
+    const item = { path, mtime, size, kind: kindOf(path) ?? "other" };
     this.extra = [item, ...this.extra.filter(e => e.path !== path)].slice(0, 20);
     this.filter = "all";
     this.select(item, cx);
@@ -358,11 +364,12 @@ export default class Showcase extends View {
       const [seconds, peaks = ""] = (await media("wave", item.path, BARS, copy ?? "")).split("\n");
       return { play: copy ?? item.path, duration: Number(seconds), peaks: peaks.trim().split(" ").filter(Boolean).map(Number) };
     }
-    const look = async () => {
-      const [w, h, seconds] = (await media("look", item.path, `${appHome()}/${out}.png`, 1600)).trim().split(" ").map(Number);
+    const look = async limit => {
+      const [w, h, seconds] = (await media("look", item.path, `${appHome()}/${out}.png`, 1600, limit ?? 30)).trim().split(" ").map(Number);
       return { file: `${out}.png`, w, h, duration: seconds };
     };
     if (item.kind === "video") return look();
+    if (item.kind === "other" && kindOf(item.path)) return {}; // see card()
     const how = drawnAs(item.path);
     if (how === "pages") return this.loadPage(item, key, 1);
     if (how === "look") return { ...await look(), paper: true, firstOnly: !/\.html?$/i.test(item.path) };
@@ -371,8 +378,8 @@ export default class Showcase extends View {
       const at = text.indexOf("\n"), body = text.slice(at + 1).trimEnd();
       return { text: MARKDOWN.test(item.path) ? body : fenced(body), cut: text.slice(0, at) === "cut" };
     } catch (error) {
-      if (kindOf(item.path)) throw error;
-      return look(); // some other kind of file, opened by hand
+      if (item.kind !== "other") throw error;
+      return look(3).catch(() => ({}));
     }
   }
 
@@ -525,6 +532,22 @@ export default class Showcase extends View {
       .when(shown.cut, el => el.child(div().flex_none().pt(6).text_size(11).text_color(t.dim).child(words.cut)));
   }
 
+  // What can't be previewed: what it is, and ways to get at it.
+  card(item, t) {
+    return v_flex().size_full().items_center().justify_center().gap(6).p(12).overflow_hidden()
+      .child(svg("mods/showcase/other.svg").size(44).text_color(t.dim))
+      .child(div().max_w_full().pt(6).text_center().child(baseName(item.path)))
+      .child(div().text_size(12).text_color(t.muted).child(`${bytes(item.size)} · ${stamp(item.mtime)}`))
+      .child(h_flex().pt(6).gap(8).children(this.pathButtons(item, t, el => el.border(1).border_color(t.border))));
+  }
+
+  pathButtons(item, t, also = el => el) {
+    return [
+      this.button("copy", words.copy, t, cx => this.external("sh", ["-c", 'printf %s "$1" | LC_ALL=en_US.UTF-8 pbcopy', "copy", item.path], cx, words.copied)),
+      this.button("reveal", "Finder", t, cx => this.external("open", ["-R", item.path], cx)),
+    ].map(also);
+  }
+
   pages(shown, box, t) {
     return v_flex().size_full().min_h(0)
       .child(div().flex_1().min_h(0).child(this.picture(shown, { width: box.width, height: box.height - PAGER }, t)))
@@ -563,6 +586,7 @@ export default class Showcase extends View {
     if (item.kind === "sound") return this.player(shown, box, t);
     if (item.kind === "video") return this.video(item, shown, box, t);
     if (shown.text !== undefined) return this.text(shown, t);
+    if (!shown.file) return this.card(item, t);
     return shown.pages > 1 ? this.pages(shown, box, t) : this.picture(shown, box, t);
   }
 
@@ -574,17 +598,15 @@ export default class Showcase extends View {
   }
 
   details(item, narrow, t) {
-    const shown = this.shown;
+    const shown = this.shown, carded = item.kind === "other" && shown?.status === "ready" && !shown.file && shown.text === undefined;
     const size = shown?.w && (item.kind === "image" || item.kind === "video") ? `${shown.w}×${shown.h}` : null;
     const facts = [size, shown?.firstOnly ? words.firstOnly : null, shown?.duration ? clock(shown.duration) : null, bytes(item.size), ago(item.mtime)];
     return h_flex().h(DETAILS).flex_none().px(12).gap(4).items_center().border_t(1).border_color(t.border)
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().child(baseName(item.path)))
         .child(div().truncate().text_size(11).text_color(t.dim).child(facts.filter(Boolean).join(" · "))))
-      .when(!narrow, el => el
-        .child(this.button("copy", words.copy, t, cx => this.external("sh", ["-c", 'printf %s "$1" | LC_ALL=en_US.UTF-8 pbcopy', "copy", item.path], cx, words.copied)))
-        .child(this.button("reveal", "Finder", t, cx => this.external("open", ["-R", item.path], cx))))
-      .child(this.button("app", words.open, t, cx => this.external("/usr/bin/open", [item.path], cx)));
+      .when(!narrow && !carded, el => el.children(this.pathButtons(item, t)))
+      .when(!APP.test(item.path), el => el.child(this.button("app", words.open, t, cx => this.external("/usr/bin/open", [item.path], cx))));
   }
 
   row(item, t) {
@@ -618,8 +640,8 @@ export default class Showcase extends View {
     if (!checking() && where && (where.cwd !== this.where?.cwd || where.machine !== this.where?.machine)) this.moveTo(where, cx);
     const t = theme(), overlay = props()?.overlay;
     const size = this.size ?? { width: 420, height: 700 };
-    const narrow = size.width < 340, pad = size.width < 380 ? 5 : 8; // the header's buttons just fit at 300
     const list = this.visible(), item = this.current(), have = new Set(this.all().map(i => i.kind));
+    const narrow = size.width < 340, pad = size.width >= 380 ? 8 : have.size < KINDS.length ? 5 : 3; // the header's buttons just fit at 300
     const rows = item ? clamp(Math.round(size.height * 0.36), ROW + 12, list.length * ROW + 12) : 0;
     const box = { width: size.width - 24, height: size.height - HEADER - DETAILS - rows - 24 };
     return v_flex().id("showcase").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13).opacity(this.worded ? 1 : 0)
@@ -637,8 +659,9 @@ export default class Showcase extends View {
       })
       .child(h_flex().h(HEADER).flex_none().px(narrow ? 8 : 12).gap(2).items_center().border_b(1).border_color(t.border)
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(narrow ? "" : this.root ? baseName(this.root) || "/" : "Showcase"))
-        .children([{ id: "all" }, ...KINDS.filter(k => k.id === this.filter || have.has(k.id))]
-          .map(({ id }) => this.button(`filter-${id}`, words[id], t, cx => { this.filter = id; this.settle(cx); }, this.filter === id, pad)))
+        .child(h_flex().id("filters").flex_initial().min_w(0).gap(2).overflow_x_scroll()
+          .children([{ id: "all" }, ...KINDS.filter(k => k.id === this.filter || have.has(k.id))]
+            .map(({ id }) => this.button(`filter-${id}`, words[id], t, cx => { this.filter = id; this.settle(cx); }, this.filter === id, pad))))
         .child(div().w(1).h(16).mx(narrow ? 3 : 6).flex_none().bg(t.border))
         .child(this.button("follow", narrow ? words.followShort : words.follow, t, cx => {
           this.follow = !this.follow;

@@ -1,8 +1,8 @@
 # Showcase
 
-A pane beside the terminal that shows what agents make. It lists the pictures, sounds, videos and
-documents in the focused terminal's project, newest first, with a large preview of one of them: a
-picture, a sound player with a waveform, a still from a video, or a document. When a new file
+A pane beside the terminal that shows what agents make. It lists the pictures, sounds, videos,
+documents and app packages in the focused terminal's project, newest first, with a large preview of
+one of them: a picture, a sound player with a waveform, a still from a video, or a document. When a new file
 appears, the preview moves to it. Agents can also put files there themselves.
 
 ![Showcase](preview.png)
@@ -13,8 +13,8 @@ One column, all colors from `theme()`, 13px text. From top to bottom:
 
 1. **Header, 40px**, with a border below. On the left the project folder's name in `muted`. On the
    right, 24px-high text buttons (12px, 6px corners; `selected` background when on): All, then one
-   filter for each kind that has files: Images, Audio, Video, Docs. A 1px divider, then Latest. In a
-   dialog, also Close.
+   filter for each kind that has files: Images, Audio, Video, Docs, Other. A 1px divider, then
+   Latest. In a dialog, also Close.
 2. **Preview**, the space that is left, with 12px padding:
    - *Picture:* fitted and centered, never enlarged.
    - *Sound:* 72 bars, up to 560px wide and 32–120px tall, `accent` up to the playhead and `border`
@@ -24,15 +24,19 @@ One column, all colors from `theme()`, 13px text. From top to bottom:
      ‹, `2 / 5` and ›.
    - *Markdown:* rendered. *Text, CSV, TSV:* a code block. Both can be selected and scrolled.
    - *HTML, Word, Excel, PowerPoint, RTF:* Quick Look's picture of it, on white.
+   - *apk, aab, ipa, zip, dmg (Other):* a 44px box icon, the name, the size with the date and time,
+     and bordered Copy path and Finder buttons. Any other file that is dropped or given by an agent is
+     shown as text, else as Quick Look's picture, else like this.
 3. **Details, 44px**, with a border above. The file name over an 11px line in `dim`: pixel size for
    pictures and videos, "start only" for Office and RTF files, length, file size, age. On the right
-   Copy path, Finder and Open.
+   Copy path, Finder and Open; not the first two if the preview has them, and not Open for apk, aab
+   and ipa, which nothing on a Mac opens.
 4. **List**, up to 36% of the height, scrolling. Rows are 48px: a 36px thumbnail, or an icon for
-   sounds and text; the name over its folder; the age on the right. The chosen row has `selected`
+   sounds, text and Other; the name over its folder; the age on the right. The chosen row has `selected`
    behind it.
 
 Narrower than 340px, the folder name, Copy path and Finder go away. Below 380px the header's buttons
-move closer together, so that they fit down to about 300px.
+move closer together, so that they fit down to about 300px. The filters scroll sideways below that.
 
 All wording exists in English and Japanese. Japanese is used if it is the first of the
 preferred languages in macOS (`defaults read -g AppleLanguages`).
@@ -81,13 +85,13 @@ One mod, `mods/showcase/`. No layout and no shipped mods.
 - `show.sh`: writes the paths to `data/showcase/open/<tab>`, which the view watches. `<tab>.pane`
   beside it holds the pane's id. It calls `herdr-app ls`, `status` and `do` with `pane.split`,
   `pane.resize`, `pane.focus` and `showcase.wake`. Calls take turns through `lockf`.
-- `bin/open`: comes before `/usr/bin/open` in `PATH`. Passes media and documents that an agent opens
-  to `show.sh`, and everything else to the real one.
+- `bin/open`: comes before `/usr/bin/open` in `PATH`. Passes media, documents, apk, aab and ipa that
+  an agent opens to `show.sh`, and everything else to the real one.
 - `on-read.sh`: a hook for after a tool has run, which passes the pictures that agents look at to
   `show.sh`. It takes the JSON of Claude Code (`Read`), Codex (`view_image`), Gemini CLI
   (`read_file`), Cursor (`Read`) and Copilot CLI (`view`), and returns at once without printing.
 - `opencode.js`: the same for OpenCode, as a plugin that calls `on-read.sh`.
-- Art: six small SVG icons, for the four kinds of file plus play and pause.
+- Art: seven small SVG icons, for the five kinds of file plus play and pause.
 
 ## Watch out
 
@@ -106,6 +110,9 @@ One mod, `mods/showcase/`. No layout and no shipped mods.
 - Start `watchFolder` before the scan, or a file made in between is missed. Never walk a home folder
   or a whole disk: scan only its top level every 5 seconds, without watching.
 - Leave source code out of the list. Every edit would be the newest file.
+- `qlmanage -t` never ends for a file it has no picture for, such as a zip or an apk. Stop it after a
+  while: 30 seconds for documents and videos, 3 for types that aren't listed.
+- Android builds fill `build/intermediates` with pictures and half-made packages. Skip it.
 - `sips` draws only the first page of a PDF. CSV files from Excel in Japan are often Shift_JIS.
 - White pages vanish on a light theme without the border.
 - `pane.resize` by 0px tells whether a pane still exists, also in a hidden tab. Without that check

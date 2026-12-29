@@ -5,8 +5,9 @@
 #                                             each argument is one kind ("png,jpg") with its own limit
 #   media.sh thumb <src> <out.png> <edge>     small picture for the list
 #   media.sh full  <src> <out-without-ext>    copy to show: "<file name> <width> <height>"
-#   media.sh look  <src> <out.png> <edge>     Quick Look's picture of a video or document:
-#                                             "<width> <height>", and the seconds of a video
+#   media.sh look  <src> <out.png> <edge> [seconds]  Quick Look's picture of a video or document:
+#                                             "<width> <height>", and the seconds of a video.
+#                                             Gives up after so many seconds, or 30
 #   media.sh page  <src> <out.png> <n>        one page of a PDF: "<width> <height> <page> <pages>"
 #   media.sh text  <src>                      "all" or "cut", then the text as UTF-8
 #   media.sh wave  <src> <bars> [copy.wav]    duration in seconds, then peaks from 0 to 100;
@@ -50,7 +51,7 @@ scan)
   find "$dir" -maxdepth "$depth" \
     \( -type d \( -name node_modules -o -name .git -o -name .venv -o -name venv -o -name site-packages \
        -o -name Pods -o -name DerivedData -o -name .gradle -o -name .next -o -name .cache \
-       -o -path "$skip" \) -prune \) -o \
+       -o -path '*/build/intermediates' -o -path "$skip" \) -prune \) -o \
     \( -type f -size +0 \( "$@" \) -print0 \) 2>/dev/null |
     xargs -0 stat -f '%m%t%z%t%N' 2>/dev/null | sort -rn | awk -v kinds="$kinds" -v limit="$LIMIT" '
       BEGIN { n = split(kinds, list, " "); for (k = 1; k <= n; k++) { m = split(list[k], types, ","); for (i = 1; i <= m; i++) kind[types[i]] = k } }
@@ -95,7 +96,15 @@ look)
   else
     tmp=$(mktemp -d) || exit 1
     trap 'rm -rf "$tmp"' EXIT
-    qlmanage -t -s "$4" -o "$tmp" "$2" >/dev/null 2>&1
+    # It never ends for a file it has no picture for, such as a zip.
+    qlmanage -t -s "$4" -o "$tmp" "$2" >/dev/null 2>&1 &
+    left=$((${5:-30} * 10))
+    while kill -0 $! 2>/dev/null; do
+      [ "$left" -gt 0 ] || { kill $!; break; }
+      left=$((left - 1))
+      sleep 0.1
+    done
+    wait $! 2>/dev/null
     mv "$tmp"/*.png "$3" 2>/dev/null || { echo "Quick Look can't draw this" >&2; exit 1; }
   fi
   size=$(sips -g pixelWidth -g pixelHeight "$3" 2>/dev/null | awk '/pixelWidth/{w=$2} /pixelHeight/{h=$2} END{print w+0, h+0}')
