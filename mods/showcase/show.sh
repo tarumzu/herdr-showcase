@@ -15,10 +15,10 @@ for file; do
 "
 done
 
-spaces=$(herdr-app ls) && status=$(herdr-app status) || {
+if ! spaces=$(herdr-app ls) || ! status=$(herdr-app status); then
   echo "can't reach Herdr: it isn't running, or this runs in a sandbox that needs your permission to leave" >&2
   exit 1
-}
+fi
 
 # One at a time, whichever way it was called, or two at the same moment would open two panes.
 if [ -z "$SHOWCASE_TURN" ]; then

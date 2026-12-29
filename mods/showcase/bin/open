@@ -14,7 +14,7 @@ nested() {
     read -r p tty <<EOF
 $(ps -o ppid=,tty= -p "$p" 2>/dev/null)
 EOF
-    case "$tty" in '' | '??' | "$own") ;; *) [ -z "$own" ] || return 0; own=$tty ;; esac
+    case "$tty" in '' | '?'* | "$own") ;; *) [ -z "$own" ] || return 0; own=$tty ;; esac
   done
   return 1
 }

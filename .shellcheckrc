@@ -1,0 +1,2 @@
+# "do" is a command of herdr-app, not a loop.
+disable=SC1010

@@ -1,0 +1,78 @@
+import { spawn, spawnSync } from "node:child_process";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { after } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { crc32, deflateSync } from "node:zlib";
+
+export const REPO = dirname(dirname(fileURLToPath(import.meta.url)));
+export const MOD = join(REPO, "mods/showcase");
+
+/** A folder of its own, gone after the tests of the file. */
+export function folder() {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "showcase test ")));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+export function write(path, content, mode) {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, content);
+  if (mode) chmodSync(path, mode);
+  return path;
+}
+
+export const copy = (name, to) => { mkdirSync(dirname(to), { recursive: true }); cpSync(join(MOD, name), to); return to; };
+export const read = path => (existsSync(path) ? readFileSync(path, "utf8") : "");
+
+/** Only what is given: whoever runs the tests may be in Herdr, or an agent. */
+export const env = more => ({ PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: process.env.HOME, TMPDIR: tmpdir(), LANG: "en_US.UTF-8", ...more });
+
+export function sh(script, args = [], { input = "", cwd, ...more } = {}) {
+  const r = spawnSync("/bin/sh", [script, ...args], { input, cwd, env: env(more.env), encoding: "utf8", timeout: 60000 });
+  return { code: r.status, out: r.stdout, err: r.stderr };
+}
+
+/** Runs a line of shell without any terminal, and not as a child of this process. */
+export function detached(line, more) {
+  spawn("/bin/sh", ["-c", `(${line}) </dev/null >/dev/null 2>&1 &`], { detached: true, stdio: "ignore", env: env(more) }).unref();
+}
+
+export async function until(check, ms = 10000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) { const v = check(); if (v) return v; }
+  return check();
+}
+
+export function png(width, height) {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]), out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0); body.copy(out, 4); out.writeUInt32BE(crc32(body), body.length + 4);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(width, 0); head.writeUInt32BE(height, 4); head.set([8, 0, 0, 0, 0], 8); // 8-bit gray
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head),
+    chunk("IDAT", deflateSync(Buffer.alloc((width + 1) * height, 128).map((v, i) => (i % (width + 1) ? v : 0)))), chunk("IEND", Buffer.alloc(0))]);
+}
+
+/** Silent in the first half, a tone in the second. */
+export function wav(seconds, rate = 8000) {
+  const n = seconds * rate, out = Buffer.alloc(44 + n * 2);
+  out.write("RIFF", 0); out.writeUInt32LE(36 + n * 2, 4); out.write("WAVEfmt ", 8); out.writeUInt32LE(16, 16);
+  out.writeUInt16LE(1, 20); out.writeUInt16LE(1, 22); out.writeUInt32LE(rate, 24); out.writeUInt32LE(rate * 2, 28);
+  out.writeUInt16LE(2, 32); out.writeUInt16LE(16, 34); out.write("data", 36); out.writeUInt32LE(n * 2, 40);
+  for (let i = n / 2; i < n; i++) out.writeInt16LE(Math.round(20000 * Math.sin(i / 3)), 44 + i * 2);
+  return out;
+}
+
+export function pdf(pages) {
+  const ids = Array.from({ length: pages }, (_, i) => i + 3);
+  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", `<< /Type /Pages /Count ${pages} /Kids [${ids.map(i => `${i} 0 R`).join(" ")}] >>`,
+    ...ids.map(() => "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 200] >>")];
+  let out = "%PDF-1.4\n";
+  const at = objects.map((o, i) => { const start = out.length; out += `${i + 1} 0 obj\n${o}\nendobj\n`; return start; });
+  const table = out.length;
+  return `${out}xref\n0 ${at.length + 1}\n0000000000 65535 f \n${at.map(n => `${String(n).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${at.length + 1} /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`;
+}

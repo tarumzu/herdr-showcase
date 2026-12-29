@@ -114,7 +114,7 @@ text)
   trap 'rm -rf "$tmp"' EXIT
   state=all
   if [ "$(stat -f %z "$2")" -gt "$MAX_TEXT" ]; then
-    state=cut
+    state='cut'
     head -c "$MAX_TEXT" "$2" | LC_ALL=C sed '$d' >"$tmp/t" # the last line may end inside a character
   else
     cat "$2" >"$tmp/t" || exit 1
@@ -140,7 +140,10 @@ wave)
     touch "$4"
   elif [ -n "$4" ]; then
     mkdir -p "$(dirname "$4")"
-    afconvert -f WAVE -d LEI16 "$2" "$tmp/copy.wav" >/dev/null 2>&1 && mv "$tmp/copy.wav" "$4" || { echo "can't decode this sound" >&2; exit 1; }
+    if ! afconvert -f WAVE -d LEI16 "$2" "$tmp/copy.wav" >/dev/null 2>&1 || ! mv "$tmp/copy.wav" "$4"; then
+      echo "can't decode this sound" >&2
+      exit 1
+    fi
   fi
   echo "$seconds"
   # 8-bit mono at 8 kHz is plenty for an outline. afconvert's WAVE header is 4096 bytes.
