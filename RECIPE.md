@@ -87,6 +87,8 @@ One mod, `mods/showcase/`. No layout and no shipped mods.
   `show.sh`. It takes the JSON of Claude Code (`Read`), Codex (`view_image`), Gemini CLI
   (`read_file`), Cursor (`Read`) and Copilot CLI (`view`), and returns at once without printing.
 - `opencode.js`: the same for OpenCode, as a plugin that calls `on-read.sh`.
+- `setup.sh`: puts `bin` in `PATH` and adds the hook to the agents it finds. It shows the changes and
+  asks first, keeps what is in the files and a copy of each, and takes it all back with `--remove`.
 - Art: six small SVG icons, for the four kinds of file plus play and pause.
 
 ## Watch out

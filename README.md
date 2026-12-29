@@ -36,8 +36,8 @@ herdr-app check ~/.config/herdr-app/mods/showcase
 
 Or ask an agent in Herdr: *Add the mod at github.com/tarumzu/herdr-showcase to my Herdr.*
 
-To remove it, delete `~/.config/herdr-app/mods/showcase` and `~/.config/herdr-app/data/showcase`,
-and undo what you did under [Set up your agents](#set-up-your-agents).
+To remove it, run `sh ~/.config/herdr-app/mods/showcase/setup.sh --remove` if you set up your agents,
+then delete `~/.config/herdr-app/mods/showcase` and `~/.config/herdr-app/data/showcase`.
 
 ## Use
 
@@ -58,30 +58,47 @@ You can drop a file from Finder on Showcase to see it, and drag one from the lis
 
 ## Set up your agents
 
-Files that an agent saves in the project need no setup. These two steps are for the rest: files that
-an agent opens, and pictures that it looks at. Showcase opens by itself for both.
-
-### 1. When an agent runs `open`
-
-Do this once, for every agent. It adds a line to `~/.zshrc` and `~/.zprofile`; with bash, use
-`~/.bashrc` and `~/.bash_profile`. Then start your agents in a new terminal.
+Files that an agent saves in the project need no setup. For files that an agent opens with `open`,
+and pictures that it looks at, run this once:
 
 ```sh
-for f in ~/.zshrc ~/.zprofile; do
-  echo '[ -n "$HC_TERMINAL_ID" ] && PATH="$HOME/.config/herdr-app/mods/showcase/bin:$PATH"' >> $f
-done
+sh ~/.config/herdr-app/mods/showcase/setup.sh
 ```
 
+It finds your agents, shows what it would change, and asks first. Showcase then opens by itself for
+both. Start your agents in a new terminal afterwards, and run it again when you add an agent.
+`--remove` undoes it.
+
+Two agents need something more from you:
+
+- **Codex:** enter `/hooks` and trust the new hook, or Codex skips it. Its sandbox also blocks `open`,
+  so allow that when Codex asks.
+- **Any agent that isn't listed below:** add this to its instructions file, such as `AGENTS.md`:
+
+  ```md
+  To show me a file, run `sh ~/.config/herdr-app/mods/showcase/show.sh <file>...`
+  ```
+
 What you type yourself still goes to the real `open`, and so do links, folders, web pages and calls
-with options such as `open -a`.
+with options such as `open -a`. The pictures include the screenshots that agents take to check their
+own work.
 
-**Codex** also needs your permission: its sandbox blocks `open`, so allow it when Codex asks.
+This was tried with Claude Code, Codex 0.180 and OpenCode 1.15. The parts for Gemini CLI, Cursor and
+Copilot CLI follow their documentation but haven't been tried yet.
 
-### 2. When an agent looks at a picture
+### By hand
 
-Each agent has its own place for this. If the file exists already, add the new part to what is there.
+This is what the command does. For `open`, with any agent, it adds this line to `~/.zshrc` and
+`~/.zprofile`, or to `~/.bashrc` and `~/.bash_profile`:
 
-<details open>
+```sh
+[ -n "$HC_TERMINAL_ID" ] && PATH="$HOME/.config/herdr-app/mods/showcase/bin:$PATH"
+```
+
+For pictures, it adds a hook to each agent. That needs `/usr/bin/jq`, which recent versions of macOS
+include.
+
+<details>
 <summary><b>Claude Code</b>: <code>~/.claude/settings.json</code></summary>
 
 ```json
@@ -118,8 +135,6 @@ Each agent has its own place for this. If the file exists already, add the new p
   }
 }
 ```
-
-Then start Codex, enter `/hooks`, and trust the new hook. Codex skips it until you do.
 
 </details>
 
@@ -188,21 +203,6 @@ ln -s ~/.config/herdr-app/mods/showcase/opencode.js ~/.config/opencode/plugins/s
 ```
 
 </details>
-
-<details>
-<summary><b>Any other agent</b>: its instructions file, such as <code>AGENTS.md</code></summary>
-
-```md
-To show me a file, run `sh ~/.config/herdr-app/mods/showcase/show.sh <file>...`
-```
-
-</details>
-
-This includes the screenshots that agents take to check their own work. It needs `/usr/bin/jq`, which
-recent versions of macOS include.
-
-Both steps were tried with Claude Code, Codex 0.180 and OpenCode 1.15. The parts for Gemini CLI,
-Cursor and Copilot CLI follow their documentation but haven't been tried yet.
 
 ## What it touches
 
