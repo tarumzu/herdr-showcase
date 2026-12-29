@@ -1,19 +1,23 @@
 #!/bin/sh
-# A Claude Code hook (PostToolUse, matcher "Read", async): a picture that Claude reads in a Herdr
-# terminal is shown in Showcase too, as it is in the conversation. In ~/.claude/settings.json:
-#   {"matcher": "Read", "hooks": [{"type": "command", "async": true,
-#     "command": "sh ~/.config/herdr-app/mods/showcase/on-read.sh"}]}
-# Pictures that subagents read stay out, and so does what Read returns as text (svg, code).
+# For the hooks of coding agents: a picture that an agent looks at in a Herdr terminal is shown in
+# Showcase too. It takes the JSON that a hook gets after a tool has run; README.md has the setup for
+# each agent. It prints nothing and doesn't keep the agent waiting. Any other agent can give it a
+# path: sh on-read.sh <picture>
+# Left out: what is read as text (svg, code), and pictures read by subagents that say they are one.
 [ -n "$HC_TERMINAL_ID" ] || exit 0
-file=$(/usr/bin/jq -r 'select(.tool_name == "Read" and (.agent_id // "") == "") | .tool_input.file_path // empty') || exit 0
+file=$1
+# The tools are Read (Claude Code, Cursor, opencode.js), view_image (Codex), read_file (Gemini CLI)
+# and view (Copilot CLI), which has its arguments as text in some versions.
+[ $# -gt 0 ] || file=$(/usr/bin/jq -r '
+  select((.agent_id // "") == "")
+  | select((.tool_name // .toolName) | IN("Read", "view_image", "read_file", "view"))
+  | .cwd as $cwd
+  | (.tool_input // .toolArgs) | if type == "string" then fromjson else . end
+  | (.file_path // .filePath // .path // empty)
+  | if startswith("/") then . else "\($cwd // ".")/\(.)" end' 2>/dev/null) || exit 0
 case "$(printf %s "${file##*.}" | tr '[:upper:]' '[:lower:]')" in
 png | jpg | jpeg | gif | webp) ;;
 *) exit 0 ;;
 esac
 [ -f "$file" ] || exit 0
-
-# Pictures read at the same moment take turns: the first opens the pane, and each is picked up
-# before the next one replaces it.
-here=$(cd "$(dirname "$0")" && pwd)
-exec /usr/bin/lockf -k -t 20 "${TMPDIR:-/tmp}/showcase-read.lock" \
-  sh -c 'sh "$1" "$2" && sleep 1' - "$here/show.sh" "$file" >/dev/null 2>&1
+sh "$(dirname "$0")/show.sh" "$file" </dev/null >/dev/null 2>&1 &

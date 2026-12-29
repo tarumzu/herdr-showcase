@@ -37,7 +37,7 @@ herdr-app check ~/.config/herdr-app/mods/showcase
 Or ask an agent in Herdr: *Add the mod at github.com/tarumzu/herdr-showcase to my Herdr.*
 
 To remove it, delete `~/.config/herdr-app/mods/showcase` and `~/.config/herdr-app/data/showcase`,
-and undo whichever of the two settings below you added.
+and undo what you did under [Set up your agents](#set-up-your-agents).
 
 ## Use
 
@@ -56,48 +56,153 @@ While **Latest** is on, the preview moves to each new file. Choosing a file your
 
 You can drop a file from Finder on Showcase to see it, and drag one from the list into a terminal.
 
-## Let agents show you things
+## Set up your agents
 
-An agent running in a Herdr terminal can show files beside it. The pane opens if it isn't there, and
-your keyboard stays where it was:
+Files that an agent saves in the project need no setup. These two steps are for the rest: files that
+an agent opens, and pictures that it looks at. Showcase opens by itself for both.
 
-```sh
-sh ~/.config/herdr-app/mods/showcase/show.sh picture.png song.mp3
-```
+### 1. When an agent runs `open`
 
-You can tell your agents about that command, or use either of these so that you don't have to.
-
-### When an agent runs `open`
-
-Add this to `~/.zshrc`, after anything else that changes `PATH`, then start the agent in a new terminal:
+Do this once, for every agent. It adds a line to `~/.zshrc` and `~/.zprofile`; with bash, use
+`~/.bashrc` and `~/.bash_profile`. Then start your agents in a new terminal.
 
 ```sh
-[ -n "$HC_TERMINAL_ID" ] && PATH="$HOME/.config/herdr-app/mods/showcase/bin:$PATH"
+for f in ~/.zshrc ~/.zprofile; do
+  echo '[ -n "$HC_TERMINAL_ID" ] && PATH="$HOME/.config/herdr-app/mods/showcase/bin:$PATH"' >> $f
+done
 ```
 
-In Herdr's terminals, `open song.mp3` from an agent now shows the file in Showcase. What you type
-yourself still goes to the real `open`, and so do links, folders, web pages and calls with options
-such as `open -a`.
+What you type yourself still goes to the real `open`, and so do links, folders, web pages and calls
+with options such as `open -a`.
 
-### When Claude Code reads a picture
+**Codex** also needs your permission: its sandbox blocks `open`, so allow it when Codex asks.
 
-Add this to the `PostToolUse` list under `hooks` in `~/.claude/settings.json`:
+### 2. When an agent looks at a picture
+
+Each agent has its own place for this. If the file exists already, add the new part to what is there.
+
+<details open>
+<summary><b>Claude Code</b>: <code>~/.claude/settings.json</code></summary>
 
 ```json
 {
-  "matcher": "Read",
-  "hooks": [
-    {
-      "type": "command",
-      "command": "sh ~/.config/herdr-app/mods/showcase/on-read.sh 2>/dev/null || true",
-      "async": true
-    }
-  ]
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Read",
+        "hooks": [
+          { "type": "command", "command": "sh ~/.config/herdr-app/mods/showcase/on-read.sh" }
+        ]
+      }
+    ]
+  }
 }
 ```
 
-This includes the screenshots Claude takes to check its own work. Pictures read by subagents are
-left out. It needs `/usr/bin/jq`, which recent versions of macOS include.
+</details>
+
+<details>
+<summary><b>Codex</b>: <code>~/.codex/hooks.json</code></summary>
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "view_image",
+        "hooks": [
+          { "type": "command", "command": "sh ~/.config/herdr-app/mods/showcase/on-read.sh" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Then start Codex, enter `/hooks`, and trust the new hook. Codex skips it until you do.
+
+</details>
+
+<details>
+<summary><b>OpenCode</b>: <code>~/.config/opencode/plugins/</code></summary>
+
+```sh
+mkdir -p ~/.config/opencode/plugins
+ln -s ~/.config/herdr-app/mods/showcase/opencode.js ~/.config/opencode/plugins/showcase.js
+```
+
+</details>
+
+<details>
+<summary><b>Gemini CLI</b>: <code>~/.gemini/settings.json</code></summary>
+
+```json
+{
+  "hooks": {
+    "AfterTool": [
+      {
+        "matcher": "read_file",
+        "hooks": [
+          { "type": "command", "command": "sh ~/.config/herdr-app/mods/showcase/on-read.sh" }
+        ]
+      }
+    ]
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><b>Cursor</b>: <code>~/.cursor/hooks.json</code></summary>
+
+```json
+{
+  "version": 1,
+  "hooks": {
+    "postToolUse": [
+      { "matcher": "Read", "command": "sh ~/.config/herdr-app/mods/showcase/on-read.sh" }
+    ]
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><b>GitHub Copilot CLI</b>: <code>~/.copilot/hooks/showcase.json</code></summary>
+
+```json
+{
+  "version": 1,
+  "hooks": {
+    "postToolUse": [
+      {
+        "type": "command",
+        "matcher": "view",
+        "bash": "sh ~/.config/herdr-app/mods/showcase/on-read.sh"
+      }
+    ]
+  }
+}
+```
+
+</details>
+
+<details>
+<summary><b>Any other agent</b>: its instructions file, such as <code>AGENTS.md</code></summary>
+
+```md
+To show me a file, run `sh ~/.config/herdr-app/mods/showcase/show.sh <file>...`
+```
+
+</details>
+
+This includes the screenshots that agents take to check their own work. It needs `/usr/bin/jq`, which
+recent versions of macOS include.
+
+Both steps were tried with Claude Code, Codex 0.180 and OpenCode 1.15. The parts for Gemini CLI,
+Cursor and Copilot CLI follow their documentation but haven't been tried yet.
 
 ## What it touches
 

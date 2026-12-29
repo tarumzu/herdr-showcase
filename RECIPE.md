@@ -80,11 +80,13 @@ One mod, `mods/showcase/`. No layout and no shipped mods.
 - `link.js`: opens a clicked path in the dialog.
 - `show.sh`: writes the paths to `data/showcase/open/<tab>`, which the view watches. `<tab>.pane`
   beside it holds the pane's id. It calls `herdr-app ls`, `status` and `do` with `pane.split`,
-  `pane.resize`, `pane.focus` and `showcase.wake`.
+  `pane.resize`, `pane.focus` and `showcase.wake`. Calls take turns through `lockf`.
 - `bin/open`: comes before `/usr/bin/open` in `PATH`. Passes media and documents that an agent opens
   to `show.sh`, and everything else to the real one.
-- `on-read.sh`: a Claude Code `PostToolUse` hook for `Read` that passes pictures to `show.sh`, one at
-  a time through `lockf`.
+- `on-read.sh`: a hook for after a tool has run, which passes the pictures that agents look at to
+  `show.sh`. It takes the JSON of Claude Code (`Read`), Codex (`view_image`), Gemini CLI
+  (`read_file`), Cursor (`Read`) and Copilot CLI (`view`), and returns at once without printing.
+- `opencode.js`: the same for OpenCode, as a plugin that calls `on-read.sh`.
 - Art: six small SVG icons, for the four kinds of file plus play and pause.
 
 ## Watch out
@@ -108,6 +110,10 @@ One mod, `mods/showcase/`. No layout and no shipped mods.
 - White pages vanish on a light theme without the border.
 - `pane.resize` by 0px tells whether a pane still exists, also in a hidden tab. Without that check
   `show.sh` opens a second pane.
+- Codex runs each command in a login shell (`zsh -lc`), where macOS puts `/usr/bin` first in `PATH`
+  again, so `bin` has to be added in `~/.zprofile` too. Its sandbox can't reach Herdr; its hooks can.
+- `bin/open` leaves alone what a person types: its output is on the terminal. Gemini CLI gives
+  commands a terminal of their own, so look for a second one among the parent processes.
 - The view's own Open must call `/usr/bin/open` by its full path, or `bin/open` sends the file back.
 - The link rule does nothing in the shipped `main` layout, which has no `link_handlers`. A duplicated
   layout gets the rule.

@@ -2,14 +2,28 @@
 # Stands in for macOS's open in Herdr's terminals: pictures, sounds, videos and documents that an
 # agent opens are shown in Showcase instead. Everything else goes to the real one: what a person
 # opens, links, folders, web pages and any call with an option (open -a, open -R).
-# It works by coming before /usr/bin in PATH, which the shell's startup file sees to:
+# It works by coming before /usr/bin in PATH, which the shell's startup files see to:
 #   [ -n "$HC_TERMINAL_ID" ] && PATH="$HOME/.config/herdr-app/mods/showcase/bin:$PATH"
+# Both ~/.zshrc and ~/.zprofile need it: some agents (Codex) run each command in a login shell, where
+# macOS puts /usr/bin first again.
+
+# Some agents (Gemini CLI) run commands in a terminal of their own, inside the one in Herdr.
+nested() {
+  p=$$ own=
+  while [ "${p:-1}" -gt 1 ]; do
+    read -r p tty <<EOF
+$(ps -o ppid=,tty= -p "$p" 2>/dev/null)
+EOF
+    case "$tty" in '' | '??' | "$own") ;; *) [ -z "$own" ] || return 0; own=$tty ;; esac
+  done
+  return 1
+}
 
 # Showcase can show all of them. The types are those in main.js, but for HTML, which needs a browser.
 ours() {
   [ -n "$HC_TERMINAL_ID" ] && [ $# -gt 0 ] || return 1
   # An agent reads what a command prints; a person has it on screen.
-  [ -n "$CLAUDECODE" ] || [ ! -t 1 ] || return 1
+  [ -n "$CLAUDECODE" ] || [ ! -t 1 ] || nested || return 1
   for file; do
     case "$file" in -*) return 1 ;; esac
     [ -f "$file" ] || return 1
