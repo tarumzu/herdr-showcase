@@ -1,0 +1,19 @@
+version: 2
+updates:
+  # ESLint and its parts. One pull request a week for all of them.
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      npm:
+        patterns: ["*"]
+
+  # The actions in .github/workflows, which are pinned to commits.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
