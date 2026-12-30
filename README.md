@@ -13,7 +13,7 @@ and a plugin for Herdr's TUI.
 - **Sounds:** mp3, wav, m4a, aac, aiff, flac, caf, ogg, opus, with a waveform to click through.
 - **Videos:** mp4, mov, m4v, webm, as a still. Click to play in your default app.
 - **Documents:** PDF page by page; Markdown, text, CSV and TSV as text you can select; a picture of
-  the page for HTML (its source on Linux), and of the start of Word, Excel, PowerPoint and RTF files.
+  the page for HTML (its source on Linux and Windows), and of the start of Word, Excel, PowerPoint and RTF files.
 - **Packages:** apk, aab, ipa, zip and dmg, with the size, the time, and buttons for the path and
   the folder. What is inside isn't shown.
 
@@ -24,8 +24,8 @@ and a plugin for Herdr's TUI.
 It moves to new files as they appear, but never cuts off a sound that is playing. Source code and
 settings files aren't listed, because every edit would come up as the newest file.
 
-The interface is in Japanese if that is the first of your preferred languages in macOS, or the language
-of your locale on Linux, and in English otherwise.
+The interface is in Japanese if that is the first of your preferred languages in macOS or Windows, or the
+language of your locale on Linux, and in English otherwise.
 
 ## What it needs
 
@@ -50,6 +50,17 @@ sudo apt install ffmpeg jq poppler-utils librsvg2-bin
 Without one of them the rest still works, and the preview says what is missing. The TUI version needs
 Node.js 20 or newer here too.
 
+**Windows 10 or 11:** nothing else for the desktop app, and Node.js 20 or newer for the TUI version. When you
+first open Showcase, it takes a few seconds to make a small program from
+[its source](herdr-app/mods/showcase/platform/windows/showcase.cs), with the compiler that is part of Windows. Some
+files need more:
+
+| Program | For |
+|---|---|
+| HEVC Video Extensions, from Microsoft Store | HEIC pictures |
+| AV1 Video Extension, from Microsoft Store | AVIF pictures |
+| LibreOffice | Word, Excel, PowerPoint and RTF |
+
 ## In the desktop app
 
 ### Install
@@ -60,6 +71,14 @@ cp -R herdr-showcase/herdr-app/mods/showcase ~/.config/herdr-app/mods/
 herdr-app check ~/.config/herdr-app/mods/showcase
 ```
 
+On Windows, in PowerShell:
+
+```powershell
+git clone https://github.com/tarumzu/herdr-showcase.git
+Copy-Item -Recurse herdr-showcase\herdr-app\mods\showcase "$HOME\.config\herdr-app\mods\showcase"
+herdr-app check "$HOME\.config\herdr-app\mods\showcase"
+```
+
 Or ask an agent in Herdr: *Add the mod in github.com/tarumzu/herdr-showcase/tree/main/herdr-app to my Herdr.*
 
 To remove it, delete `~/.config/herdr-app/mods/showcase` and `~/.config/herdr-app/data/showcase`,
@@ -67,7 +86,7 @@ and undo what you did under [Set up your agents](#set-up-your-agents).
 
 ### Use
 
-Press `Cmd+Shift+P`, or `Ctrl+Shift+P` on Linux, type `showcase`, and choose one:
+Press `Cmd+Shift+P`, or `Ctrl+Shift+P` on Linux and Windows, type `showcase`, and choose one:
 
 - **Showcase: Open beside** opens it beside the terminal, to stay there.
 - **Showcase: Open in a dialog** opens it over the window. `Esc` closes it.
@@ -92,7 +111,8 @@ This needs Herdr 0.9.5 or newer, and Node.js 20 or newer.
 herdr plugin install tarumzu/herdr-showcase
 ```
 
-To open it with a key, add this to `~/.config/herdr/config.toml` and run `herdr server reload-config`:
+To open it with a key, add this to Herdr's `config.toml` (`~/.config/herdr/config.toml` on macOS and Linux) and
+run `herdr server reload-config`. On Windows the command is `tarumzu.showcase.open-windows`.
 
 ```toml
 [[keys.command]]
@@ -102,7 +122,7 @@ command = "tarumzu.showcase.open"
 description = "Showcase"
 ```
 
-Without a key, `herdr plugin action invoke tarumzu.showcase.open` does the same. Click the pane, or
+Without a key, `herdr plugin action invoke` with that command does the same. Click the pane, or
 move to it, to use these:
 
 | Key | |
@@ -131,6 +151,8 @@ an agent opens, and pictures that it looks at. Showcase opens by itself for both
 
 ### 1. When an agent runs `open` or `xdg-open`
 
+This step is for macOS and Linux. Windows has no such command.
+
 Do this once, for every agent. Then start your agents in a new terminal. On macOS it adds a line to
 `~/.zshrc` and `~/.zprofile`; with bash, use `~/.bashrc` and `~/.bash_profile`.
 
@@ -156,6 +178,13 @@ zip and dmg files, and calls with options such as `open -a`.
 ### 2. When an agent looks at a picture
 
 Each agent has its own place for this. If the file exists already, add the new part to what is there.
+
+On Windows, open Showcase once first. Then use this in place of `sh ~/.config/herdr-app/mods/showcase/on-read.sh`
+in the parts below, with your own name in it:
+
+```
+C:/Users/you/.config/herdr-app/data/showcase/bin/showcase.exe on-read
+```
 
 <details open>
 <summary><b>Claude Code</b>: <code>~/.claude/settings.json</code></summary>
@@ -206,6 +235,8 @@ Then start Codex, enter `/hooks`, and trust the new hook. Codex skips it until y
 mkdir -p ~/.config/opencode/plugins
 ln -s ~/.config/herdr-app/mods/showcase/opencode.js ~/.config/opencode/plugins/showcase.js
 ```
+
+On Windows, copy the file there instead.
 
 </details>
 
@@ -263,6 +294,8 @@ ln -s ~/.config/herdr-app/mods/showcase/opencode.js ~/.config/opencode/plugins/s
 }
 ```
 
+On Windows the key is `powershell` instead of `bash`.
+
 </details>
 
 <details>
@@ -272,26 +305,31 @@ ln -s ~/.config/herdr-app/mods/showcase/opencode.js ~/.config/opencode/plugins/s
 To show me a file, run `sh ~/.config/herdr-app/mods/showcase/show.sh <file>...`
 ```
 
+On Windows it is `C:/Users/you/.config/herdr-app/data/showcase/bin/showcase.exe show <file>...`.
+
 </details>
 
-This includes the screenshots that agents take to check their own work. It needs `jq`, which recent
-versions of macOS include.
+This includes the screenshots that agents take to check their own work. On macOS and Linux it needs `jq`, which
+recent versions of macOS include.
 
 Both steps were tried on macOS with Claude Code, Codex 0.180 and OpenCode 1.15. The parts for Gemini CLI,
-Cursor and Copilot CLI follow their documentation but haven't been tried yet.
+Cursor and Copilot CLI follow their documentation but haven't been tried yet, and neither has any of them on Windows.
 
 ## What it touches
 
 Showcase doesn't use the network. It runs programs that come with macOS (such as `sips`, `qlmanage`,
-`afconvert` and `osascript`) or the ones for Linux [listed above](#what-it-needs), and `herdr-app` or `herdr`. It reads
+`afconvert` and `osascript`), the ones for Linux [listed above](#what-it-needs), or on Windows the one it made
+itself, and `herdr-app` or `herdr`. It reads
 the files it lists, plus any you or an agent open in it, and keeps copies for display in
 `~/.config/herdr-app/data/showcase`, or for the TUI in
 `~/.local/state/herdr/plugins/tarumzu.showcase`. Copies older than two days are deleted the next time it opens.
 
 ## Limits
 
-- Folders on another machine aren't supported, and neither is Windows.
-- On Linux, HTML is shown as its source, and new files in folders that Git ignores take up to 5 seconds.
+- Folders on another machine aren't supported, and neither are folders in WSL.
+- On Linux and Windows, HTML is shown as its source. In the TUI on Windows, SVG is too.
+- On Windows, ogg and opus files play without a waveform.
+- On Linux, new files in folders that Git ignores take up to 5 seconds.
 - It lists the newest 30 files of each kind, up to eight folders deep, and skips folders such as
   `node_modules`. In a home folder or at the top of a disk it only looks at the folder itself.
 - Text is shown up to 64 KB.

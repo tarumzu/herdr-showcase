@@ -4,12 +4,13 @@
 import { execFile, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, statSync, watch, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { HTML, KINDS, MARKDOWN, OGG, SKIPPED, WORDS, clamp, drawnAs, kindOf, missingFrom } from "../herdr-app/mods/showcase/common.js";
+import { HTML, KINDS, MARKDOWN, OGG, SKIPPED, SVG, WORDS, clamp, drawnAs, kindOf, missingFrom, slashes, windowsMedia } from "../herdr-app/mods/showcase/common.js";
 import { FILTERS, blocks, bold, dim, frame, kitty, read, rekitty, unkitty, wrap } from "./draw.js";
 
-const MEDIA = join(dirname(fileURLToPath(import.meta.url)), "../herdr-app/mods/showcase/media.sh");
+const WINDOWS = process.platform === "win32", join = WINDOWS ? (...parts) => slashes(path.join(...parts)) : path.join;
+const MOD = join(path.dirname(fileURLToPath(import.meta.url)), "../herdr-app/mods/showcase"), MEDIA = join(MOD, "media.sh");
 const STATE = process.env.HERDR_PLUGIN_STATE_DIR || join(homedir(), ".local/state/herdr/plugins/tarumzu.showcase");
 const CACHE = join(STATE, "cache"), CLOSED = join(CACHE, `closed-${process.pid}`);
 const HERDR = process.env.HERDR_BIN_PATH || "herdr", TAB = process.env.HERDR_TAB_ID, ME = process.env.HERDR_PANE_ID;
@@ -19,7 +20,15 @@ const paneFile = join(STATE, "panes", (TAB ?? "none").replace(/[^\w-]/g, "_"));
 const run = (command, args) => new Promise((done, fail) => {
   execFile(command, args.map(String), { timeout: 60000, maxBuffer: 1 << 26 }, (error, out) => error ? fail(error) : done(out));
 });
-const media = (...args) => run("sh", [MEDIA, ...args]);
+const onWindows = WINDOWS && windowsMedia(MOD, join(STATE, "bin"), (program, args, timeout) => new Promise((done, fail) => {
+  execFile(program, args, { timeout, maxBuffer: 1 << 26, windowsHide: true }, (error, stdout, stderr) => error && typeof error.code !== "number" ? fail(error) : done({ code: error?.code ?? 0, stdout, stderr }));
+}));
+async function media(...args) {
+  if (!onWindows) return run("sh", [MEDIA, ...args]);
+  const r = await onWindows(args.map(String));
+  if (r.code) throw new Error(r.stderr.trim() || "failed");
+  return r.stdout;
+}
 const panes = async () => JSON.parse(await run(HERDR, ["pane", "list"])).result.panes;
 
 if (process.argv[2] === "open") await open(); else await view(process.argv[3]);
@@ -27,7 +36,7 @@ if (process.argv[2] === "open") await open(); else await view(process.argv[3]);
 async function open() {
   const mine = (() => { try { return readFileSync(paneFile, "utf8"); } catch { return null; } })();
   if (mine && (await panes()).some(p => p.pane_id === mine && p.tab_id === TAB)) await run(HERDR, ["plugin", "pane", "focus", mine]);
-  else await run(HERDR, ["plugin", "pane", "open", "--plugin", process.env.HERDR_PLUGIN_ID, "--entrypoint", "view", "--target-pane", ME, "--direction", "right", "--no-focus"]);
+  else await run(HERDR, ["plugin", "pane", "open", "--plugin", process.env.HERDR_PLUGIN_ID, "--entrypoint", WINDOWS ? "view-windows" : "view", "--target-pane", ME, "--direction", "right", "--no-focus"]);
 }
 
 async function view(folder) {
@@ -41,7 +50,7 @@ async function view(folder) {
   let picture = null; // what is on the screen: its key, and whether it was sent to the terminal
   const id = 1 + process.pid % 1000000;
 
-  mkdirSync(dirname(paneFile), { recursive: true });
+  mkdirSync(path.dirname(paneFile), { recursive: true });
   if (ME) writeFileSync(paneFile, ME);
   await media("sweep", CACHE).catch(() => null);
 
@@ -124,8 +133,8 @@ async function view(folder) {
         const root = v.root, out = await media("scan", root, mode, CACHE, ...KINDS.map(k => k.types.replaceAll(" ", ",")));
         if (root !== v.root) { again = true; continue; }
         v.all = out.split("\n").filter(Boolean).map(line => {
-          const [mtime, size, ...path] = line.split("\t");
-          return { path: path.join("\t"), mtime: Number(mtime), size: Number(size), kind: kindOf(path.join("\t")) };
+          const [mtime, size, ...rest] = line.split("\t"), file = rest.join("\t");
+          return { path: file, mtime: Number(mtime), size: Number(size), kind: kindOf(file) };
         });
         v.status = "ready";
         settle();
@@ -138,10 +147,10 @@ async function view(folder) {
 
   /** Of a folder that is moved in or out only its own name is reported, not the files in it. */
   function matters(root, name) {
-    const path = join(root, name);
-    if (SKIPPED.test(path)) return false;
-    if (kindOf(name) || v.all.some(i => i.path.startsWith(`${path}/`))) return true;
-    try { return statSync(path).isDirectory(); } catch { return false; }
+    const at = join(root, name);
+    if (SKIPPED.test(at)) return false;
+    if (kindOf(name) || v.all.some(i => i.path.startsWith(`${at}/`))) return true;
+    try { return statSync(at).isDirectory(); } catch { return false; }
   }
 
   async function moveTo(dir) {
@@ -154,7 +163,7 @@ async function view(folder) {
     watcher = null;
     // Before the scan, or a file made in between is missed. A home folder or a disk is only looked at now and then.
     // Node.js would look at every file there is to watch a folder on Linux, node_modules too.
-    if (mode === "deep" && mac) try {
+    if (mode === "deep" && (mac || WINDOWS)) try {
       let due = null;
       watcher = watch(root, { recursive: true }, (_event, name) => {
         if (due || (name && !matters(root, name))) return;
@@ -200,13 +209,15 @@ async function view(folder) {
   async function load(item, key) {
     const out = join(CACHE, key);
     const look = async limit => { const [w, h, duration, ownW, ownH] = (await media("look", item.path, `${out}.png`, 1600, limit ?? 30)).trim().split(" ").map(Number); return { file: `${out}.png`, w, h, duration, own: ownW ? [ownW, ownH] : null }; };
+    const text = async () => { const got = await media("text", item.path), at = got.indexOf("\n"); return { text: got.slice(at + 1).trimEnd(), cut: got.slice(0, at) === "cut" }; };
     if (item.kind === "image") {
-      if (/\.svg$/i.test(item.path)) return look();
+      if (SVG.test(item.path) && !WINDOWS) return look();
+      if (SVG.test(item.path)) return text(); // nothing on Windows draws it here
       const [, file, w, h] = (await media("full", item.path, out)).trim().match(/^(.*) (\d+) (\d+)$/);
       return { file: join(CACHE, file), w: Number(w), h: Number(h) };
     }
     if (item.kind === "sound") {
-      const copy = OGG.test(item.path) ? `${out}.wav` : null, [seconds, peaks = ""] = (await media("wave", item.path, 72, copy ?? "")).split("\n");
+      const copy = OGG.test(item.path) && !WINDOWS ? `${out}.wav` : null, [seconds, peaks = ""] = (await media("wave", item.path, 72, copy ?? "")).split("\n");
       const bars = peaks.trim().split(" ").filter(Boolean).map(Number);
       return { play: copy ?? item.path, duration: Number(seconds), peaks: bars.length ? bars : Array(72).fill(8) };
     }
@@ -216,9 +227,8 @@ async function view(folder) {
     if (how === "pages") return page(item, key, 1);
     if (how === "look") try {
       return { ...await look(), firstOnly: !HTML.test(item.path) };
-    } catch (error) { if (!HTML.test(item.path)) throw error; } // nothing on Linux draws a page: its text, then
-    const text = await media("text", item.path), at = text.indexOf("\n");
-    return { text: text.slice(at + 1).trimEnd(), cut: text.slice(0, at) === "cut" };
+    } catch (error) { if (!HTML.test(item.path)) throw error; } // nothing on Linux and Windows draws a page: its text, then
+    return text();
   }
 
   async function page(item, key, n) {
@@ -276,9 +286,9 @@ async function view(folder) {
 
   // ---- input
 
-  const external = (what, path) => media(what, path).catch(error => say(missingFrom(error) ? words.needs(missingFrom(error)) : words.cantOpen));
+  const external = (what, file) => media(what, file).catch(error => say(missingFrom(error) ? words.needs(missingFrom(error)) : words.cantOpen));
   // Without a program for it, the terminal is asked.
-  const copy = path => media("copy", path).catch(() => put(`\x1b]52;c;${Buffer.from(path).toString("base64")}\x07`)).then(() => say(words.copied));
+  const copy = file => media("copy", file).catch(() => put(`\x1b]52;c;${Buffer.from(file).toString("base64")}\x07`)).then(() => say(words.copied));
   function act(what, more = {}) {
     const { item, shown } = v, isSound = item?.kind === "sound";
     if (what === "next") step(1);
@@ -321,7 +331,7 @@ async function view(folder) {
     ended = true;
     watcher?.close();
     // The marker stops a player that is only just starting, too. Not in the background: this process ends now.
-    try { spawnSync("sh", [MEDIA, "stop", sound.pid ?? "0", CLOSED]); } catch { /* nothing plays */ }
+    try { if (WINDOWS) spawnSync(join(STATE, "bin/showcase.exe"), ["stop", sound.pid ?? "0", CLOSED], { windowsHide: true }); else spawnSync("sh", [MEDIA, "stop", sound.pid ?? "0", CLOSED]); } catch { /* nothing plays */ }
     try { put(`${unkitty(id)}\x1b[?1000l\x1b[?1006l\x1b[?25h\x1b[?1049l`); process.stdin.setRawMode?.(false); } catch { /* the pane is gone */ }
     process.exit();
   }
@@ -351,7 +361,7 @@ async function view(folder) {
   source = context.focused_pane_id ?? null;
   await moveTo(folder ?? context.focused_pane_cwd ?? process.cwd()).catch(fail);
   if (TAB && !folder) setInterval(() => { whereabouts().catch(() => null); }, 2000);
-  setInterval(() => { if (!watcher && v.root && !scanning && Date.now() > restUntil) scan(); }, mac ? 5000 : 2000);
+  setInterval(() => { if (!watcher && v.root && !scanning && Date.now() > restUntil) scan(); }, mac || WINDOWS ? 5000 : 2000);
   setInterval(() => { draw(); }, 30000); // the ages
   setInterval(() => {
     if (!v.playing) return;

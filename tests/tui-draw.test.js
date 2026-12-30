@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { stripVTControlCharacters as plain } from "node:util";
 import { WORDS } from "../herdr-app/mods/showcase/common.js";
 import { blocks, clean, cut, frame, kitty, read as parse, waveform, width, wrap } from "../herdr-tui/draw.js";
-import { REPO, folder, read, sh, write } from "./helpers.js";
+import { REPO, WINDOWS, folder, read, sh, write } from "./helpers.js";
 
 const now = Math.floor(Date.now() / 1000);
 const item = (path, kind, more) => ({ path: `/p/${path}`, kind, mtime: now - 7200, size: 2048, ...more });
@@ -101,12 +101,12 @@ test("keys, clicks and answers are told apart, even in pieces", () => {
 
 test("the manifest starts files that exist", () => {
   const toml = read(join(REPO, "herdr-plugin.toml")), commands = [...toml.matchAll(/^command = (\[.*\])$/gm)].map(m => JSON.parse(m[1]));
-  assert.deepEqual(commands.map(c => c[2]), ["open", "view"]);
-  for (const [, script] of commands) assert.ok(existsSync(join(REPO, script)));
+  assert.deepEqual(commands.map(c => c.slice(-2)), [["herdr-tui/run.sh", "open"], ["herdr-tui/run.ps1", "open"], ["herdr-tui/run.sh", "view"], ["herdr-tui/run.ps1", "view"]]);
+  for (const command of commands) assert.ok(existsSync(join(REPO, command.at(-2))));
   for (const key of ["id", "name", "version", "min_herdr_version"]) assert.match(toml, new RegExp(`^${key} = ".+"$`, "m"));
 });
 
-test("run.sh passes over a Node.js that is too old or doesn't start", () => {
+test("run.sh passes over a Node.js that is too old or doesn't start", { skip: WINDOWS }, () => {
   const home = folder(), run = join(REPO, "herdr-tui/run.sh");
   write(join(home, "bin/node"), "#!/bin/sh\necho 'No version is set' >&2; exit 126\n", 0o755);
   write(join(home, ".asdf/installs/nodejs/18.0.0/bin/node"), "#!/bin/sh\nexit 1\n", 0o755);

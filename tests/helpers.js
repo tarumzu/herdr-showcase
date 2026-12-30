@@ -8,12 +8,14 @@ import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
 
 export const REPO = dirname(dirname(fileURLToPath(import.meta.url)));
-export const MOD = join(REPO, "herdr-app/mods/showcase");
+export const MOD = join(REPO, "herdr-app/mods/showcase"), WINDOWS = process.platform === "win32";
 
 /** A folder of its own, gone after the tests of the file. */
 export function folder() {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "showcase test ")));
-  after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "showcase test ")));
+  after(async () => { // Windows doesn't delete what a program that is just ending still has open
+    for (let tries = 0; ; tries++) try { return rmSync(dir, { recursive: true, force: true }); } catch (error) { if (tries > 50) throw error; await sleep(100); }
+  });
   return dir;
 }
 
@@ -28,7 +30,7 @@ export const copy = (name, to) => { mkdirSync(dirname(to), { recursive: true });
 export const read = path => (existsSync(path) ? readFileSync(path, "utf8") : "");
 
 /** Only what is given: whoever runs the tests may be in Herdr, or an agent. */
-export const env = more => ({ PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: process.env.HOME, TMPDIR: tmpdir(), LANG: "en_US.UTF-8", ...more });
+export const env = more => WINDOWS ? { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(HC|HERDR|CLAUDE)/.test(name))), ...more } : ({ PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: process.env.HOME, TMPDIR: tmpdir(), LANG: "en_US.UTF-8", ...more });
 
 export function sh(script, args = [], { input = "", cwd, ...more } = {}) {
   const r = spawnSync("/bin/sh", [script, ...args], { input, cwd, env: env(more.env), encoding: "utf8", timeout: 60000 });

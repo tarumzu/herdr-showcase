@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { MOD, REPO, copy, folder, read, until, write } from "./helpers.js";
+import { MOD, REPO, WINDOWS, copy, folder, read, until, write } from "./helpers.js";
 
 const readme = read(join(REPO, "README.md")), INSTALLED = "~/.config/herdr-app/mods/showcase/";
 const part = agent => {
@@ -34,7 +34,7 @@ test("README: every file it points to exists", () => {
   for (const path of [...paths, ...links]) assert.ok(existsSync(path), path);
 });
 
-test("OpenCode's plugin passes on what the read tool read, in both versions", async t => {
+test("OpenCode's plugin passes on what the read tool read, in both versions", { skip: WINDOWS }, async t => {
   const home = folder(), log = join(home, "log"), mod = join(home, ".config/herdr-app/mods/showcase");
   write(join(mod, "on-read.sh"), `line=$(cat); printf '%s\\n' "$line" >> '${log}'\n`);
   write(join(home, "package.json"), '{"type":"module"}');
@@ -72,4 +72,14 @@ test("open passes on every type that is listed, but for those with a better plac
   assert.ok(listed.length > 30);
   assert.deepEqual(listed.filter(type => !passed.includes(type)).sort(), ["dmg", "htm", "html", "zip"]);
   assert.deepEqual(passed.filter(type => !listed.includes(type)), []);
+});
+
+test("README: what it says for Windows names what is made there", () => {
+  const [, command] = readme.match(/^(C:\/Users\/you\/\S+ on-read)$/m), exe = "/.config/herdr-app/data/showcase/bin/showcase.exe";
+  assert.equal(command, `C:/Users/you${exe} on-read`);
+  assert.ok(read(join(MOD, "opencode.js")).includes("/data/showcase/bin/showcase.exe"));
+  assert.ok(readme.includes(`C:/Users/you${exe} show <file>`));
+  const known = [...read(join(MOD, "platform/windows/showcase.cs")).matchAll(/^ {6}case "([\w-]+)":/gm)].map(m => m[1]);
+  const asked = [...`${read(join(MOD, "main.js"))}${read(join(REPO, "herdr-tui/showcase.js"))}`.matchAll(/\bmedia\("(\w+)"/g)].map(m => m[1]);
+  assert.deepEqual([...new Set(asked)].filter(c => !known.includes(c)), []);
 });

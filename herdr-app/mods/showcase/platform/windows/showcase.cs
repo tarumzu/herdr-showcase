@@ -1,0 +1,733 @@
+// What media.sh, show.sh and on-read.sh do on macOS and Linux, for Windows, which has no sh. It uses
+// only what comes with Windows. build.ps1 makes showcase.exe of it on this computer when it is first
+// needed, with the compiler that comes with Windows too. That one knows C# 5 and no newer.
+//   showcase.exe [=<path>] <command> <arguments>...   the commands of media.sh, and:
+//   showcase.exe thumbs <size> <from> <to>...   several at once: a line for each, "1" if it is there now
+//   showcase.exe show <file>...                 as show.sh
+//   showcase.exe on-read [picture]              as on-read.sh
+//   showcase.exe player <file> <from-seconds> [marker] [volume, 0 to 1]
+// "=" is this file's path, for the views: it ends with 9 if it wasn't made of that, or that has changed.
+// Paths are printed with "/", which Windows takes as well.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Web.Script.Serialization;
+using Windows.Data.Pdf;
+using Windows.Foundation;
+using Windows.Graphics.Imaging;
+using Windows.Media.Core;
+using Windows.Media.Editing;
+using Windows.Media.MediaProperties;
+using Windows.Media.Playback;
+using Windows.Media.Transcoding;
+using Windows.Storage;
+using Windows.Storage.Streams;
+using FileAttributes = System.IO.FileAttributes;
+
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.7.2")] // or it treats paths as in 2012
+
+/// <summary>What the views show or act on: "needs: ..." names what is missing.</summary>
+class Failure : Exception {
+  public readonly int Code;
+  public Failure(string message, int code = 1) : base(message) { Code = code; }
+}
+
+static class Showcase {
+  const int Limit = 30, MaxEdge = 4096, MaxText = 65536, PageEdge = 1600;
+  static readonly string Exe = Process.GetCurrentProcess().MainModule.FileName;
+  static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
+
+  [MTAThread] // or the player never hears that a file is open
+  static int Main(string[] args) {
+    Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), Utf8) { AutoFlush = true, NewLine = "\n" });
+    Console.SetError(new StreamWriter(Console.OpenStandardError(), Utf8) { AutoFlush = true, NewLine = "\n" });
+    try {
+      if (args.Length > 0 && args[0].StartsWith("=")) {
+        if (Stale(Native(args[0].Substring(1)))) return 9;
+        args = args.Skip(1).ToArray();
+      }
+      return Run(args.Length > 0 ? args[0] : "", args.Skip(1).ToArray());
+    } catch (Failure e) {
+      Console.Error.WriteLine(e.Message);
+      return e.Code;
+    } catch (Exception e) {
+      Console.Error.WriteLine(e.Message.Trim());
+      return 1;
+    }
+  }
+
+  static string Arg(string[] a, int i, string other = "") { return i < a.Length && a[i] != "" ? a[i] : other; }
+
+  static int Run(string command, string[] a) {
+    switch (command) {
+      case "root": Root(a[0]); break;
+      case "scan": Scan(a[0], a[1] == "shallow", a[2], a.Skip(3).ToArray()); break;
+      case "facts": foreach (var file in a) Print(Fact(file)); break;
+      case "locate": Print(Fact(Real(a[0]))); break;
+      case "folder": return a.Any(Directory.Exists) ? 0 : 1;
+      case "thumb": Thumb(a[0], a[1], int.Parse(a[2])); break;
+      case "thumbs":
+        for (int i = 1; i + 1 < a.Length; i += 2)
+          try { Thumb(a[i], a[i + 1], int.Parse(a[0])); Console.WriteLine("1"); } catch (Exception) { Console.WriteLine("0"); }
+        break;
+      case "bitmap": Bitmap(a[0], a[1], uint.Parse(a[2]), uint.Parse(a[3])); break;
+      case "full": Full(a[0], a[1]); break;
+      case "look": Look(a[0], a[1], int.Parse(a[2]), int.Parse(Arg(a, 3, "30"))); break;
+      case "page": Page(a[0], a[1], int.Parse(a[2])); break;
+      case "text": Text(a[0]); break;
+      case "wave": Wave(a[0], int.Parse(a[1])); break;
+      case "play": Console.WriteLine(Detached("player", a)); break;
+      case "player": return Play(a[0], Number(Arg(a, 1, "0")), Arg(a, 2), Number(Arg(a, 3, "1")));
+      case "stop": Stop(a[0], Arg(a, 1)); break;
+      case "hush": foreach (var note in Notes()) Kill(Path.GetFileName(note)); break;
+      case "open": Sta(() => Open(a[0])); break;
+      case "reveal": Sta(() => Reveal(a[0])); break;
+      case "copy":
+        var text = Regex.IsMatch(a[0], "^([A-Za-z]:/|//)") ? Native(a[0]) : a[0];
+        Sta(() => System.Windows.Forms.Clipboard.SetDataObject(text, true, 10, 50));
+        break;
+      case "language": Console.WriteLine(Languages().FirstOrDefault() == "ja" ? "ja" : "en"); break;
+      case "inbox": Inbox(a[0], Arg(a, 1)); break;
+      case "sweep": Sweep(a); break;
+      case "show": return Show(a);
+      case "on-read": OnRead(a); break;
+      default: throw new Failure("usage: showcase.exe root|scan|facts|locate|folder|thumb|thumbs|bitmap|full|look|page|text|wave|play|stop|hush|open|reveal|copy|language|inbox|sweep|show|on-read", 2);
+    }
+    return 0;
+  }
+
+  // ---- files
+
+  static void Print(string line) { if (line != null) Console.WriteLine(line); }
+  static string Slashes(string path) { return path.Replace('\\', '/'); }
+  static bool Starts(string text, string with) { return text.StartsWith(with, StringComparison.Ordinal); }
+  static string Native(string path) { return Path.GetFullPath(path); }
+  static double Number(string text) { return double.Parse(text, System.Globalization.CultureInfo.InvariantCulture); }
+  static string Plain(double n) { return n.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture); }
+  static string Type(string path) { return Path.GetExtension(path).TrimStart('.').ToLowerInvariant(); }
+  static long Seconds(DateTime utc) { return (long)Math.Floor((utc - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds); }
+
+  /// <summary>build.ps1 notes which source it used: the path, size and time.</summary>
+  static bool Stale(string path) {
+    try {
+      var from = File.ReadAllText(Path.ChangeExtension(Exe, ".from")).Trim().Split('|');
+      var source = new FileInfo(path);
+      return !path.Equals(from[0], StringComparison.OrdinalIgnoreCase) || (source.Length.ToString() != from[1] || source.LastWriteTimeUtc.Ticks.ToString() != from[2]);
+    } catch (IOException) { return true; } catch (IndexOutOfRangeException) { return true; }
+  }
+
+  // Of a link the file behind it counts: its own size and time say nothing.
+  static string Fact(string path) {
+    try {
+      var file = new FileInfo(Native(path));
+      long size = file.Length;
+      var time = file.LastWriteTimeUtc;
+      if ((file.Attributes & FileAttributes.ReparsePoint) != 0)
+        using (var real = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
+          size = real.Length;
+          System.Runtime.InteropServices.ComTypes.FILETIME created, read, written;
+          if (GetFileTime(real.SafeFileHandle, out created, out read, out written)) time = DateTime.FromFileTimeUtc(((long)written.dwHighDateTime << 32) | (uint)written.dwLowDateTime);
+        }
+      return Seconds(time) + "\t" + size + "\t" + Slashes(file.FullName);
+    } catch (Exception) { return null; } // it is gone
+  }
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool GetFileTime(SafeHandle file, out System.Runtime.InteropServices.ComTypes.FILETIME created, out System.Runtime.InteropServices.ComTypes.FILETIME read, out System.Runtime.InteropServices.ComTypes.FILETIME written);
+
+  /// <summary>As the list has it: the real path of the folder, in the case it was given on the disk.</summary>
+  static string Real(string path) {
+    var full = Native(path);
+    var dir = Path.GetDirectoryName(full);
+    return dir == null ? full : Path.Combine(RealFolder(dir), Path.GetFileName(full));
+  }
+  static string RealFolder(string dir) {
+    dir = Native(dir);
+    using (var handle = CreateFile(dir, 0, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero, FileMode.Open, 0x02000000, IntPtr.Zero)) {
+      var name = new StringBuilder(32768);
+      if (handle.IsInvalid || GetFinalPathNameByHandle(handle, name, name.Capacity, 0) == 0) return dir;
+      var real = name.ToString();
+      if (Starts(real, @"\\?\UNC\")) {
+        // A drive letter for a share stays: that is how the person knows it.
+        return Starts(dir, @"\\") ? @"\\" + real.Substring(8) : dir;
+      }
+      return Starts(real, @"\\?\") ? real.Substring(4) : real;
+    }
+  }
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string name, uint access, FileShare share, IntPtr security, FileMode mode, uint flags, IntPtr template);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern int GetFinalPathNameByHandle(SafeHandle file, StringBuilder name, int length, int flags);
+
+  static bool Within(string path, string folder) {
+    return (path.TrimEnd('\\') + "\\").StartsWith(folder.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
+  }
+
+  static void Root(string given) {
+    if (!Directory.Exists(given)) throw new Failure("no such folder: " + given);
+    var dir = RealFolder(given);
+    for (var top = new DirectoryInfo(dir); top != null; top = top.Parent) {
+      var git = Path.Combine(top.FullName, ".git");
+      if (Directory.Exists(git) || File.Exists(git)) { dir = top.FullName; break; }
+    }
+    // Never walk a whole home folder or disk.
+    Func<Environment.SpecialFolder, string> special = Environment.GetFolderPath;
+    var home = RealFolder(Environment.GetEnvironmentVariable("USERPROFILE") ?? special(Environment.SpecialFolder.UserProfile));
+    bool big = Path.GetPathRoot(dir).TrimEnd('\\') == dir.TrimEnd('\\') || Within(home, dir) || Within(dir, special(Environment.SpecialFolder.Windows)) ||
+      dir.Equals(special(Environment.SpecialFolder.ProgramFiles), StringComparison.OrdinalIgnoreCase) || dir.Equals(special(Environment.SpecialFolder.ProgramFilesX86), StringComparison.OrdinalIgnoreCase);
+    Console.WriteLine(Slashes(dir));
+    Console.WriteLine(big ? "shallow" : "deep");
+  }
+
+  // As in media.sh and common.js.
+  static readonly HashSet<string> Skipped = new HashSet<string>(new[] { "node_modules", ".git", ".venv", "venv", "site-packages", "__MACOSX", "Pods", "DerivedData", ".gradle", ".next", ".cache", "$RECYCLE.BIN", "System Volume Information" }, StringComparer.OrdinalIgnoreCase);
+
+  static void Scan(string root, bool shallow, string skip, string[] kinds) {
+    var kind = new Dictionary<string, int>();
+    for (int k = 0; k < kinds.Length; k++) foreach (var type in kinds[k].Split(',')) kind[type] = k;
+    var found = new List<KeyValuePair<long, string>>();
+    skip = Native(skip);
+    foreach (var _ in new DirectoryInfo(Native(root)).EnumerateFileSystemInfos()) break; // says why, if it may not look
+    var folders = new Stack<KeyValuePair<DirectoryInfo, int>>();
+    folders.Push(new KeyValuePair<DirectoryInfo, int>(new DirectoryInfo(Native(root)), 1));
+    while (folders.Count > 0) {
+      var at = folders.Pop();
+      try {
+        foreach (var entry in at.Key.EnumerateFileSystemInfos()) {
+          var dir = entry as DirectoryInfo;
+          if (dir != null) {
+            bool link = (dir.Attributes & FileAttributes.ReparsePoint) != 0; // it may lead back here
+            bool intermediates = dir.Name == "intermediates" && at.Key.Name == "build";
+            if (!shallow && !link && at.Value < 8 && !intermediates && !Skipped.Contains(dir.Name) && !Within(dir.FullName, skip)) folders.Push(new KeyValuePair<DirectoryInfo, int>(dir, at.Value + 1));
+            continue;
+          }
+          if (!kind.ContainsKey(Type(entry.Name)) || Starts(entry.Name, "._") || Starts(entry.Name, "~$")) continue;
+          var line = (entry.Attributes & FileAttributes.ReparsePoint) != 0 ? Fact(entry.FullName) : Seconds(entry.LastWriteTimeUtc) + "\t" + ((FileInfo)entry).Length + "\t" + Slashes(entry.FullName);
+          if (line != null && line.Split('\t')[1] != "0") found.Add(new KeyValuePair<long, string>(long.Parse(line.Split('\t')[0]), line));
+        }
+      } catch (UnauthorizedAccessException) { } catch (IOException) { } catch (SecurityException) { } // the rest still counts
+    }
+    var seen = new int[kinds.Length];
+    foreach (var line in found.OrderByDescending(f => f.Key).Select(f => f.Value))
+      if (seen[kind[Type(line.Split('\t')[2])]]++ < Limit) Console.WriteLine(line);
+  }
+
+  static void Inbox(string box, string pane) {
+    if (pane != "" && (!File.Exists(box + ".pane") || File.ReadAllText(box + ".pane") != pane)) File.WriteAllText(box + ".pane", pane, Utf8);
+    if (!File.Exists(box)) return;
+    Console.WriteLine(Seconds(File.GetLastWriteTimeUtc(box)));
+    Console.Write(File.ReadAllText(box));
+  }
+
+  static void Sweep(string[] dirs) {
+    foreach (var dir in dirs) {
+      Directory.CreateDirectory(dir);
+      foreach (var file in new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories))
+        if (file.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-3)) try { file.Delete(); } catch (Exception) { } // in use
+    }
+  }
+
+  /// <summary>For the clipboard and Explorer, which want a thread of this kind.</summary>
+  static void Sta(Action run) {
+    Exception failed = null;
+    var thread = new Thread(() => { try { run(); } catch (Exception e) { failed = e; } });
+    thread.SetApartmentState(ApartmentState.STA);
+    thread.Start();
+    thread.Join();
+    if (failed != null) throw failed;
+  }
+
+  static IEnumerable<string> Languages() {
+    var list = Microsoft.Win32.Registry.GetValue(@"HKEY_CURRENT_USER\Control Panel\International\User Profile", "Languages", null) as string[];
+    return (list ?? new[] { System.Globalization.CultureInfo.CurrentUICulture.Name }).Select(l => l.Split('-')[0].ToLowerInvariant());
+  }
+
+  // ---- what WinRT needs. Its usual helpers for C# want a file that only developers have.
+
+  static void Wait(IAsyncInfo task, int seconds = 30) {
+    var clock = Stopwatch.StartNew();
+    while (task.Status == AsyncStatus.Started) {
+      if (clock.Elapsed.TotalSeconds > seconds) { task.Cancel(); throw new Failure("took too long"); }
+      Thread.Sleep(1);
+    }
+    if (task.Status != AsyncStatus.Completed) throw task.ErrorCode ?? new Failure("cancelled");
+  }
+  static T Get<T>(IAsyncOperation<T> task, int seconds = 30) { Wait(task, seconds); return task.GetResults(); }
+
+  static string temporary;
+  static string Temporary() {
+    if (temporary == null) {
+      temporary = Path.Combine(Path.GetTempPath(), "showcase-" + Guid.NewGuid().ToString("N"));
+      Directory.CreateDirectory(temporary);
+      AppDomain.CurrentDomain.ProcessExit += delegate { try { Directory.Delete(temporary, true); } catch (Exception) { } };
+    }
+    return temporary;
+  }
+  static StorageFile Stored(string path) {
+    if (!File.Exists(path)) throw new Failure("no such file: " + path);
+    try { return Get(StorageFile.GetFileFromPathAsync(Native(path))); }
+    catch (Failure) { throw; }
+    catch (Exception) { // some places are closed to it, such as those of WSL
+      var copy = Path.Combine(Temporary(), "file" + Path.GetExtension(path));
+      File.Copy(path, copy, true);
+      return Get(StorageFile.GetFileFromPathAsync(copy));
+    }
+  }
+  static byte[] Bytes(IRandomAccessStream stream) {
+    using (var reader = new DataReader(stream.GetInputStreamAt(0))) {
+      Get(reader.LoadAsync((uint)stream.Size));
+      var bytes = new byte[stream.Size];
+      reader.ReadBytes(bytes);
+      return bytes;
+    }
+  }
+
+  /// <summary>It takes its place only when it is finished: what is there is never drawn again.</summary>
+  static void Place(string to, Action<string> make) {
+    Directory.CreateDirectory(Path.GetDirectoryName(Native(to)));
+    var part = Native(to) + "." + Process.GetCurrentProcess().Id;
+    try {
+      make(part);
+      File.SetAttributes(part, FileAttributes.Normal); // a copy of a read-only file
+      File.SetLastWriteTimeUtc(part, DateTime.UtcNow);
+      for (int tries = 0; ; tries++) {
+        try { File.Delete(to); File.Move(part, to); return; }
+        catch (IOException) { if (tries > 20) throw; Thread.Sleep(25); } // another call puts the same there
+      }
+    } finally { File.Delete(part); }
+  }
+  static bool Ready(string file) {
+    if (!File.Exists(file) || new FileInfo(file).Length == 0) return false;
+    try { File.SetLastWriteTimeUtc(file, DateTime.UtcNow); } catch (IOException) { }
+    return true;
+  }
+
+  // ---- pictures
+
+  static T Picture<T>(IRandomAccessStream stream, string type, Func<BitmapDecoder, T> use) {
+    try { return use(Get(BitmapDecoder.CreateAsync(stream))); }
+    catch (Failure) { throw; }
+    catch (Exception e) {
+      const int noCodec = unchecked((int)0x88982f8b), noCodecEither = unchecked((int)0x88982f50), noVideoCodec = unchecked((int)0xc00d5212);
+      if (e.HResult == noCodec || e.HResult == noCodecEither || e.HResult == noVideoCodec) {
+        if (type == "heic") throw new Failure("needs: HEVC Video Extensions", 3);
+        if (type == "avif") throw new Failure("needs: AV1 Video Extension", 3);
+        if (type == "webp") throw new Failure("needs: Webp Image Extensions", 3);
+      }
+      throw new Failure("not a readable image");
+    }
+  }
+  static T Picture<T>(string path, Func<BitmapDecoder, T> use) {
+    using (var stream = Get(Stored(path).OpenReadAsync())) return Picture(stream, Type(path), use);
+  }
+
+  // The size a picture has when it is the right way up. Photos are often stored lying on their side.
+  struct Size { public uint W, H; public Size(uint w, uint h) { W = w; H = h; } public override string ToString() { return W + " " + H; } }
+  static Size Fit(uint w, uint h, int edge) {
+    double scale = Math.Min(1, (double)edge / Math.Max(w, h));
+    return new Size((uint)Math.Max(1, Math.Round(w * scale)), (uint)Math.Max(1, Math.Round(h * scale)));
+  }
+  static byte[] Pixels(BitmapDecoder from, Size size, BitmapAlphaMode alpha) {
+    bool lying = from.OrientedPixelWidth != from.PixelWidth;
+    var transform = new BitmapTransform { ScaledWidth = lying ? size.H : size.W, ScaledHeight = lying ? size.W : size.H, InterpolationMode = BitmapInterpolationMode.Fant };
+    return Get(from.GetPixelDataAsync(BitmapPixelFormat.Bgra8, alpha, transform, ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb)).DetachPixelData();
+  }
+  static Size Png(BitmapDecoder from, string to, int edge) {
+    var size = Fit(from.OrientedPixelWidth, from.OrientedPixelHeight, edge);
+    var pixels = Pixels(from, size, BitmapAlphaMode.Straight);
+    using (var stream = new InMemoryRandomAccessStream()) {
+      var encoder = Get(BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, stream));
+      encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Straight, size.W, size.H, 96, 96, pixels);
+      Wait(encoder.FlushAsync());
+      File.WriteAllBytes(to, Bytes(stream));
+    }
+    return size;
+  }
+  static Size PngSize(string file) {
+    var b = new byte[24];
+    using (var s = File.OpenRead(file)) s.Read(b, 0, 24);
+    return new Size((uint)(b[16] << 24 | b[17] << 16 | b[18] << 8 | b[19]), (uint)(b[20] << 24 | b[21] << 16 | b[22] << 8 | b[23]));
+  }
+
+  static void Thumb(string from, string to, int edge) {
+    if (Ready(to)) return;
+    const int notHere = 0x400000; // only in the cloud: the list shouldn't make it download everything
+    if (((int)File.GetAttributes(from) & notHere) != 0) throw new Failure("not on this computer");
+    Place(to, part => Picture(from, d => Png(d, part, edge)));
+  }
+
+  static void Full(string from, string to) {
+    var type = Type(from);
+    if (type == "svg") {
+      Place(to + ".svg", part => File.Copy(from, part, true));
+      Console.WriteLine(Path.GetFileName(to) + ".svg 0 0");
+      return;
+    }
+    Picture(from, d => {
+      var size = new Size(d.OrientedPixelWidth, d.OrientedPixelHeight);
+      bool native = new[] { "png", "jpg", "jpeg", "gif", "webp", "bmp" }.Contains(type), turned = false;
+      if (type == "jpg" || type == "jpeg") turned = Turned(d);
+      if (native && !turned && Math.Max(size.W, size.H) <= MaxEdge) {
+        Place(to + "." + type, part => File.Copy(from, part, true));
+        Console.WriteLine(Path.GetFileName(to) + "." + type + " " + size);
+      } else {
+        Place(to + ".png", part => Png(d, part, MaxEdge));
+        Console.WriteLine(Path.GetFileName(to) + ".png " + size);
+      }
+      return 0;
+    });
+  }
+  static bool Turned(BitmapDecoder picture) {
+    try {
+      var note = Get(picture.BitmapProperties.GetPropertiesAsync(new[] { "System.Photo.Orientation" }));
+      return note.ContainsKey("System.Photo.Orientation") && Convert.ToInt32(note["System.Photo.Orientation"].Value) > 1;
+    } catch (Exception) { return picture.OrientedPixelWidth != picture.PixelWidth; }
+  }
+
+  /// <summary>24 bits and no compression, which is easy to read, of exactly this size.</summary>
+  static void Bitmap(string from, string to, uint w, uint h) {
+    var pixels = Picture(from, d => Pixels(d, new Size(w, h), BitmapAlphaMode.Premultiplied));
+    int row = (int)(w * 3 + 3) / 4 * 4, size = 54 + row * (int)h;
+    var b = new byte[size];
+    b[0] = (byte)'B'; b[1] = (byte)'M';
+    Action<int, int> put = (at, n) => BitConverter.GetBytes(n).CopyTo(b, at);
+    put(2, size); put(10, 54); put(14, 40); put(18, (int)w); put(22, (int)h); put(26, 1 | 24 << 16); put(34, size - 54);
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+      int p = (int)((y * w + x) * 4), q = 54 + (int)(h - 1 - y) * row + x * 3;
+      for (int c = 0; c < 3; c++) b[q + c] = (byte)Math.Min(255, pixels[p + c] + 255 - pixels[p + 3]); // on white
+    }
+    Place(to, part => File.WriteAllBytes(part, b));
+  }
+
+  // ---- videos and documents
+
+  static PdfDocument Pdf(string path) {
+    try { return Get(PdfDocument.LoadFromFileAsync(Stored(path))); }
+    catch (Failure) { throw; }
+    catch (Exception) { throw new Failure("cannot read this PDF"); }
+  }
+  static Size Page(PdfDocument pdf, uint n, string to, int edge) {
+    using (var page = pdf.GetPage(n - 1)) using (var stream = new InMemoryRandomAccessStream()) {
+      double w = page.Size.Width, h = page.Size.Height, scale = edge / Math.Max(w, h);
+      var size = new Size((uint)Math.Max(1, Math.Round(w * scale)), (uint)Math.Max(1, Math.Round(h * scale)));
+      Wait(page.RenderToStreamAsync(stream, new PdfPageRenderOptions { DestinationWidth = size.W, DestinationHeight = size.H }));
+      Place(to, part => File.WriteAllBytes(part, Bytes(stream)));
+      return PngSize(to);
+    }
+  }
+  static void Page(string from, string to, int n) {
+    var pdf = Pdf(from);
+    n = Math.Max(1, Math.Min(n, (int)pdf.PageCount));
+    Console.WriteLine(Page(pdf, (uint)n, to, PageEdge) + " " + n + " " + pdf.PageCount);
+  }
+
+  static MediaClip Clip(string path) {
+    try { return Get(MediaClip.CreateFromFileAsync(Stored(path))); }
+    catch (Failure) { throw; }
+    catch (Exception e) {
+      if (e is TypeLoadException || e.HResult == unchecked((int)0x80040154)) throw new Failure("needs: Media Feature Pack", 3); // editions "N"
+      throw new Failure("can't draw this");
+    }
+  }
+
+  static void Look(string from, string to, int edge, int seconds) {
+    var type = Type(from);
+    bool video = new[] { "mp4", "mov", "m4v", "webm" }.Contains(type);
+    var clip = video ? Clip(from) : null;
+    if (!Ready(to)) {
+      if (video) {
+        // A little later than the start, as the very first frame is often black.
+        var own = clip.GetVideoEncodingProperties();
+        var size = Fit(own.Width, own.Height, edge);
+        var film = new MediaComposition();
+        film.Clips.Add(clip);
+        var at = TimeSpan.FromSeconds(Math.Min(1, clip.OriginalDuration.TotalSeconds / 2));
+        using (var frame = Get(film.GetThumbnailAsync(at, (int)size.W, (int)size.H, VideoFramePrecision.NearestFrame), seconds))
+          Place(to, part => Picture(frame, "", d => Png(d, part, edge)));
+      } else if (type == "pdf") {
+        Page(Pdf(from), 1, to, edge);
+      } else if (new[] { "docx", "xlsx", "pptx", "rtf" }.Contains(type)) {
+        Page(Pdf(Office(from, type, seconds)), 1, to, edge);
+      } else {
+        throw new Failure("can't draw this");
+      }
+    }
+    var line = PngSize(to).ToString();
+    if (video) {
+      var own = clip.GetVideoEncodingProperties();
+      line += " " + Plain(clip.OriginalDuration.TotalSeconds) + " " + own.Width + " " + own.Height;
+    }
+    Console.WriteLine(line);
+  }
+
+  static string Office(string from, string type, int seconds) {
+    var start = new byte[4];
+    using (var s = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) s.Read(start, 0, 4);
+    if (Encoding.ASCII.GetString(start) != (type == "rtf" ? "{\\rt" : "PK\x03\x04")) throw new Failure("can't draw this"); // damaged or half written
+    var office = new[] { "ProgramW6432", "ProgramFiles", "ProgramFiles(x86)" }.Select(Environment.GetEnvironmentVariable).Where(d => d != null)
+      .Select(d => Path.Combine(d, @"LibreOffice\program\soffice.exe")).FirstOrDefault(File.Exists);
+    if (office == null) throw new Failure("needs: LibreOffice", 3);
+    // A profile of its own: LibreOffice may be open, and two can't share one. It also keeps it off the
+    // network, where it would fetch pictures that a document only links to.
+    var profile = Path.Combine(Temporary(), "profile", "user");
+    Directory.CreateDirectory(profile);
+    File.Copy(Path.Combine(Path.GetDirectoryName(Source()), @"..\libreoffice.xcu"), Path.Combine(profile, "registrymodifications.xcu"));
+    var arguments = new[] { "-env:UserInstallation=" + new Uri(Path.Combine(Temporary(), "profile")).AbsoluteUri, "--headless", "--convert-to", "pdf", "--outdir", Temporary(), Native(from) };
+    using (var p = Process.Start(new ProcessStartInfo(office, Line(arguments)) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true })) {
+      p.OutputDataReceived += delegate { }; p.ErrorDataReceived += delegate { };
+      p.BeginOutputReadLine(); p.BeginErrorReadLine();
+      if (!p.WaitForExit(seconds * 1000)) Process.Start(new ProcessStartInfo("taskkill.exe", "/F /T /PID " + p.Id) { UseShellExecute = false, CreateNoWindow = true }).WaitForExit();
+    }
+    var made = Directory.GetFiles(Temporary(), "*.pdf").FirstOrDefault();
+    if (made == null) throw new Failure("can't draw this");
+    return made;
+  }
+  static string Source() { return File.ReadAllText(Path.ChangeExtension(Exe, ".from")).Split('|')[0]; }
+
+  static void Text(string path) {
+    byte[] b;
+    bool cut;
+    using (var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
+      cut = s.Length > MaxText;
+      b = new byte[Math.Min(s.Length, MaxText)];
+      for (int at = 0, n; at < b.Length && (n = s.Read(b, at, b.Length - at)) > 0; at += n) { }
+    }
+    bool little = b.Length > 1 && b[0] == 0xff && b[1] == 0xfe, big = b.Length > 1 && b[0] == 0xfe && b[1] == 0xff;
+    if (!little && !big && Array.IndexOf(b, (byte)0) >= 0) throw new Failure("not text");
+    // 932 is Excel's CSV on Japanese systems, and the last one what older programs write on this one.
+    // After a cut the last character may lack some bytes.
+    var tries = little || big ? new[] { little ? 1200 : 1201 } : new[] { 65001, 932, Encoding.Default.CodePage };
+    string text = null;
+    foreach (var page in tries) {
+      var strict = Encoding.GetEncoding(page, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+      for (int less = 0; text == null && less <= (cut ? 3 : 0) && less <= b.Length; less++)
+        try { text = strict.GetString(b, 0, b.Length - less); } catch (DecoderFallbackException) { }
+    }
+    if (text == null) throw new Failure("unknown encoding");
+    if (text != "" && text[0] == '\ufeff') text = text.Substring(1);
+    if (cut) { // without the line that was cut, unless that is most of the text
+      int end = text.LastIndexOf('\n', Math.Max(0, text.Length - 1)) + 1;
+      if (end * 2 > text.Length) text = text.Substring(0, end);
+    }
+    Console.WriteLine(cut ? "cut" : "all");
+    Console.Write(text);
+  }
+
+  // ---- sounds
+
+  static void Wave(string path, int bars) {
+    var file = Stored(path);
+    double seconds = 0;
+    try { seconds = Get(file.Properties.GetMusicPropertiesAsync()).Duration.TotalSeconds; } catch (Exception) { }
+    byte[] pcm = null;
+    int start = 0;
+    try {
+      // 8 kHz is plenty for an outline.
+      var profile = MediaEncodingProfile.CreateWav(AudioEncodingQuality.Low);
+      profile.Audio = AudioEncodingProperties.CreatePcm(8000, 1, 16);
+      using (var from = Get(file.OpenReadAsync())) using (var to = new InMemoryRandomAccessStream()) {
+        var job = Get(new MediaTranscoder().PrepareStreamTranscodeAsync(from, to, profile));
+        if (job.CanTranscode) { // not ogg
+          Wait(job.TranscodeAsync(), 50);
+          pcm = Bytes(to);
+        }
+      }
+      if (pcm != null) for (start = 12; Encoding.ASCII.GetString(pcm, start, 4) != "data"; start += 8 + BitConverter.ToInt32(pcm, start + 4)) { }
+      start += 8;
+    } catch (Exception) { pcm = null; }
+    int samples = pcm == null ? 0 : (pcm.Length - start) / 2;
+    if (seconds <= 0) seconds = samples / 8000.0; // a FLAC that was written into a pipe doesn't say
+    if (seconds <= 0) throw new Failure("not a readable sound");
+    Console.WriteLine(Plain(seconds));
+    if (samples == 0) return;
+    var peaks = new int[bars];
+    for (int i = 0; i < samples; i++) {
+      int bar = (int)((long)i * bars / samples);
+      peaks[bar] = Math.Max(peaks[bar], Math.Abs((int)BitConverter.ToInt16(pcm, start + i * 2)));
+    }
+    int top = Math.Max(1, peaks.Max());
+    Console.Write(string.Join(" ", peaks.Select(p => p * 100 / top)));
+  }
+
+  static int Play(string path, double from, string marker, double volume) {
+    if (marker != "" && File.Exists(marker)) return 0;
+    var note = Path.Combine(NoteFolder(), Process.GetCurrentProcess().Id.ToString());
+    File.WriteAllText(note, "");
+    try {
+      string end = null;
+      bool opened = false;
+      using (var player = new MediaPlayer { AudioCategory = MediaPlayerAudioCategory.Media, Volume = volume }) {
+        player.CommandManager.IsEnabled = false; // the keyboard's media keys belong to the music player
+        player.MediaOpened += delegate { opened = true; };
+        player.MediaEnded += delegate { end = ""; };
+        player.MediaFailed += (_, e) => end = e.Error + " " + e.ErrorMessage;
+        player.Source = MediaSource.CreateFromStorageFile(Stored(path));
+        while (end == null && !opened && !(marker != "" && File.Exists(marker))) Thread.Sleep(10);
+        if (from > 0) player.PlaybackSession.Position = TimeSpan.FromSeconds(from);
+        if (end == null) player.Play();
+        while (end == null && !(marker != "" && File.Exists(marker))) Thread.Sleep(50);
+        player.Pause();
+      }
+      if (!string.IsNullOrEmpty(end)) throw new Failure(end);
+      return 0;
+    } finally { File.Delete(note); }
+  }
+  /// <summary>Each player has a file here, named by its pid.</summary>
+  static string NoteFolder() { return Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(Exe), "players")).FullName; }
+  static string[] Notes() { return Directory.GetFiles(NoteFolder()); }
+
+  static void Stop(string pid, string marker) {
+    if (marker != "") {
+      Directory.CreateDirectory(Path.GetDirectoryName(Native(marker)));
+      File.WriteAllText(marker, "");
+    }
+    // Only ever our own player, even if the pid was reused.
+    if (File.Exists(Path.Combine(NoteFolder(), pid))) Kill(pid);
+    else if (pid != "0") Thread.Sleep(0);
+  }
+  static void Kill(string pid) {
+    int id;
+    if (int.TryParse(pid, out id)) try {
+      using (var p = Process.GetProcessById(id))
+        if (string.Equals(p.MainModule.FileName, Exe, StringComparison.OrdinalIgnoreCase) && id != Process.GetCurrentProcess().Id) { p.Kill(); p.WaitForExit(2000); }
+    } catch (ArgumentException) { } catch (InvalidOperationException) { } catch (Win32Exception) { } // it has ended
+    File.Delete(Path.Combine(NoteFolder(), pid));
+  }
+
+  // ---- other programs
+
+  /// <summary>Arguments as Windows programs take them apart again.</summary>
+  static string Line(IEnumerable<string> arguments) {
+    return string.Join(" ", arguments.Select(a => a != "" && !a.Any(c => char.IsWhiteSpace(c) || c == '"') ? a : "\"" + Regex.Replace(Regex.Replace(a, "(\\\\*)\"", "$1$1\\\""), "(\\\\+)$", "$1$1") + "\""));
+  }
+
+  /// <summary>Goes on after this one has ended, without its pipes: whoever reads those would wait for it.</summary>
+  static int Detached(string command, IEnumerable<string> arguments) {
+    using (var p = Process.Start(new ProcessStartInfo(Exe, Line(new[] { command }.Concat(arguments))) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = Path.GetDirectoryName(Exe) })) return p.Id;
+  }
+
+  static void Open(string path) {
+    // Opening a program would run it. Those are only shown in their folder.
+    var runs = ((Environment.GetEnvironmentVariable("PATHEXT") ?? "") + ";.exe;.com;.bat;.cmd;.vbs;.vbe;.js;.jse;.wsf;.wsh;.msc;.ps1;.scr;.pif;.cpl;.msi;.msp;.reg;.lnk;.url;.hta;.jar;.appref-ms;.application").ToLowerInvariant().Split(';');
+    if (runs.Contains("." + Type(path))) Reveal(path);
+    else using (Process.Start(new ProcessStartInfo(Native(path)) { UseShellExecute = true })) { }
+  }
+  static void Reveal(string path) {
+    IntPtr item;
+    uint none;
+    SHParseDisplayName(Native(path), IntPtr.Zero, out item, 0, out none);
+    try { SHOpenFolderAndSelectItems(item, 0, IntPtr.Zero, 0); } finally { Marshal.FreeCoTaskMem(item); }
+  }
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = false)]
+  static extern void SHParseDisplayName(string name, IntPtr context, out IntPtr item, uint ask, out uint answer);
+  [DllImport("shell32.dll", PreserveSig = false)]
+  static extern void SHOpenFolderAndSelectItems(IntPtr folderOrItem, uint count, IntPtr items, uint flags);
+
+  // ---- for agents
+
+  static string Home() { return Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Exe), @"..\..\..")); }
+
+  /// <summary>Runs herdr-app and gives what it printed. Null if it failed.</summary>
+  static string Herdr(params string[] arguments) {
+    var name = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Programs\herdr-app\herdr-app.exe");
+    var own = Environment.GetEnvironmentVariable("SHOWCASE_HERDR"); // for the tests
+    var start = new ProcessStartInfo(own ?? (File.Exists(name) ? name : "herdr-app"), Line(arguments)) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Utf8, StandardErrorEncoding = Utf8 };
+    start.EnvironmentVariables["HERDR_APP_HOME"] = Home();
+    try {
+      using (var p = Process.Start(start)) {
+        var errors = new StringBuilder();
+        p.ErrorDataReceived += (_, e) => errors.AppendLine(e.Data);
+        p.BeginErrorReadLine();
+        var output = p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        said = (output + errors).Trim();
+        return p.ExitCode == 0 ? output : null;
+      }
+    } catch (Win32Exception e) { said = e.Message; return null; }
+  }
+  static string said = "";
+  static string Do(string command, object arguments) { return Herdr("do", command, new JavaScriptSerializer().Serialize(arguments)); }
+
+  static int Show(string[] given) {
+    if (given.Length == 0) throw new Failure("usage: showcase.exe show <file>...", 2);
+    foreach (var file in given) if (!File.Exists(file)) throw new Failure("no such file: " + file);
+    var files = given.Select(f => Slashes(Real(f))).ToArray();
+    var json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+    string ls = Herdr("ls"), status = ls == null ? null : Herdr("status");
+    if (status == null) throw new Failure("can't reach Herdr: it isn't running, or this runs in a sandbox that needs your permission to leave");
+
+    // This terminal's tab and pane, or what is on screen, for a terminal without a pane.
+    var shown = (IDictionary<string, object>)json.DeserializeObject(status);
+    string shownTab = Field(shown, "tab"), focus = Field(shown, "focused_pane"), tab = shownTab, pane = focus, terminal = Environment.GetEnvironmentVariable("HC_TERMINAL_ID");
+    foreach (var space in List(json.DeserializeObject(ls), "spaces")) foreach (var t in List(space, "tabs")) foreach (var one in List(t, "terminals"))
+      if (!string.IsNullOrEmpty(terminal) && Field(one, "terminal") == terminal) { tab = Field(t, "id"); pane = Field(one, "pane"); }
+    if (string.IsNullOrEmpty(pane) || string.IsNullOrEmpty(tab)) throw new Failure("no Herdr tab to show it in");
+
+    var boxes = Directory.CreateDirectory(Path.Combine(Home(), @"data\showcase\open")).FullName;
+    var box = Path.Combine(boxes, Regex.Replace(tab, "[^A-Za-z0-9_-]", "_"));
+    // One at a time, or two at the same moment would open two panes.
+    using (var turn = new Mutex(false, "showcase-" + Regex.Replace(Home().ToLowerInvariant(), "[^a-z0-9]", "-"))) {
+      try { turn.WaitOne(20000); } catch (AbandonedMutexException) { }
+      try {
+        bool open = false;
+        // Resizing by nothing changes nothing, but says whether the pane still exists, also in a hidden tab.
+        if (File.Exists(box + ".pane") && File.ReadAllText(box + ".pane").Trim() != "") {
+          Do("pane.resize", new Dictionary<string, object> { { "pane", File.ReadAllText(box + ".pane").Trim() }, { "direction", "left" }, { "px", 0 } });
+          open = !said.Contains("no pane");
+        }
+        if (!open && tab == shownTab) open = Herdr("do", "showcase.wake") != null; // a layout's own copy, or the dialog
+        // What was given a moment ago stays until Showcase has seen it.
+        if (File.Exists(box) && (DateTime.UtcNow - File.GetLastWriteTimeUtc(box)).TotalSeconds < 2) Thread.Sleep(1000);
+        File.WriteAllText(box, string.Concat(files.Select(f => f + "\n")), Utf8);
+        if (!open) {
+          var answer = Do("pane.split", new Dictionary<string, object> { { "direction", "right" }, { "pane", pane }, { "mod", "showcase" }, { "props", new Dictionary<string, object> { { "from", pane } } } });
+          if (answer == null) throw new Failure(said);
+          File.WriteAllText(box + ".pane", Regex.Match(answer, "\"pane\": *\"([^\"]*)\"").Groups[1].Value, Utf8);
+          if (tab == shownTab) Do("pane.focus", new Dictionary<string, object> { { "pane", focus } });
+        }
+      } finally { turn.ReleaseMutex(); }
+    }
+    Console.WriteLine("shown in Showcase:\n" + string.Join("\n", files));
+    return 0;
+  }
+  static string Field(object from, string name) {
+    object value = null;
+    var fields = from as IDictionary<string, object>;
+    if (fields != null) fields.TryGetValue(name, out value);
+    return value as string ?? "";
+  }
+  static IEnumerable List(object from, string name) {
+    object value = null;
+    var fields = from as IDictionary<string, object>;
+    if (fields != null) fields.TryGetValue(name, out value);
+    return value as IEnumerable ?? new object[0];
+  }
+
+  static void OnRead(string[] a) {
+    if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("HC_TERMINAL_ID"))) return;
+    try {
+      var file = Arg(a, 0);
+      if (file == "") {
+        var json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+        var call = json.DeserializeObject(new StreamReader(Console.OpenStandardInput(), Utf8).ReadToEnd()) as IDictionary<string, object>;
+        var tool = Field(call, "tool_name") + Field(call, "toolName");
+        if (call == null || Field(call, "agent_id") != "" || !new[] { "Read", "view_image", "read_file", "view" }.Contains(tool)) return;
+        object input;
+        if (!call.TryGetValue("tool_input", out input)) call.TryGetValue("toolArgs", out input);
+        if (input is string) input = json.DeserializeObject((string)input);
+        file = new[] { "file_path", "filePath", "path" }.Select(n => Field(input, n)).FirstOrDefault(f => f != "") ?? "";
+        if (file == "") return;
+        file = Path.Combine(Field(call, "cwd"), file);
+      }
+      if (new[] { "png", "jpg", "jpeg", "gif", "webp" }.Contains(Type(file)) && File.Exists(file)) Detached("show", new[] { Native(file) });
+    } catch (Exception) { } // a hook never gets in the agent's way
+  }
+}

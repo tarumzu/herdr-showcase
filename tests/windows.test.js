@@ -1,0 +1,241 @@
+// showcase.exe, which is to Windows what media.sh, show.sh and on-read.sh are to the others. It is
+// made here first, as on the computer of whoever uses Showcase.
+import assert from "node:assert/strict";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, utimesSync } from "node:fs";
+import { join } from "node:path";
+import { test as each } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { REPO, copy, folder, pdf, png, read, size, until, wav, write } from "./helpers.js";
+
+const win = process.platform === "win32", test = (name, run) => each(name, { skip: !win }, run);
+const home = win ? folder() : "", app = join(home, "herdr app"), bin = join(app, "data/showcase/bin"), exe = join(bin, "showcase.exe");
+const slashes = path => path.replaceAll("\\", "/");
+const build = () => spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(app, "mods/showcase/platform/windows/build.ps1"), bin], { encoding: "utf8" });
+if (win) {
+  copy("platform", join(app, "mods/showcase/platform"));
+  const r = build();
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+}
+const media = (args, more) => { const r = spawnSync(exe, args.map(String), { encoding: "utf8", timeout: 60000, input: "", ...more }); return { code: r.status, out: r.stdout, err: r.stderr }; };
+const good = (...args) => { const r = media(args); assert.equal(r.code, 0, r.err); return r.out; };
+const bad = (...args) => { const r = media(args); assert.notEqual(r.code, 0); return r.err; };
+const aged = (path, minutes) => { const t = Date.now() / 1000 - minutes * 60; utimesSync(path, t, t); return path; };
+const sample = name => join(REPO, "tests/samples", name);
+const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+test("it is made once, and again when the source has changed", () => {
+  const made = statSync(exe).mtimeMs, source = join(app, "mods/showcase/platform/windows/showcase.cs"), current = `=${source}`;
+  assert.equal(build().status, 0);
+  assert.equal(statSync(exe).mtimeMs, made);
+  assert.equal(media([current, "language"]).code, 0);
+  write(source, read(source) + "\n");
+  assert.equal(media([current, "language"]).code, 9);
+  assert.equal(media(["language"]).code, 0); // agents don't have to know
+  assert.equal(build().status, 0);
+  assert.equal(media([current, "language"]).code, 0);
+  assert.equal(media([`=${copy("platform", join(home, "update"))}/windows/showcase.cs`, "language"]).code, 9); // the plugin moved
+});
+
+test("root is the repository's folder, and never a whole home folder or disk", () => {
+  const dir = folder(), sub = join(dir, "Repo/src/in");
+  mkdirSync(sub, { recursive: true }); mkdirSync(join(dir, "Repo/.git"));
+  assert.equal(good("root", sub.toLowerCase()), `${slashes(join(dir, "Repo"))}\ndeep\n`); // as it is on the disk
+  assert.equal(good("root", process.env.USERPROFILE).split("\n")[1], "shallow");
+  assert.equal(good("root", "C:\\"), "C:/\nshallow\n");
+  bad("root", join(dir, "gone"));
+});
+
+test("scan lists the newest files of each kind", () => {
+  const dir = folder();
+  for (let i = 0; i < 40; i++) aged(write(join(dir, `p${i}.png`), "abc"), i);
+  for (const [name, age] of [["sub/a.PNG", 5.5], ["sub/s o ü 日本.mp3", 500], ["node_modules/x.png", 0], ["build/intermediates/x.png", 0], ["__MACOSX/b.png", 0], ["skip/x.png", 0], ["._p.png", 0], ["code.js", 0]]) aged(write(join(dir, name), "abc"), age);
+  write(join(dir, "empty.png"), "");
+  const lines = good("scan", dir, "deep", join(dir, "skip"), "png,jpg", "mp3,wav").trim().split("\n").map(l => l.split("\t"));
+  assert.equal(lines.length, 31);
+  assert.deepEqual(lines.slice(0, 3).map(l => l[2]), ["p0.png", "p1.png", "p2.png"].map(n => slashes(join(dir, n))));
+  assert.equal(lines[6][2], slashes(join(dir, "sub/a.PNG")));
+  assert.deepEqual([lines[30][1], lines[30][2]], ["3", slashes(join(dir, "sub/s o ü 日本.mp3"))]);
+  assert.equal(good("scan", dir, "shallow", join(dir, "skip"), "mp3"), "");
+  assert.match(bad("scan", join(dir, "gone"), "deep", dir, "png"), /gone/);
+});
+
+test("facts, locate and folder", () => {
+  const dir = folder(), one = aged(write(join(dir, "Real/a b.txt"), "abc"), 10), line = `${Math.floor(statSync(one).mtimeMs / 1000)}\t3\t${slashes(one)}\n`;
+  assert.equal(good("facts", one, join(dir, "gone.txt")), line);
+  symlinkSync(join(dir, "Real"), join(dir, "way"), "junction");
+  assert.equal(good("locate", join(dir, "way/a b.txt")), line);
+  assert.equal(good("locate", join(dir, "gone/a.txt")), "");
+  good("folder", one, join(dir, "Real"));
+  bad("folder", one, join(dir, "gone"));
+  symlinkSync(one, join(dir, "link.txt"));
+  assert.deepEqual(good("facts", join(dir, "link.txt")).split("\t").slice(0, 2), line.split("\t").slice(0, 2));
+});
+
+test("pictures: a thumbnail, a copy to show, and an exact bitmap", () => {
+  const dir = folder(), src = write(join(dir, "a b.png"), png(300, 200)), out = join(dir, "out/x");
+  chmodSync(src, 0o444);
+  for (let i = 0; i < 2; i++) assert.equal(good("full", src, out), "x.png 300 200\n");
+  assert.deepEqual(readFileSync(`${out}.png`), readFileSync(src));
+  good("thumb", src, join(dir, "out/t.png"), 160);
+  assert.deepEqual(size(join(dir, "out/t.png")), [160, 107]);
+  assert.equal(good("thumbs", 90, src, join(dir, "out/1.png"), join(dir, "gone.png"), join(dir, "out/2.png"), src, join(dir, "out/3.png")), "1\n0\n1\n");
+  assert.deepEqual([size(join(dir, "out/3.png")), existsSync(join(dir, "out/2.png"))], [[90, 60], false]);
+  good("full", write(join(dir, "big.png"), png(5000, 10)), join(dir, "out/big"));
+  assert.deepEqual(size(join(dir, "out/big.png")), [4096, 8]);
+  assert.equal(good("full", write(join(dir, "a.svg"), "<svg/>"), out), "x.svg 0 0\n");
+  assert.match(bad("full", write(join(dir, "bad.png"), "x"), join(dir, "out/bad")), /not a readable image/);
+  assert.ok(!existsSync(join(dir, "out/bad.png")));
+  good("bitmap", src, join(dir, "out.bmp"), 30, 8);
+  const bmp = readFileSync(join(dir, "out.bmp"));
+  assert.deepEqual([bmp.toString("latin1", 0, 2), bmp.readInt32LE(18), bmp.readInt32LE(22), bmp.readUInt16LE(28), bmp.length], ["BM", 30, 8, 24, 54 + 92 * 8]);
+  assert.ok(Math.abs(bmp[54 + 15 * 3] - 128) < 3);
+});
+
+test("a photo that was taken upright is shown upright", () => {
+  const dir = folder(), flat = join(dir, "flat.jpg"), src = join(dir, "up.jpg");
+  execFileSync("powershell.exe", ["-NoProfile", "-Command", `Add-Type -AssemblyName System.Drawing; $b = New-Object Drawing.Bitmap 400, 300; $b.Save('${flat}', [Drawing.Imaging.ImageFormat]::Jpeg)`]);
+  const exif = Buffer.from("ffe1002245786966000049492a0008000000010012010300010000000600000000000000", "hex"), jpeg = readFileSync(flat);
+  write(src, Buffer.concat([jpeg.subarray(0, 2), exif, jpeg.subarray(2)]));
+  assert.equal(good("full", src, join(dir, "f")), "f.png 300 400\n");
+  assert.deepEqual(size(join(dir, "f.png")), [300, 400]);
+  good("thumb", src, join(dir, "t.png"), 200);
+  assert.deepEqual(size(join(dir, "t.png")), [150, 200]);
+  assert.equal(good("full", flat, join(dir, "g")), "g.jpg 400 300\n");
+});
+
+test("a format that Windows can't read here names what is missing", () => {
+  const dir = folder(), r = media(["full", write(join(dir, "a.webp"), Buffer.from("UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAwA0JaQAA3AA/vuUAAA=", "base64")), join(dir, "out")]);
+  if (r.code) assert.deepEqual([r.code, r.err], [3, "needs: Webp Image Extensions\n"]); else assert.equal(r.out, "out.webp 1 1\n");
+});
+
+test("a PDF, page by page", () => {
+  const dir = folder(), src = write(join(dir, "a.pdf"), pdf(3)), out = join(dir, "out/p.png");
+  assert.equal(good("page", src, out, 2), "1600 800 2 3\n");
+  assert.deepEqual(size(out), [1600, 800]);
+  assert.equal(good("page", src, out, 9), "1600 800 3 3\n");
+  assert.match(bad("page", write(join(dir, "bad.pdf"), "x"), out, 1), /cannot read this PDF/);
+  assert.equal(good("look", src, join(dir, "out/l.png"), 200), "200 100\n");
+});
+
+test("a video's picture, length and size, the right way up", () => {
+  const dir = folder(), out = join(dir, "v.png");
+  assert.match(good("look", sample("upright.mp4"), out, 80), /^4[56] 80 (2|1\.9\d*|2\.0\d*) 90 160\n$/);
+  assert.equal(size(out)[1], 80);
+  const start = Date.now();
+  for (const name of ["a.mp4", "a.webm", "a.docx", "a.rtf", "a.html"]) bad("look", write(join(dir, name), "x".repeat(5000)), join(dir, `${name}.png`), 160);
+  assert.ok(Date.now() - start < 15000);
+});
+
+test("Office files ask for LibreOffice, or are drawn", () => {
+  const r = media(["look", write(join(folder(), "a.rtf"), "{\\rtf1 Hello}"), join(folder(), "a.png"), 300, 60]);
+  if (r.code) assert.deepEqual([r.code, r.err], [3, "needs: LibreOffice\n"]); else assert.match(r.out, /^\d+ 300\n$/);
+});
+
+test("text in the encodings that turn up, cut between characters", () => {
+  const dir = folder(), text = content => good("text", write(join(dir, "a.csv"), content));
+  assert.equal(text("日本,1\r\n"), "all\n日本,1\r\n");
+  assert.equal(text(Buffer.from([0x93, 0xfa, 0x96, 0x7b])), "all\n日本");
+  assert.equal(text(Buffer.from("\ufeff日本", "utf16le")), "all\n日本");
+  assert.equal(text(Buffer.from("caf\u00e9", "latin1")), "all\ncafé");
+  assert.equal(text(""), "all\n");
+  assert.match(bad("text", write(join(dir, "b.txt"), "a\0b")), /not text/);
+  const rows = text("日本,1\n".repeat(20000));
+  assert.ok(rows.startsWith("cut\n") && rows.endsWith("日本,1\n") && Buffer.byteLength(rows) <= 65540);
+  assert.match(text("あ".repeat(50000)), /^cut\nあ+$/);
+  assert.match(text(Buffer.from("\ufeffa" + "😀".repeat(30000), "utf16le")), /^cut\na(😀)+$/u);
+});
+
+test("a sound's length and outline", () => {
+  const dir = folder(), bars = src => { const [seconds, peaks] = good("wave", src, 10).split("\n"); return [Number(seconds), peaks.trim().split(" ").map(Number)]; };
+  const [seconds, peaks] = bars(write(join(dir, "a b.wav"), wav(2)));
+  assert.equal(seconds, 2);
+  assert.ok(peaks.length === 10 && peaks[1] < 3 && peaks[8] > 95, peaks.join(" "));
+  const [length, others] = bars(sample("tone.m4a"));
+  assert.ok(Math.abs(length - 2) < 0.4 && others[1] < 10 && others[8] > 90, `${length}: ${others}`);
+  assert.match(bad("wave", write(join(dir, "bad.mp3"), "x"), 10), /not a readable sound/);
+});
+
+test("a player ends with its marker, by its pid, and with all others", async () => {
+  const dir = folder(), src = write(join(dir, "quiet.wav"), wav(20)), marker = join(dir, "out/closed");
+  const play = to => { const start = Date.now(), pid = Number(good("play", src, 1, to)); assert.ok(Date.now() - start < 5000, "it doesn't wait for the player"); return pid; };
+  const one = play(marker), two = play(join(dir, "other"));
+  await sleep(1500);
+  const lives = [one, two].map(alive);
+  good("stop", one, marker);
+  assert.ok(await until(() => !alive(one), 3000));
+  if (lives[1]) assert.ok(alive(two)); // it can't play without a sound device
+  good("hush");
+  assert.ok(await until(() => !alive(two), 3000));
+  good("play", src, 0, marker); // the view has closed
+  const other = spawn("powershell.exe", ["-NoProfile", "-Command", "Start-Sleep 20"]);
+  good("stop", other.pid);
+  assert.ok(alive(other.pid));
+  other.kill();
+});
+
+test("copy takes the path as Windows writes it", () => {
+  good("copy", "C:/a b/日本.png");
+  assert.equal(execFileSync("powershell.exe", ["-NoProfile", "-Command", "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Clipboard"], { encoding: "utf8" }).trim(), "C:\\a b\\日本.png");
+});
+
+test("inbox and sweep", () => {
+  const dir = folder(), box = join(dir, "open/tab"), old = write(join(dir, "cache/old.png"), "x");
+  good("sweep", join(dir, "cache"), join(dir, "open"));
+  assert.ok(existsSync(old));
+  aged(old, 60 * 24 * 4);
+  good("sweep", join(dir, "cache"), join(dir, "open"));
+  assert.ok(!existsSync(old));
+  assert.equal(good("inbox", box, "p 1"), "");
+  assert.equal(read(`${box}.pane`), "p 1");
+  aged(write(box, "C:/a.png\n"), 1);
+  assert.equal(good("inbox", box, ""), `${Math.floor(statSync(box).mtimeMs / 1000)}\nC:/a.png\n`);
+});
+
+// A stand-in for herdr-app: node, by way of a small program that gives it the arguments.
+const HERDR = `const { appendFileSync, existsSync, writeFileSync } = require("fs"), [,, state, ...a] = process.argv, has = n => existsSync(state + "/" + n);
+appendFileSync(state + "/log", a.join(" ") + "\\n");
+if (has("down")) process.exit(1);
+const what = a.slice(0, 2).join(" ");
+if (what === "ls") console.log('{"spaces":[{"tabs":[{"id":"tab/1","terminals":[{"terminal":"t1","pane":"p1"}]},{"id":"tab/2","terminals":[{"terminal":"t2","pane":"p2"}]}]}]}');
+if (what === "status") console.log('{"tab":"tab/1","focused_pane":"p1"}');
+if (what === "do pane.split") { writeFileSync(state + "/open", ""); console.log('{ "ok": true, "pane": "p9" }'); }
+if (what === "do pane.resize" && !has("open")) console.log("no pane p9");
+if (what === "do showcase.wake") process.exit(1);`;
+function herdr() {
+  const dir = folder(), state = join(dir, "state"), script = write(join(dir, "herdr.js"), HERDR), stand = join(dir, "herdr-app.cmd");
+  write(join(state, "log"), "");
+  write(stand, `@"${process.execPath}" "${script}" "${state}" %*\r\n`);
+  for (const name of ["a b.png", "c.mp3"]) write(join(dir, name), "x");
+  const env = { ...process.env, SHOWCASE_HERDR: stand, HC_TERMINAL_ID: "t1" };
+  return { dir, state, env, asked: what => read(join(state, "log")).split("\n").filter(l => l.startsWith(what)), given: tab => read(join(app, "data/showcase/open", tab)) };
+}
+
+test("show opens a pane beside the terminal, once", () => {
+  const s = herdr(), path = slashes(join(s.dir, "a b.png")), show = (files, env) => media(["show", ...files], { cwd: s.dir, env: { ...s.env, ...env } });
+  assert.deepEqual(show(["a b.png"]), { code: 0, out: `shown in Showcase:\n${path}\n`, err: "" });
+  assert.deepEqual([s.given("tab_1"), s.given("tab_1.pane")], [path + "\n", "p9"]);
+  assert.match(s.asked("do pane.split")[0], /pane.*p1/);
+  assert.equal(s.asked("do pane.focus").length, 1);
+  assert.equal(show(["c.mp3", "a b.png"]).code, 0);
+  assert.equal(s.given("tab_1"), `${slashes(join(s.dir, "c.mp3"))}\n${path}\n`);
+  assert.equal(s.asked("do pane.split").length, 1);
+  assert.equal(show(["a b.png"], { HC_TERMINAL_ID: "t2" }).code, 0);
+  assert.equal(s.asked("do pane.focus").length, 1); // a hidden tab leaves the shown one alone
+  assert.match(show(["gone.png"]).err, /no such file: gone\.png/);
+  write(join(s.state, "down"), "");
+  assert.match(show(["a b.png"]).err, /can't reach Herdr/);
+});
+
+test("on-read shows the pictures that agents look at", async () => {
+  const s = herdr(), path = join(s.dir, "a b.png"), read1 = (input, env, ...args) => { const r = media(["on-read", ...args], { input: typeof input === "string" ? input : JSON.stringify(input), env: { ...s.env, ...env } }); assert.deepEqual([r.code, r.out, r.err], [0, "", ""]); };
+  for (const input of [{ tool_name: "Bash", tool_input: { file_path: path } }, { tool_name: "Read", agent_id: "x", tool_input: { file_path: path } }, { tool_name: "Read", tool_input: { file_path: join(s.dir, "c.mp3") } }, "nonsense", ""]) read1(input);
+  read1({ tool_name: "Read", tool_input: { file_path: path } }, { HC_TERMINAL_ID: "" });
+  await sleep(1500);
+  assert.deepEqual(s.asked("ls"), []);
+  for (const input of [{ tool_name: "Read", tool_input: { file_path: path } }, { toolName: "view", toolArgs: JSON.stringify({ path: "a b.png" }), cwd: s.dir }]) {
+    write(join(s.state, "log"), "");
+    read1(input);
+    assert.ok(await until(() => s.asked("ls").length && s.given("tab_1") === slashes(path) + "\n"));
+  }
+});
