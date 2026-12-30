@@ -2,11 +2,11 @@
 // with a preview and a sound player.
 //
 // image() only reads files inside Herdr's own folder and doesn't follow links, so what is shown is
-// copied to data/showcase/cache first. Mods have no sound element: player.js plays through macOS.
+// copied to data/showcase/cache first. Mods have no sound element: programs outside play them.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, TextView } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, nextCommand, notify, panes, props, run, settings, spaces, theme, watchFolder, window } from "herdr";
-import { APP, HTML, KINDS, MARKDOWN, OGG, SKIPPED, WORDS, baseName, bytes, clamp, clock, drawnAs, kindOf, missingFrom, since, stamp } from "./common.js";
+import { HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, clamp, clock, copied, drawnAs, kindOf, missingFrom, opens, since, slashes, stamp, windowsMedia } from "./common.js";
 
 const CACHE = "data/showcase/cache";
 const OPEN = "data/showcase/open"; // see inboxLoop
@@ -27,8 +27,16 @@ const fenced = text => {
 
 const ago = mtime => since(mtime, words);
 
+const windows = () => /^[a-z]:[\\/]/i.test(appHome());
+const own = () => windows() ? slashes(appHome()) : appHome();
+const native = path => windows() ? backslashes(path) : path;
+
+let onWindows = null;
 async function media(...args) {
-  const r = await exec("sh", [`${appHome()}/mods/showcase/media.sh`, ...args.map(String)], { timeout: 60000 });
+  args = args.map(String);
+  if (windows() && settings().wsl) throw new Error(words.wsl); // exec() runs everything in there
+  if (windows()) onWindows ??= windowsMedia(`${own()}/mods/showcase`, `${own()}/data/showcase/bin`, (program, args, timeout) => exec(program, args, { timeout }));
+  const r = onWindows ? await onWindows(args) : await exec("sh", [`${own()}/mods/showcase/media.sh`, ...args], { timeout: 60000 });
   if (r.code !== 0) throw new Error(r.stderr.trim() || "failed");
   return r.stdout;
 }
@@ -65,7 +73,7 @@ export default class Showcase extends View {
     this.shown = null;    // what the preview holds: { key, status, ... }
     this.actual = false;  // picture at 100% instead of fitted
     this.sound = { pid: null, from: 0, startedAt: 0, playing: false, turn: 0 };
-    this.closed = `${appHome()}/${CACHE}/${hash(`${Date.now()} ${Math.random()}`)}.closed`; // see close()
+    this.closed = `${own()}/${CACHE}/${hash(`${Date.now()} ${Math.random()}`)}.closed`; // see close()
     this.status = "loading";
     this.worded = checking(); // nothing is drawn before the language is known
     if (checking()) return;
@@ -78,7 +86,7 @@ export default class Showcase extends View {
     fresh = false;
     cx.spawn(async cx => {
       if (reloaded) await media("hush").catch(() => null); // a reload doesn't call close()
-      await media("sweep", `${appHome()}/${CACHE}`, `${appHome()}/${OPEN}`).catch(() => null);
+      await media("sweep", `${own()}/${CACHE}`, `${own()}/${OPEN}`).catch(() => null);
       this.inboxLoop(cx, Boolean(p.overlay));
     });
     cx.spawn(async cx => {
@@ -107,6 +115,7 @@ export default class Showcase extends View {
   moveTo(where, cx) {
     this.where = where;
     if (where.machine) { this.leave("remote", cx); return; }
+    if (windows() && settings().wsl) { this.leave("wsl", cx); return; }
     cx.spawn(async cx => {
       let moved = false;
       try {
@@ -152,7 +161,7 @@ export default class Showcase extends View {
   async scanOnce(cx) {
     const root = this.root;
     if (!root) return;
-    const out = await media("scan", root, this.mode, `${appHome()}/data`, ...KINDS.map(k => k.types.replaceAll(" ", ",")));
+    const out = await media("scan", root, this.mode, `${own()}/data`, ...KINDS.map(k => k.types.replaceAll(" ", ",")));
     await this.recheck();
     if (this.root !== root) return;
     const first = !this.items.length;
@@ -189,18 +198,18 @@ export default class Showcase extends View {
       for (;;) {
         if (!this.root) { await cx.sleep(300); continue; }
         if (this.mode === "shallow") { // a home folder or disk is too big to watch
-          await cx.sleep(5000);
+          await cx.sleep(windows() ? 15000 : 5000); // there every program that starts holds up typing for a moment
           if (window()?.visible) await this.scan(cx).catch(() => null);
           continue;
         }
-        const root = this.root, cache = `${appHome()}/data/`;
+        const root = this.root, cache = `${own()}/data/`;
         try {
           const watch = this.watch = watchFolder(root); // before the scan, so nothing falls between
           if (due) {
             await cx.sleep(300); // let the file finish
             await this.scan(cx);
           }
-          const paths = await watch;
+          const paths = windows() ? (await watch).map(slashes) : await watch;
           due = this.root === root && await this.matters(root, paths.filter(p => !p.startsWith(cache)));
         } catch {
           await cx.sleep(5000);
@@ -213,8 +222,12 @@ export default class Showcase extends View {
   // Of a folder that is moved in or out only its own path is reported, not the files in it.
   async matters(root, paths) {
     if (paths.some(p => p === root || (kindOf(p) && !SKIPPED.test(p)))) return true;
-    const rest = paths.filter(p => !kindOf(p) && !SKIPPED.test(p));
+    let rest = paths.filter(p => !kindOf(p) && !SKIPPED.test(p));
     if (rest.some(p => this.items.some(i => i.path.startsWith(`${p}/`)))) return true;
+    if (windows()) { // a look at them takes as long as a scan
+      if (rest.some(p => !baseName(p).includes("."))) return true;
+      rest = rest.filter(p => !SOURCE.test(p));
+    }
     return rest.length > 0 && media("folder", ...rest.slice(0, 100)).then(() => true, () => false);
   }
 
@@ -227,7 +240,7 @@ export default class Showcase extends View {
         if (!this.box) { await cx.sleep(300); continue; }
         const { box, pane } = this;
         try {
-          const watch = this.boxWatch = watchFolder(`${appHome()}/${OPEN}`);
+          const watch = this.boxWatch = watchFolder(`${own()}/${OPEN}`);
           const [at, ...paths] = (await media("inbox", box, pane ?? "")).split("\n").filter(Boolean);
           const note = [box, at, ...paths].join("\n");
           // A dialog was opened for something else: only what comes in after that is for it.
@@ -262,12 +275,15 @@ export default class Showcase extends View {
         do {
           this.drawAgain = false;
           // Pictures first: the others take longer. One that takes too long doesn't hold up the rest.
-          const limit = window()?.platform === "linux" ? 20 : 8; // LibreOffice is slow to start
-          for (const item of this.all().sort((a, b) => (a.kind !== "image") - (b.kind !== "image"))) {
+          const limit = window()?.platform === "macos" ? 8 : 20; // LibreOffice is slow to start
+          const todo = this.all().sort((a, b) => (a.kind !== "image") - (b.kind !== "image"))
+            .filter(i => i.kind !== "sound" && i.kind !== "other" && !(i.kind === "doc" && drawnAs(i.path) === "text"));
+          if (windows()) await this.drawTogether(todo, cx);
+          for (const item of todo) {
             const key = keyOf(item);
-            if (item.kind === "sound" || item.kind === "other" || (item.kind === "doc" && drawnAs(item.path) === "text") || this.thumbs[key] !== undefined) continue;
+            if (this.thumbs[key] !== undefined) continue;
             const file = `${CACHE}/${key}.thumb.png`;
-            this.thumbs[key] = await media(item.kind === "image" ? "thumb" : "look", item.path, `${appHome()}/${file}`, 160, limit).then(() => file, () => false);
+            this.thumbs[key] = await media(item.kind === "image" ? "thumb" : "look", item.path, `${own()}/${file}`, 160, limit).then(() => file, () => false);
             cx.notify();
           }
         } while (this.drawAgain);
@@ -275,9 +291,26 @@ export default class Showcase extends View {
     });
   }
 
+  // Windows is slow to start programs, so there one draws several pictures. It can't draw SVG, but Herdr can.
+  async drawTogether(todo, cx) {
+    const pictures = todo.filter(i => i.kind === "image" && this.thumbs[keyOf(i)] === undefined);
+    for (const item of pictures.filter(i => SVG.test(i.path))) {
+      const file = `${CACHE}/${keyOf(item)}.thumb`;
+      this.thumbs[keyOf(item)] = await media("full", item.path, `${own()}/${file}`).then(() => `${file}.svg`, () => false);
+      cx.notify();
+    }
+    for (const rest = pictures.filter(i => !SVG.test(i.path)); rest.length;) {
+      const some = rest.splice(0, 10), file = i => `${CACHE}/${keyOf(i)}.thumb.png`;
+      const drawn = await media("thumbs", 160, ...some.flatMap(i => [i.path, `${own()}/${file(i)}`])).then(out => out.split("\n"), () => null);
+      if (!drawn) continue; // one of them takes too long: they are drawn one by one after this
+      some.forEach((item, n) => { this.thumbs[keyOf(item)] = drawn[n] === "1" && file(item); });
+      cx.notify();
+    }
+  }
+
   // Opens one file from anywhere: a clicked link, a drop, `herdr-app do showcase.open:<path>`.
   async open(path, cx) {
-    if (path.startsWith("~/")) path = `${home()}${path.slice(1)}`;
+    if (path.startsWith("~/") || (windows() && path.startsWith("~\\"))) path = `${home()}${path.slice(1)}`;
     const [found] = files(await media("locate", path).catch(() => ""));
     if (!found) { notify({ title: "Showcase", body: words.missing(path), level: "error" }); return; }
     const item = { ...found, kind: found.kind ?? "other" };
@@ -342,17 +375,17 @@ export default class Showcase extends View {
   async load(item, key) {
     const out = `${CACHE}/${key}`;
     if (item.kind === "image") {
-      const [, file, w, h] = (await media("full", item.path, `${appHome()}/${out}`)).trim().match(/^(.*) (\d+) (\d+)$/);
+      const [, file, w, h] = (await media("full", item.path, `${own()}/${out}`)).trim().match(/^(.*) (\d+) (\d+)$/);
       return { file: `${CACHE}/${file}`, w: Number(w), h: Number(h) };
     }
     if (item.kind === "sound") {
       // macOS decodes Ogg but its player won't play it, so that plays from a WAV copy.
-      const copy = OGG.test(item.path) ? `${appHome()}/${out}.wav` : null;
+      const copy = copied(item.path, windows()) ? `${own()}/${out}.wav` : null;
       const [seconds, peaks = ""] = (await media("wave", item.path, BARS, copy ?? "")).split("\n");
       return { play: copy ?? item.path, duration: Number(seconds), peaks: peaks.trim().split(" ").filter(Boolean).map(Number) };
     }
     const look = async limit => {
-      const [w, h, seconds, ownW, ownH] = (await media("look", item.path, `${appHome()}/${out}.png`, 1600, limit ?? 30)).trim().split(" ").map(Number);
+      const [w, h, seconds, ownW, ownH] = (await media("look", item.path, `${own()}/${out}.png`, 1600, limit ?? 30)).trim().split(" ").map(Number);
       return { file: `${out}.png`, w, h, duration: seconds, own: ownW ? [ownW, ownH] : null };
     };
     if (item.kind === "video") return look();
@@ -361,7 +394,7 @@ export default class Showcase extends View {
     if (how === "pages") return this.loadPage(item, key, 1);
     if (how === "look") try {
       return { ...await look(), paper: true, firstOnly: !HTML.test(item.path) };
-    } catch (error) { if (!HTML.test(item.path)) throw error; } // nothing on Linux draws a page: its text, then
+    } catch (error) { if (!HTML.test(item.path)) throw error; } // nothing on Linux and Windows draws a page: its text, then
     try {
       const text = await media("text", item.path);
       const at = text.indexOf("\n"), body = text.slice(at + 1).trimEnd();
@@ -374,7 +407,7 @@ export default class Showcase extends View {
 
   async loadPage(item, key, n) {
     const file = `${CACHE}/${key}.p${n}.png`;
-    const [w, h, page, pages] = (await media("page", item.path, `${appHome()}/${file}`, n)).trim().split(" ").map(Number);
+    const [w, h, page, pages] = (await media("page", item.path, `${own()}/${file}`, n)).trim().split(" ").map(Number);
     return { file, w, h, page, pages, paper: true };
   }
 
@@ -531,7 +564,7 @@ export default class Showcase extends View {
 
   pathButtons(item, t, also = el => el) {
     return [
-      this.button("copy", words.copy, t, cx => { cx.write_to_clipboard(item.path); notify({ title: "Showcase", body: words.copied, level: "success", timeout: 2000 }); }),
+      this.button("copy", words.copy, t, cx => { cx.write_to_clipboard(native(item.path)); notify({ title: "Showcase", body: words.copied, level: "success", timeout: 2000 }); }),
       this.button("reveal", window()?.platform === "macos" ? "Finder" : words.folder, t, cx => this.external("reveal", item.path, cx)),
     ].map(also);
   }
@@ -579,7 +612,7 @@ export default class Showcase extends View {
   }
 
   empty(t) {
-    if (this.status === "remote") return this.note(words.remote, null, t);
+    if (this.status === "remote" || this.status === "wsl") return this.note(words[this.status], null, t);
     if (this.status === "error") return this.note(words.unreadable, this.error, t);
     if (this.status === "loading") return this.note(words.looking, null, t);
     return this.note(words.none, words.noneHint, t);
@@ -594,7 +627,7 @@ export default class Showcase extends View {
         .child(div().truncate().child(baseName(item.path)))
         .child(div().truncate().text_size(11).text_color(t.dim).child(facts.filter(Boolean).join(" · "))))
       .when(!narrow && !carded, el => el.children(this.pathButtons(item, t)))
-      .when(!APP.test(item.path), el => el.child(this.button("app", words.open, t, cx => this.external("open", item.path, cx))));
+      .when(opens(item.path), el => el.child(this.button("app", words.open, t, cx => this.external("open", item.path, cx))));
   }
 
   row(item, t) {
@@ -603,7 +636,7 @@ export default class Showcase extends View {
     const under = folder.includes("/") ? folder.slice(0, folder.lastIndexOf("/")) : "";
     return h_flex().id(`row-${item.path}`).h(ROW).flex_none().px(8).gap(10).items_center().rounded(6).cursor_pointer()
       .when(on, el => el.bg(t.selected)).when(!on, el => el.hover(s => s.bg(t.hover)))
-      .drag_paths([item.path])
+      .drag_paths([native(item.path)])
       .on_click((_e, cx) => { this.select(item, cx); cx.notify(); })
       .child(div().size(36).flex_none().flex().items_center().justify_center().rounded(4).overflow_hidden().bg(t.raised)
         .child(thumb ? image(thumb).size(36).when(item.kind === "doc", el => el.bg("#ffffff")) : svg(`mods/showcase/${item.kind}.svg`).size(16).text_color(t.dim)))
@@ -618,7 +651,7 @@ export default class Showcase extends View {
     if (where) this.source = where.pane;
     const tab = focused()?.tab;
     if (!checking() && tab) {
-      const box = `${appHome()}/${OPEN}/${tab.replace(/[^\w-]/g, "_")}`, pane = panes().find(p => p.mod === "showcase" && p.tab === tab)?.pane;
+      const box = `${own()}/${OPEN}/${tab.replace(/[^\w-]/g, "_")}`, pane = panes().find(p => p.mod === "showcase" && p.tab === tab)?.pane;
       if (box !== this.box || pane !== this.pane) { Object.assign(this, { box, pane }); this.boxWatch?.cancel(); }
       // A new pane takes the keyboard. Nobody asked for that when an agent opened it: give it back.
       const from = this.from;

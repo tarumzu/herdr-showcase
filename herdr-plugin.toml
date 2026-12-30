@@ -4,16 +4,33 @@ name = "Showcase"
 version = "0.1.0"
 min_herdr_version = "0.9.5"
 description = "See and hear what your agents make: pictures, sounds, videos and documents, beside the terminal."
-platforms = ["macos", "linux"]
+platforms = ["macos", "linux", "windows"]
 
 [[actions]]
 id = "open"
 title = "Showcase: open beside"
 contexts = ["pane", "tab", "workspace"]
+platforms = ["macos", "linux"]
 command = ["sh", "herdr-tui/run.sh", "open"]
+
+# Windows has no sh, and Herdr wants another name for another command.
+[[actions]]
+id = "open-windows"
+title = "Showcase: open beside"
+contexts = ["pane", "tab", "workspace"]
+platforms = ["windows"]
+command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "herdr-tui/run.ps1", "open"]
 
 [[panes]]
 id = "view"
 title = "Showcase"
 placement = "split"
+platforms = ["macos", "linux"]
 command = ["sh", "herdr-tui/run.sh", "view"]
+
+[[panes]]
+id = "view-windows"
+title = "Showcase"
+placement = "split"
+platforms = ["windows"]
+command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "herdr-tui/run.ps1", "view"]

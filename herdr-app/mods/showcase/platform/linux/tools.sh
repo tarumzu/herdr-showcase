@@ -16,6 +16,7 @@ too_big() {
 }
 facts() { xargs -0r stat -L --printf '%Y\t%s\t%n\n' 2>/dev/null; }
 changed() { stat -c %Y "$1"; }
+on_disk() { :; } # nothing here is only in a cloud
 turn() { lock=$1; shift; exec flock -w 20 "$lock" "$@"; }
 places() {
   need jq jq
@@ -87,18 +88,7 @@ bitmap() {
 # are blocked, and whatever tries all the same is sent to a port where nothing listens.
 offline() {
   mkdir -p "$1/user"
-  cat >"$1/user/registrymodifications.xcu" <<'XCU'
-<?xml version="1.0" encoding="UTF-8"?>
-<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
-<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop></item>
-<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetProxyType" oor:op="fuse"><value>2</value></prop></item>
-<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetNoProxy" oor:op="fuse"><value></value></prop></item>
-<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPProxyName" oor:op="fuse"><value>127.0.0.1</value></prop></item>
-<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPProxyPort" oor:op="fuse"><value>9</value></prop></item>
-<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPSProxyName" oor:op="fuse"><value>127.0.0.1</value></prop></item>
-<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPSProxyPort" oor:op="fuse"><value>9</value></prop></item>
-</oor:items>
-XCU
+  cp "$here/platform/libreoffice.xcu" "$1/user/registrymodifications.xcu"
 }
 first_page() { need pdftoppm poppler-utils; pdftoppm -png -singlefile -f 1 -l 1 -scale-to "$3" "$1" "${2%.png}" 2>/dev/null; }
 look() {

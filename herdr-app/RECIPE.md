@@ -23,14 +23,14 @@ One column, all colors from `theme()`, 13px text. From top to bottom:
    - *PDF:* one page on white with a 1px border. With more than one page, a 32px row below it with
      ‹, `2 / 5` and ›.
    - *Markdown:* rendered. *Text, CSV, TSV:* a code block. Both can be selected and scrolled.
-   - *HTML, Word, Excel, PowerPoint, RTF:* a picture of it, on white. HTML on Linux: its source.
+   - *HTML, Word, Excel, PowerPoint, RTF:* a picture of it, on white. HTML on Linux and Windows: its source.
    - *apk, aab, ipa, zip, dmg (Other):* a 44px box icon, the name, the size with the date and time,
-     and bordered Copy path and Finder (on Linux, Folder) buttons. Any other file that is dropped or
+     and bordered Copy path and Finder (on Linux and Windows, Folder) buttons. Any other file that is dropped or
      given by an agent is shown as text, else as Quick Look's picture, else like this.
 3. **Details, 44px**, with a border above. The file name over an 11px line in `dim`: pixel size for
    pictures and videos, "start only" for Office and RTF files, length, file size, age. On the right
    Copy path, Finder and Open; not the first two if the preview has them, and not Open for apk, aab
-   and ipa, which nothing on a Mac opens.
+   and ipa, which nothing on a computer opens, nor for programs and scripts, which it would run.
 4. **List**, up to 36% of the height, scrolling. Rows are 48px: a 36px thumbnail, or an icon for
    sounds, text and Other; the name over its folder; the age on the right. The chosen row has `selected`
    behind it.
@@ -39,7 +39,7 @@ Narrower than 340px, the folder name, Copy path and Finder go away. Below 380px 
 move closer together, so that they fit down to about 300px. The filters scroll sideways below that.
 
 All wording exists in English and Japanese. Japanese is used if it is the first of the
-preferred languages in macOS (`defaults read -g AppleLanguages`), or the locale's on Linux.
+preferred languages in macOS (`defaults read -g AppleLanguages`) or Windows, or the locale's on Linux.
 
 With no files it says "Nothing here yet" and what would appear here. There are also
 messages for looking, loading, a folder on another machine, an unreadable folder, a file that can't
@@ -87,6 +87,11 @@ One mod, `mods/showcase/`. No layout and no shipped mods.
 - `platform/linux`: `ffmpeg`, `ffprobe`, `ffplay` (in `player.sh`), `pdftoppm`, `pdfinfo`,
   `rsvg-convert`, `jq`, `flock`, `xdg-open`, and `soffice` and ImageMagick if they are there. A missing
   one ends the script with `needs: <name>` among the errors, which the view turns into a message.
+- `platform/windows`: there is no `sh`, so one program takes the place of all of them. `showcase.cs` is its
+  source, in C# 5. `build.ps1` makes `data/showcase/bin/showcase.exe` of it with the `csc.exe` that is part of Windows,
+  the first time and whenever the source has changed, and `showcase-cli.exe` for agents, the same with a console. It has the commands of `media.sh`, and `show`, `on-read` and
+  `player`. It reads pictures, PDF, video and sound through WinRT (`BitmapDecoder`, `PdfDocument`, `MediaClip`,
+  `MediaTranscoder`, `MediaPlayer`).
 - `link.js`: opens a clicked path in the dialog.
 - `show.sh`: writes the paths to `data/showcase/open/<tab>`, which the view watches. `<tab>.pane`
   beside it holds the pane's id. It calls `herdr-app ls`, `status` and `do` with `pane.split`,
@@ -128,7 +133,8 @@ One mod, `mods/showcase/`. No layout and no shipped mods.
   while: 30 seconds for documents and videos, 8 for thumbnails, 3 for types that aren't listed. Look at
   the first bytes before, as a damaged video or document takes just as long.
 - Android builds fill `build/intermediates` with pictures and half-made packages. Skip it.
-- `sips` draws only the first page of a PDF. CSV files from Excel in Japan are often Shift_JIS.
+- `sips` draws only the first page of a PDF. CSV files from Excel in Japan are often Shift_JIS, and in
+  the West Windows-1252, much of which also passes for Shift_JIS: look for kana or two common kanji in a row.
 - White pages vanish on a light theme without the border.
 - `pane.resize` by 0px tells whether a pane still exists, also in a hidden tab. Without that check
   `show.sh` opens a second pane.
@@ -140,9 +146,23 @@ One mod, `mods/showcase/`. No layout and no shipped mods.
 - The link rule does nothing in the shipped `main` layout, which has no `link_handlers`. A duplicated
   layout gets the rule.
 - Limits: 30 files of each kind, 8 folders deep, 64 KB of text, 4096px pictures, 1600px pages.
-  Folders on other machines aren't supported. macOS and Linux.
+  Folders on other machines and in WSL aren't supported. macOS, Linux and Windows.
 - On Linux `watchFolder` leaves out folders that Git ignores, where builds go: scan every 5 seconds too.
 - LibreOffice can't share its profile with a copy that is open. Give it one of its own.
+- On Windows `exec()` calls wait for each other and hold up typing while a program starts: make few, and draw
+  several thumbnails in one. It also waits for anything that inherits the program's output, so start players
+  with `UseShellExecute`.
+- On Windows `watchFolder` reports `\\?\C:\...`, and `appHome()` has backslashes. Use `/` everywhere, and give the
+  path back with `\` where people see or copy it.
+- `MediaPlayer` never says that a file is open on a thread marked `[STAThread]` that doesn't handle messages. The
+  clipboard and Explorer need such a thread, so give them one of their own.
+- A program for Windows that has a console flashes it up. Make it with `/target:winexe`. PowerShell doesn't wait for
+  such a program or show what it says, so agents need one with a console.
+- Windows doesn't play AIFF and CAF. Without compression they differ from a WAV only in the order of the bytes: make a
+  copy as WAV.
+- OneDrive's folders have the attribute of a link. Only the tag tells them apart. Drawing a file that is only in
+  OneDrive or iCloud downloads it: leave its thumbnail out.
+- Opening a script runs it, and agents can give any file. Offer Open only for types that are known to be harmless.
 - `ffplay` is killed by its marker file through `player.sh`, since it can't watch one itself.
 
 ## Done when

@@ -11,9 +11,16 @@ export const KINDS = [
 ];
 // Changes in these folders don't matter: media.sh doesn't look there either.
 export const SKIPPED = /\/(node_modules|\.git|\.venv|venv|site-packages|__MACOSX|Pods|DerivedData|\.gradle|\.next|\.cache|build\/intermediates)(\/|$)/;
-export const HTML = /\.html?$/i;
-export const OGG = /\.(ogg|opus)$/i, MARKDOWN = /\.(md|markdown)$/i, PLAIN = /\.(txt|csv|tsv)$/i, PDF = /\.pdf$/i;
-export const APP = /\.(apk|aab|ipa)$/i; // for a phone: nothing on a Mac opens them
+export const HTML = /\.html?$/i, SVG = /\.svg$/i;
+export const MARKDOWN = /\.(md|markdown)$/i, PLAIN = /\.(txt|csv|tsv)$/i, PDF = /\.pdf$/i;
+// Sounds that the system's player can't read: they are played from a copy as WAV.
+export const copied = (path, windows) => (windows ? /\.(aiff?|caf)$/i : /\.(ogg|opus)$/i).test(path);
+const APP = /\.(apk|aab|ipa)$/i; // for a phone: nothing on a computer opens them
+// Opening a program or a script would run it. An agent can give any file, so only what is known to be harmless is opened.
+const HARMLESS = /\.(json|jsonl|log|xml|ya?ml|toml|ini|css|odt|ods|odp|epub|psd|ico|mkv|avi)$/i;
+export const opens = path => !APP.test(path) && (kindOf(path) !== null || HARMLESS.test(path));
+// A change to one of these on Windows is no folder that was moved in, whatever else has a dot in its name.
+export const SOURCE = /\.([cm]?[jt]sx?|json|css|scss|vue|svelte|py|rb|rs|go|java|kt|swift|[ch](pp|s|xx)?|hpp|php|lua|sh|ps1|sql|ya?ml|toml|ini|xml|gradle|lock|log|tmp|swp|bak|map|pyc|class|o|obj|dll|exe|pdb)$/i;
 
 // Japanese if it is the first of the system's languages, else English.
 export const WORDS = {
@@ -23,7 +30,7 @@ export const WORDS = {
     now: "just now", minutes: n => `${n} min ago`, hours: n => `${n} h ago`, days: n => `${n} d ago`,
     looking: "Looking for files…", loading: "Loading…",
     none: "Nothing here yet", noneHint: "Images, audio, video, documents and packages made in this folder show up here",
-    remote: "Folders on another machine aren't supported", unreadable: "Couldn't read the folder",
+    remote: "Folders on another machine aren't supported", wsl: "Folders in WSL aren't supported yet", unreadable: "Couldn't read the folder",
     broken: "Couldn't preview this file", brokenHint: "It may be damaged, or in a format that isn't supported",
     needs: name => `This needs ${name}, which isn't installed`,
     cut: "Only the start is shown. Open the file to see the rest.",
@@ -35,10 +42,10 @@ export const WORDS = {
     now: "たった今", minutes: n => `${n}分前`, hours: n => `${n}時間前`, days: n => `${n}日前`,
     looking: "探しています…", loading: "読み込み中…",
     none: "まだ何もありません", noneHint: "画像・音声・動画・文書・アプリのファイルがこのフォルダに作られると、ここに出ます",
-    remote: "別のマシンのフォルダには未対応です", unreadable: "フォルダを読めませんでした",
+    remote: "別のマシンのフォルダには未対応です", wsl: "WSL のフォルダにはまだ対応していません", unreadable: "フォルダを読めませんでした",
     broken: "プレビューできませんでした", brokenHint: "ファイルが壊れているか、対応していない形式です",
     needs: name => `これを見るには ${name} のインストールが必要です`,
-    cut: "長いので途中まで表示しています。全体は「開く」で見られます",
+    cut: "長いので途中まで表示しています。全体はファイルを開くと見られます",
     missing: path => `ファイルが見つかりません: ${path}`, cantPlay: "再生できませんでした", cantOpen: "開けませんでした",
   },
 };
@@ -54,6 +61,29 @@ export const stamp = mtime => {
   const d = new Date(mtime * 1000), two = n => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
 };
+
+/** Paths on Windows, where the programs asked for them and the views write them with "/". */
+export const slashes = path => path.replace(/^\\\\\?\\(UNC\\)?/, (_, share) => share ? "//" : "").replaceAll("\\", "/");
+export const backslashes = path => path.replaceAll("/", "\\");
+
+/** What media.sh is elsewhere. On Windows, which has no sh, platform/windows/showcase.exe takes its place.
+ *  build.ps1 makes that in `folder` when it is first asked for something, and again after an update.
+ *  `run(program, arguments, milliseconds)` gives { code, stdout, stderr }, or rejects if there is no such program. */
+export function windowsMedia(mod, folder, run) {
+  const from = `${mod}/platform/windows`, ask = args => run(`${folder}/showcase.exe`, [`=${from}/showcase.cs`, ...args], 60000);
+  let making = null;
+  return async args => {
+    const start = Date.now();
+    let r = await ask(args).catch(error => { if (Date.now() - start > 30000) throw error; return null; }); // it took too long, or isn't there
+    if (!r || r.code === 9) {
+      making ??= run("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", `${from}/build.ps1`, folder], 300000).finally(() => { making = null; });
+      const made = await making;
+      if (made.code !== 0) throw new Error(made.stderr.trim() || "can't make showcase.exe");
+      r = await ask(args);
+    }
+    return r;
+  };
+}
 
 /** The program that media.sh found missing, if that is why it failed. */
 export const missingFrom = error => /^needs: (.+)$/m.exec(error?.stderr ?? error?.message ?? "")?.[1] ?? null;

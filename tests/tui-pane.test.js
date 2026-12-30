@@ -1,16 +1,21 @@
 // The TUI's pane from start to end, with a pipe in place of the terminal and a stand-in for herdr.
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { renameSync, utimesSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { cpSync, existsSync, readdirSync, renameSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { stripVTControlCharacters as plain } from "node:util";
-import { REPO, env, folder, pdf, png, read, until, wav, write } from "./helpers.js";
+import { MOD, REPO, WINDOWS, env, folder, pdf, png, read, until, wav, write } from "./helpers.js";
 
 const SCRIPT = join(REPO, "herdr-tui/showcase.js");
 
+// Windows makes its program when it is first needed. Once is enough here.
+const made = WINDOWS ? join(folder(), "bin") : null;
+if (made) execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(MOD, "platform/windows/build.ps1"), made]);
+
 function start(project, state, more) {
+  if (made) cpSync(made, join(state, "bin"), { recursive: true });
   const child = spawn(process.execPath, [SCRIPT, "view", project], { env: env({ HERDR_PLUGIN_STATE_DIR: state, SDL_AUDIODRIVER: "dummy", ...more }) });
   let out = "", from = 0;
   child.stdout.setEncoding("utf8").on("data", d => { out += d; });
@@ -75,14 +80,14 @@ test("a sound's length is shown, and closing leaves nothing playing", async t =>
   await v.shows(/▶ {2}0:00 \/ 0:08/);
   v.type(" "); // its first half is silent
   await v.shows(/⏸ {2}0:0/);
-  const players = () => spawnSync("pgrep", ["-f", `platform/.*/player.* ${project}/quiet.wav`], { encoding: "utf8" }).stdout.trim();
+  const players = () => WINDOWS ? existsSync(join(dir, "state/bin/players")) && readdirSync(join(dir, "state/bin/players")).length : spawnSync("pgrep", ["-f", `platform/.*/player.* ${project}/quiet.wav`], { encoding: "utf8" }).stdout.trim();
   assert.ok(await until(players));
-  v.child.kill("SIGHUP");
+  if (WINDOWS) v.child.stdin.end(); else v.child.kill("SIGHUP");
   await v.done;
   assert.ok(await until(() => !players()));
 });
 
-test("open starts one pane per tab, and then goes back to it", () => {
+test("open starts one pane per tab, and then goes back to it", { skip: WINDOWS }, () => {
   const dir = folder(), log = join(dir, "log"), state = join(dir, "state"), list = join(dir, "panes.json");
   const herdr = write(join(dir, "herdr"), `#!/bin/sh\nif [ "$1 $2" = "pane list" ]; then cat "${list}"; else echo "$@" >> "${log}"; fi\n`, 0o755);
   const more = { HERDR_BIN_PATH: herdr, HERDR_PLUGIN_ID: "tarumzu.showcase", HERDR_PLUGIN_STATE_DIR: state, HERDR_TAB_ID: "w1:t1", HERDR_PANE_ID: "w1:p1" };

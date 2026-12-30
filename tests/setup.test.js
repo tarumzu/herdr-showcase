@@ -4,7 +4,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { MOD, REPO, copy, folder, read, until, write } from "./helpers.js";
+import { KINDS, opens, windowsMedia } from "../herdr-app/mods/showcase/common.js";
+import { MOD, REPO, WINDOWS, copy, folder, read, until, write } from "./helpers.js";
 
 const readme = read(join(REPO, "README.md")), INSTALLED = "~/.config/herdr-app/mods/showcase/";
 const part = agent => {
@@ -34,7 +35,7 @@ test("README: every file it points to exists", () => {
   for (const path of [...paths, ...links]) assert.ok(existsSync(path), path);
 });
 
-test("OpenCode's plugin passes on what the read tool read, in both versions", async t => {
+test("OpenCode's plugin passes on what the read tool read, in both versions", { skip: WINDOWS }, async t => {
   const home = folder(), log = join(home, "log"), mod = join(home, ".config/herdr-app/mods/showcase");
   write(join(mod, "on-read.sh"), `line=$(cat); printf '%s\\n' "$line" >> '${log}'\n`);
   write(join(home, "package.json"), '{"type":"module"}');
@@ -72,4 +73,52 @@ test("open passes on every type that is listed, but for those with a better plac
   assert.ok(listed.length > 30);
   assert.deepEqual(listed.filter(type => !passed.includes(type)).sort(), ["dmg", "htm", "html", "zip"]);
   assert.deepEqual(passed.filter(type => !listed.includes(type)), []);
+});
+
+test("README: what it says for Windows names what is made there", () => {
+  const [, command] = readme.match(/^ *(C:\/Users\/you\/\S+ on-read)$/m), exe = "/.config/herdr-app/data/showcase/bin/showcase-cli.exe";
+  assert.equal(command, `C:/Users/you${exe} on-read`);
+  assert.ok(read(join(MOD, "opencode.js")).includes("/data/showcase/bin/showcase.exe"));
+  assert.ok(readme.includes(`C:/Users/you${exe} show <file>`));
+  const known = [...read(join(MOD, "platform/windows/showcase.cs")).matchAll(/^ {6}case "([\w-]+)":/gm)].map(m => m[1]);
+  const asked = [...`${read(join(MOD, "main.js"))}${read(join(REPO, "herdr-tui/showcase.js"))}`.matchAll(/\bmedia\("(\w+)"/g)].map(m => m[1]);
+  assert.deepEqual([...new Set(asked)].filter(c => !known.includes(c)), []);
+});
+
+test("README: each system has its own part, with what is right there", () => {
+  const systems = Object.fromEntries([...readme.matchAll(/<summary><b>(macOS|Linux|Windows 10 or 11)<\/b><\/summary>([^]*?)<\/details>/g)].map(m => [m[1], m[2]]));
+  assert.deepEqual(Object.keys(systems), ["macOS", "Linux", "Windows 10 or 11"]);
+  const toml = read(join(REPO, "herdr-plugin.toml"));
+  for (const [name, text] of Object.entries(systems)) {
+    const [, id] = text.match(/^command = "tarumzu\.showcase\.([\w-]+)"$/m), system = name.split(" ")[0].toLowerCase();
+    const action = toml.split("\n[[").find(part => part.startsWith(`actions]]\nid = "${id}"\n`));
+    assert.match(action, new RegExp(`^platforms = .*"${system}"`, "m"), name);
+    assert.ok(text.includes("herdr plugin install tarumzu/herdr-showcase"), name);
+  }
+  assert.ok(systems.macOS.includes("/mods/showcase/bin:$PATH") && systems.Linux.includes("/mods/showcase/bin/linux:$PATH"));
+});
+
+test("only what is harmless is opened with another program", () => {
+  for (const type of KINDS.flatMap(k => k.types.split(" "))) assert.equal(opens(`/a/b.${type}`), !["apk", "aab", "ipa"].includes(type), type);
+  for (const name of ["a.json", "a.log", "a.XML"]) assert.ok(opens(`/a/${name}`), name);
+  for (const name of ["a.py", "a.sh", "a.command", "a.exe", "a.js", "a.lnk", "a.desktop", "a.jar", "a.png.exe", "Makefile", "run"]) assert.ok(!opens(`/a/${name}`), name);
+});
+
+test("Windows: the program is made when it is missing or old, and again when it is gone", async () => {
+  const asked = [], has = { exe: false, old: false };
+  const media = windowsMedia("C:/mod", "C:/bin", async (program, args) => {
+    asked.push(program.split("/").pop());
+    if (program === "powershell.exe") { Object.assign(has, { exe: true, old: false }); return { code: 0, stdout: "", stderr: "" }; }
+    if (!has.exe) throw new Error("ENOENT");
+    return has.old ? { code: 9, stdout: "", stderr: "" } : { code: 0, stdout: args[1], stderr: "" };
+  });
+  const both = await Promise.all([media(["root"]), media(["scan"])]);
+  assert.deepEqual(both.map(r => r.stdout), ["root", "scan"]);
+  assert.equal(asked.filter(a => a === "powershell.exe").length, 1);
+  for (const change of [{ exe: false }, { old: true }]) {
+    asked.length = 0;
+    Object.assign(has, change);
+    assert.equal((await media(["text"])).stdout, "text");
+    assert.deepEqual(asked, ["showcase.exe", "powershell.exe", "showcase.exe"]);
+  }
 });
