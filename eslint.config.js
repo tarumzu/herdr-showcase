@@ -8,7 +8,7 @@ export default [
   { rules: { "no-empty": ["error", { allowEmptyCatch: true }], eqeqeq: "error", "prefer-const": "error" } },
   // JavaScript for Automation: osascript calls run().
   {
-    files: [`${mod}/player.js`, `${mod}/page.js`],
+    files: [`${mod}/platform/macos/*.js`],
     languageOptions: { sourceType: "script", globals: { ObjC: "readonly", $: "readonly", Ref: "readonly" } },
     rules: { "no-unused-vars": ["error", { varsIgnorePattern: "^run$" }] },
   },

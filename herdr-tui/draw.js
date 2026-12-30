@@ -3,8 +3,8 @@ import { baseName, bytes, clamp, clock, since, stamp } from "../herdr-app/mods/s
 
 export const FILTERS = ["all", "image", "sound", "video", "doc", "other"];
 const HELP = {
-  en: { step: "file", play: "play", seek: "5 s", page: "page", scroll: "scroll", open: "open", reveal: "Finder", copy: "copy path", filter: "filter", follow: "latest", quit: "close", small: "Make this pane larger" },
-  ja: { step: "ファイル", play: "再生", seek: "5秒", page: "ページ", scroll: "スクロール", open: "開く", reveal: "Finder", copy: "パスをコピー", filter: "絞り込み", follow: "最新", quit: "閉じる", small: "もう少し広げてください" },
+  en: { step: "file", play: "play", seek: "5 s", page: "page", scroll: "scroll", open: "open", copy: "copy path", filter: "filter", follow: "latest", quit: "close", small: "Make this pane larger" },
+  ja: { step: "ファイル", play: "再生", seek: "5秒", page: "ページ", scroll: "スクロール", open: "開く", copy: "パスをコピー", filter: "絞り込み", follow: "最新", quit: "閉じる", small: "もう少し広げてください" },
 };
 
 const style = (on, off) => s => s && `\x1b[${on}m${s}\x1b[${off}m`;
@@ -90,7 +90,7 @@ function preview(view, W, P, words, hits, top) {
     return { lines: view.status === "error" ? note(words.unreadable) : note(words.none, words.noneHint) };
   }
   if (!shown || shown.status === "loading") return { lines: note(words.loading) };
-  if (shown.status === "error") return { lines: note(words.broken, words.brokenHint) };
+  if (shown.status === "error") return { lines: note(words.broken, shown.needs ? words.needs(shown.needs) : words.brokenHint) };
   if (item.kind === "sound") {
     const cols = Math.min(W - 4, 72), rows = clamp(P - 3, 1, 8), x = Math.floor((W - Math.min(cols, shown.peaks.length)) / 2);
     const part = shown.duration ? view.position / shown.duration : 0;
@@ -117,11 +117,11 @@ function preview(view, W, P, words, hits, top) {
 }
 
 function help(view, W) {
-  const h = HELP[view.lang], { item, shown } = view, keys = [["↑↓", h.step]];
+  const h = HELP[view.lang], { item, shown, words } = view, keys = [["↑↓", h.step]];
   if (item?.kind === "sound") keys.push(["space", h.play], ["←→", h.seek]);
   else if (shown?.pages > 1) keys.push(["←→", h.page]);
   else if (shown?.text !== undefined) keys.push(["PgUp PgDn", h.scroll]);
-  if (item) keys.push(["o", h.open], ["r", h.reveal], ["c", h.copy]);
+  if (item) keys.push(["o", h.open], ["r", view.mac ? "Finder" : words.folder.toLowerCase()], ["c", h.copy]);
   keys.push(["f", h.filter], ["l", h.follow], ["q", h.quit]);
   if (view.message) return ` ${cut(clean(view.message), W - 1)}`;
   let line = "", used = 0;

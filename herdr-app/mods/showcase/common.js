@@ -9,37 +9,37 @@ export const KINDS = [
   { id: "doc", types: "pdf md markdown txt csv tsv html htm docx xlsx pptx rtf" },
   { id: "other", types: "apk aab ipa zip dmg" }, // and any other file that is opened by hand
 ];
+export const HTML = /\.html?$/i;
 export const OGG = /\.(ogg|opus)$/i, MARKDOWN = /\.(md|markdown)$/i, PLAIN = /\.(txt|csv|tsv)$/i, PDF = /\.pdf$/i;
 export const APP = /\.(apk|aab|ipa)$/i; // for a phone: nothing on a Mac opens them
 
-// Japanese if it is the first of the preferred languages in macOS, else English.
+// Japanese if it is the first of the system's languages, else English.
 export const WORDS = {
   en: {
     all: "All", image: "Images", sound: "Audio", video: "Video", doc: "Docs", other: "Other", follow: "Latest", followShort: "Latest", close: "Close",
-    copy: "Copy path", open: "Open", copied: "Path copied", firstOnly: "start only",
+    copy: "Copy path", open: "Open", copied: "Path copied", folder: "Folder", firstOnly: "start only",
     now: "just now", minutes: n => `${n} min ago`, hours: n => `${n} h ago`, days: n => `${n} d ago`,
     looking: "Looking for files…", loading: "Loading…",
     none: "Nothing here yet", noneHint: "Images, audio, video, documents and packages made in this folder show up here",
     remote: "Folders on another machine aren't supported", unreadable: "Couldn't read the folder",
     broken: "Couldn't preview this file", brokenHint: "It may be damaged, or in a format that isn't supported",
+    needs: name => `This needs ${name}, which isn't installed`,
     cut: "Only the start is shown. Open the file to see the rest.",
     missing: path => `File not found: ${path}`, cantPlay: "Couldn't play this file", cantOpen: "Couldn't open this file",
   },
   ja: {
     all: "すべて", image: "画像", sound: "音声", video: "動画", doc: "文書", other: "その他", follow: "最新を追う", followShort: "最新", close: "閉じる",
-    copy: "パスをコピー", open: "開く", copied: "パスをコピーしました", firstOnly: "先頭だけ表示",
+    copy: "パスをコピー", open: "開く", copied: "パスをコピーしました", folder: "フォルダ", firstOnly: "先頭だけ表示",
     now: "たった今", minutes: n => `${n}分前`, hours: n => `${n}時間前`, days: n => `${n}日前`,
     looking: "探しています…", loading: "読み込み中…",
     none: "まだ何もありません", noneHint: "画像・音声・動画・文書・アプリのファイルがこのフォルダに作られると、ここに出ます",
     remote: "別のマシンのフォルダには未対応です", unreadable: "フォルダを読めませんでした",
     broken: "プレビューできませんでした", brokenHint: "ファイルが壊れているか、対応していない形式です",
+    needs: name => `これを見るには ${name} のインストールが必要です`,
     cut: "長いので途中まで表示しています。全体は「開く」で見られます",
     missing: path => `ファイルが見つかりません: ${path}`, cantPlay: "再生できませんでした", cantOpen: "開けませんでした",
   },
 };
-/** From `defaults read -g AppleLanguages`. */
-export const isJapanese = languages => /^\(\s*"?ja\b/.test(languages ?? "");
-
 export const typeOf = path => /\.([^./]+)$/.exec(path)?.[1].toLowerCase() ?? "";
 export const kindOf = path => KINDS.find(k => k.types.split(" ").includes(typeOf(path)))?.id ?? null;
 // How a document is drawn: its text, its pages, or the one picture Quick Look makes of it.
@@ -52,6 +52,9 @@ export const stamp = mtime => {
   const d = new Date(mtime * 1000), two = n => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
 };
+
+/** The program that media.sh found missing, if that is why it failed. */
+export const missingFrom = error => /^needs: (.+)$/m.exec(error?.stderr ?? error?.message ?? "")?.[1] ?? null;
 
 export function since(mtime, words) {
   const s = Math.max(0, Date.now() / 1000 - mtime);

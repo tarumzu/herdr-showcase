@@ -6,6 +6,7 @@
 #   [ -n "$HC_TERMINAL_ID" ] && PATH="$HOME/.config/herdr-app/mods/showcase/bin:$PATH"
 # Both ~/.zshrc and ~/.zprofile need it: some agents (Codex) run each command in a login shell, where
 # macOS puts /usr/bin first again.
+# On Linux linux/xdg-open runs this, and the real one is the next in PATH.
 
 # Some agents (Gemini CLI) run commands in a terminal of their own, inside the one in Herdr.
 nested() {
@@ -43,4 +44,17 @@ if ours "$@"; then
   sh "$(dirname "$0")/../show.sh" "$@" && exit
   echo "Showcase couldn't show it; opening it in the default app" >&2
 fi
-exec /usr/bin/open "$@"
+real=/usr/bin/open
+if [ -n "$SHOWCASE_FOR" ]; then
+  own=$(cd "$(dirname "$0")/linux" && pwd -P)
+  real=
+  IFS=:
+  for dir in $PATH; do
+    [ -x "$dir/$SHOWCASE_FOR" ] && [ "$(cd "$dir" && pwd -P)" != "$own" ] || continue
+    real=$dir/$SHOWCASE_FOR
+    break
+  done
+  [ -n "$real" ] || { echo "$SHOWCASE_FOR: not found" >&2; exit 127; }
+  unset SHOWCASE_FOR IFS
+fi
+exec "$real" "$@"

@@ -1,15 +1,15 @@
-// media.sh, with the tools that ship with macOS.
+// media.sh with the tools of the system the tests run on: macOS, or Linux with what README.md lists.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, utimesSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { MOD, folder, pdf, png, read, sh, wav, write } from "../helpers.js";
+import { MOD, folder, pdf, png, read, sh, size, wav, write } from "./helpers.js";
 
 const media = (...args) => sh(join(MOD, "media.sh"), args.map(String));
 const good = (...args) => { const r = media(...args); assert.equal(r.code, 0, r.err); return r.out; };
 const bad = (...args) => { const r = media(...args); assert.notEqual(r.code, 0); return r.err; };
-const size = file => execFileSync("sips", ["-g", "pixelWidth", "-g", "pixelHeight", file], { encoding: "utf8" }).match(/: \d+/g).map(s => Number(s.slice(2)));
+const mac = process.platform === "darwin", convert = (src, to) => mac ? execFileSync("sips", ["-s", "format", to.split(".").pop(), src, "--out", to]) : execFileSync("ffmpeg", ["-v", "error", "-i", src, to]);
 const aged = (path, minutes) => { const t = Date.now() / 1000 - minutes * 60; utimesSync(path, t, t); };
 
 test("root is the repository's folder, and never a whole home folder or disk", () => {
@@ -51,15 +51,45 @@ test("pictures: a thumbnail, and a copy to show", () => {
   assert.equal(good("full", write(join(dir, "v.svg"), "<svg/>"), join(dir, "out/v")), "v.svg 0 0\n");
   assert.equal(good("full", write(join(dir, "huge.png"), png(5000, 10)), join(dir, "out/h")), "h.png 5000 10\n");
   assert.equal(size(join(dir, "out/h.png"))[0], 4096);
-  execFileSync("sips", ["-s", "format", "tiff", src, "--out", join(dir, "c.tiff")]);
+  convert(src, join(dir, "c.tiff"));
   assert.equal(good("full", join(dir, "c.tiff"), join(dir, "out/c")), "c.png 300 200\n");
 });
 
-test("look gives up on a file that Quick Look never finishes", () => {
+test("bitmap has exactly the size that is asked for", () => {
+  const dir = folder(), out = join(dir, "out/a.bmp");
+  good("bitmap", write(join(dir, "a.png"), png(300, 200)), out, 30, 8);
+  const bmp = readFileSync(out);
+  assert.equal(bmp.toString("latin1", 0, 2), "BM");
+  assert.deepEqual([bmp.readInt32LE(18), Math.abs(bmp.readInt32LE(22))], [30, 8]);
+  assert.ok(bmp.readUInt16LE(28) >= 24);
+});
+
+test("facts leaves out what is gone", () => {
+  const dir = folder(), one = write(join(dir, "a b\t.txt"), "abc");
+  aged(one, 1);
+  assert.match(good("facts", one, join(dir, "gone")), new RegExp(`^\\d+\t3\t${one}\n$`));
+  assert.equal(good("facts", join(dir, "gone")), "");
+});
+
+test("the language is the system's first", { skip: mac }, () => {
+  const speaks = env => sh(join(MOD, "media.sh"), ["language"], { env }).out;
+  assert.equal(speaks({ LANG: "ja_JP.UTF-8" }), "ja\n");
+  assert.equal(speaks({ LANG: "ja_JP.UTF-8", LC_ALL: "en_US.UTF-8" }), "en\n");
+  assert.equal(speaks({ LANG: "C" }), "en\n");
+});
+
+test("a missing program is named", { skip: mac }, () => {
+  const dir = folder(), src = write(join(dir, "a.png"), png(3, 2));
+  execFileSync("sh", ["-c", 'mkdir "$1/bin" && for t in sh dirname uname mkdir tr awk basename mktemp rm; do ln -s "$(command -v $t)" "$1/bin/$t"; done', "sh", dir]);
+  const r = sh(join(MOD, "media.sh"), ["full", src, join(dir, "out")], { env: { PATH: join(dir, "bin") } });
+  assert.deepEqual([r.code, r.err], [3, "needs: ffmpeg\n"]);
+});
+
+test("look gives up on a file that never finishes", () => {
   const dir = folder(), pid = join(dir, "pid"), out = join(dir, "out.png");
-  write(join(dir, "bin/qlmanage"), `#!/bin/sh\necho $$ > '${pid}'\nexec sleep 30\n`, 0o755);
+  write(join(dir, "bin", mac ? "qlmanage" : "soffice"), `#!/bin/sh\necho $$ > '${pid}'\nexec sleep 30\n`, 0o755);
   const start = Date.now();
-  const r = sh(join(MOD, "media.sh"), ["look", write(join(dir, "a.zip"), "x"), out, "100", "1"], { env: { PATH: `${join(dir, "bin")}:/usr/bin:/bin:/usr/sbin:/sbin` } });
+  const r = sh(join(MOD, "media.sh"), ["look", write(join(dir, "a.docx"), "x"), out, "100", "1"], { env: { PATH: `${join(dir, "bin")}:/usr/bin:/bin:/usr/sbin:/sbin` } });
   assert.notEqual(r.code, 0);
   assert.match(r.err, /can't draw this/);
   assert.ok(Date.now() - start < 8000);
@@ -67,10 +97,25 @@ test("look gives up on a file that Quick Look never finishes", () => {
   assert.ok(!existsSync(out));
 });
 
-test("look draws a document", () => {
+test("look draws a web page on macOS, and leaves it to be read as text elsewhere", () => {
   const dir = folder();
-  assert.match(good("look", write(join(dir, "a.html"), "<h1>Hello</h1>"), join(dir, "out.png"), 300), /^\d+ \d+\n$/);
+  const page = write(join(dir, "a.html"), "<h1>Hello</h1>");
+  if (!mac) return void bad("look", page, join(dir, "out.png"), 300);
+  assert.match(good("look", page, join(dir, "out.png"), 300), /^\d+ \d+\n$/);
   assert.ok(Math.max(...size(join(dir, "out.png"))) <= 600);
+});
+
+test("look draws a video, and says how long it is", { skip: mac }, () => {
+  const dir = folder(), src = join(dir, "a.mp4"), out = join(dir, "out/v.png");
+  execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x200:duration=3", src]);
+  assert.match(good("look", src, out, 1600), /^320 200 3\.0*\n$/);
+  assert.match(good("look", src, join(dir, "out/small.png"), 160), /^160 100 3/);
+});
+
+test("look draws an svg", () => {
+  const dir = folder(), src = write(join(dir, "a.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="red"/></svg>');
+  const [w, h] = good("look", src, join(dir, "out.png"), 400).trim().split(" ").map(Number);
+  assert.ok(w >= 40 && Math.max(w, h) <= 800, `${w}x${h}`);
 });
 
 test("text in the encodings that turn up", () => {

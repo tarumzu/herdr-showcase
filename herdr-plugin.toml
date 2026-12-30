@@ -4,7 +4,7 @@ name = "Showcase"
 version = "0.1.0"
 min_herdr_version = "0.9.5"
 description = "See and hear what your agents make: pictures, sounds, videos and documents, beside the terminal."
-platforms = ["macos"]
+platforms = ["macos", "linux"]
 
 [[actions]]
 id = "open"

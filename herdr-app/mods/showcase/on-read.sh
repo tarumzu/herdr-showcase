@@ -8,7 +8,8 @@
 file=$1
 # The tools are Read (Claude Code, Cursor, opencode.js), view_image (Codex), read_file (Gemini CLI)
 # and view (Copilot CLI), which has its arguments as text in some versions.
-[ $# -gt 0 ] || file=$(/usr/bin/jq -r '
+PATH=/usr/bin:$PATH # an agent may have a jq of its own
+[ $# -gt 0 ] || file=$(jq -r '
   select((.agent_id // "") == "")
   | select((.tool_name // .toolName) | IN("Read", "view_image", "read_file", "view"))
   | .cwd as $cwd

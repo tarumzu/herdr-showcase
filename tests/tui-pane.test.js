@@ -5,12 +5,12 @@ import { utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { stripVTControlCharacters as plain } from "node:util";
-import { REPO, env, folder, pdf, png, read, until, wav, write } from "../helpers.js";
+import { REPO, env, folder, pdf, png, read, until, wav, write } from "./helpers.js";
 
 const SCRIPT = join(REPO, "herdr-tui/showcase.js");
 
 function start(project, state, more) {
-  const child = spawn(process.execPath, [SCRIPT, "view", project], { env: env({ HERDR_PLUGIN_STATE_DIR: state, ...more }) });
+  const child = spawn(process.execPath, [SCRIPT, "view", project], { env: env({ HERDR_PLUGIN_STATE_DIR: state, SDL_AUDIODRIVER: "dummy", ...more }) });
   let out = "", from = 0;
   child.stdout.setEncoding("utf8").on("data", d => { out += d; });
   child.stderr.setEncoding("utf8").on("data", d => { out += d; });
@@ -57,7 +57,7 @@ test("a sound's length is shown, and closing leaves nothing playing", async t =>
   await v.shows(/▶ {2}0:00 \/ 0:08/);
   v.type(" "); // its first half is silent
   await v.shows(/⏸ {2}0:0/);
-  const players = () => spawnSync("pgrep", ["-f", `player.js ${project}/quiet.wav`], { encoding: "utf8" }).stdout.trim();
+  const players = () => spawnSync("pgrep", ["-f", `platform/.*/player.* ${project}/quiet.wav`], { encoding: "utf8" }).stdout.trim();
   assert.ok(await until(players));
   v.child.kill("SIGHUP");
   await v.done;
