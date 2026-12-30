@@ -4,7 +4,7 @@
   "description": "Checks for the mod. The mod itself is herdr-app/mods/showcase and needs none of this.",
   "type": "module",
   "scripts": {
-    "lint": "eslint . && shellcheck herdr-app/mods/showcase/*.sh herdr-app/mods/showcase/bin/open",
+    "lint": "eslint . && shellcheck herdr-app/mods/showcase/*.sh herdr-app/mods/showcase/bin/open herdr-tui/run.sh",
     "test": "node --test 'tests/**/*.test.js'",
     "test:portable": "node --test 'tests/*.test.js'"
   },

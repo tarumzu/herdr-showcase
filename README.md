@@ -1,8 +1,9 @@
 # Showcase
 
-See and hear what your agents make, right beside the terminal. Showcase is a mod for the
-[Herdr](https://herdr.dev) desktop app: it lists the pictures, sounds, videos, documents and app
-packages in the focused terminal's project, newest first, and previews the one that was just made.
+See and hear what your agents make, right beside the terminal. Showcase lists the pictures, sounds,
+videos, documents and app packages in the focused terminal's project, newest first, and previews the
+one that was just made. It comes in two forms: a mod for the [Herdr](https://herdr.dev) desktop app,
+and a plugin for Herdr's TUI.
 
 ![Files are made in a terminal, and Showcase beside it moves to each one: a picture, a sound that plays, and a PDF whose pages turn](screenshots/demo.webp)
 
@@ -26,7 +27,9 @@ settings files aren't listed, because every edit would come up as the newest fil
 The interface is in Japanese if that is the first of your preferred languages in macOS, and in English
 otherwise.
 
-## Install
+## In the desktop app
+
+### Install
 
 Showcase needs macOS. It was made and tested with Herdr 0.1.21 on macOS 27.3.
 
@@ -41,7 +44,7 @@ Or ask an agent in Herdr: *Add the mod in github.com/tarumzu/herdr-showcase/tree
 To remove it, delete `~/.config/herdr-app/mods/showcase` and `~/.config/herdr-app/data/showcase`,
 and undo what you did under [Set up your agents](#set-up-your-agents).
 
-## Use
+### Use
 
 Press `Cmd+Shift+P`, type `showcase`, and choose one:
 
@@ -58,9 +61,51 @@ While **Latest** is on, the preview moves to each new file. Choosing a file your
 
 You can drop a file from Finder on Showcase to see it, and drag one from the list into a terminal.
 
+## In the TUI
+
+![Herdr's TUI with Showcase beside a terminal: a picture, its size and age, and the list of files](screenshots/tui.png)
+
+This needs macOS too, Herdr 0.9.5 or newer, and Node.js 20 or newer.
+
+```sh
+herdr plugin install tarumzu/herdr-showcase
+```
+
+To open it with a key, add this to `~/.config/herdr/config.toml` and run `herdr server reload-config`:
+
+```toml
+[[keys.command]]
+key = "prefix+a"
+type = "plugin_action"
+command = "tarumzu.showcase.open"
+description = "Showcase"
+```
+
+Without a key, `herdr plugin action invoke tarumzu.showcase.open` does the same. Click the pane, or
+move to it, to use these:
+
+| Key | |
+|---|---|
+| `↑` `↓` or `k` `j` | Previous or next file |
+| `Space` | Play or pause a sound, or open a video |
+| `←` `→` | Back or forward 5 seconds in a sound, or one page in a PDF |
+| `PgUp` `PgDn` | Scroll a text |
+| `o` `r` `c` | Open the file, show it in Finder, or copy its path |
+| `f` `l` | Show one kind of file, or turn **Latest** on or off |
+| `b` | Draw pictures with blocks, for a terminal that leaves them empty |
+| `q` | Close |
+
+The mouse works too: click a file, a page arrow or the waveform. Pictures are sharp in terminals with
+the Kitty graphics protocol, such as Ghostty and kitty. Others get blocks of color.
+
+The TUI version shows what is saved in the project. The steps under
+[Set up your agents](#set-up-your-agents) are for the desktop app only.
+
+To remove it, run `herdr plugin uninstall tarumzu.showcase`, and take the key out of `config.toml`.
+
 ## Set up your agents
 
-Files that an agent saves in the project need no setup. These two steps are for the rest: files that
+*For the desktop app.* Files that an agent saves in the project need no setup. These two steps are for the rest: files that
 an agent opens, and pictures that it looks at. Showcase opens by itself for both.
 
 ### 1. When an agent runs `open`
@@ -209,9 +254,10 @@ Cursor and Copilot CLI follow their documentation but haven't been tried yet.
 ## What it touches
 
 Showcase doesn't use the network. It runs programs that come with macOS (such as `sips`, `qlmanage`,
-`afconvert` and `osascript`), `git` to find the project's folder, and `herdr-app`. It reads the files
-it lists, plus any you or an agent open in it, and keeps copies for display in
-`~/.config/herdr-app/data/showcase`. Copies older than two days are deleted the next time it opens.
+`afconvert` and `osascript`), `git` to find the project's folder, and `herdr-app` or `herdr`. It reads
+the files it lists, plus any you or an agent open in it, and keeps copies for display in
+`~/.config/herdr-app/data/showcase`, or for the TUI in
+`~/.local/state/herdr/plugins/tarumzu.showcase`. Copies older than two days are deleted the next time it opens.
 
 ## Limits
 
