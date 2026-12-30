@@ -11,6 +11,7 @@ too_big() {
 # By its full name: Homebrew's stat takes other options, and may come first in PATH.
 facts() { xargs -0 /usr/bin/stat -L -f '%m%t%z%t%N' 2>/dev/null; }
 changed() { /usr/bin/stat -f %m "$1"; }
+on_disk() { flags=$(/usr/bin/stat -L -f %f "$1") && [ $((flags & 0x40000000)) -eq 0 ]; } # SF_DATALESS: only in iCloud
 turn() { lock=$1; shift; exec /usr/bin/lockf -k -t 20 "$lock" "$@"; }
 places() {
   osascript -l JavaScript - "$@" 2>/dev/null <<'JS'

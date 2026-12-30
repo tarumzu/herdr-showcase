@@ -104,6 +104,7 @@ folder)
 thumb)
   mkdir -p "$(dirname "$3")"
   if [ -s "$3" ]; then touch "$3"; exit 0; fi
+  on_disk "$2" || exit 1
   part "$3"
   picture "$2" "$part" "$4" || rm -f "$part"
   place "$3"
@@ -140,6 +141,7 @@ EOF
   echo "$(basename "$out") $w $h"
   ;;
 look)
+  [ "$4" -gt 160 ] || on_disk "$2" || exit 1 # for the list, which shouldn't make iCloud download everything
   mkdir -p "$(dirname "$3")"
   if [ -s "$3" ]; then
     touch "$3"
@@ -163,9 +165,12 @@ text)
   trap 'rm -rf "$tmp"' EXIT
   head -c "$MAX_TEXT" "$2" >"$tmp/t" || exit 1
   if [ "$(wc -c <"$2")" -gt "$MAX_TEXT" ]; then state='cut'; else state=all; fi
-  # CP932 is Excel's CSV on Japanese systems. After a cut the last character may lack some bytes.
-  tries='UTF-8:0 CP932:0'
-  [ "$state" = all ] || tries='UTF-8:0 UTF-8:1 UTF-8:2 UTF-8:3 CP932:0 CP932:1'
+  # CP932 is Excel's CSV on Japanese systems, and CP1252 on Western ones. As CP932 takes much of what is written in
+  # the other too, there have to be kana or two common kanji in a row, or three half-width kana.
+  # After a cut the last character may lack some bytes.
+  kanji=$(printf '[\210-\227][\100-\176\200-\374]')
+  if LC_ALL=C grep -aqE "$(printf '\202[\237-\361]|\203[\100-\226]')|$kanji$kanji|$(printf '[\246-\337]{3}')" "$tmp/t"; then tries='CP932:0 CP932:1 CP1252:0'; else tries='CP1252:0 CP932:0 CP932:1'; fi
+  if [ "$state" = all ]; then tries="UTF-8:0 $(echo "$tries" | sed 's/ CP932:1//')"; else tries="UTF-8:0 UTF-8:1 UTF-8:2 UTF-8:3 $tries"; fi
   case "$(head -c 2 "$tmp/t" | LC_ALL=C od -An -tx1 | tr -d ' ')" in
   fffe | feff) tries='UTF-16:0 UTF-16:2' ;;
   *) if [ "$(LC_ALL=C tr -d '\000' <"$tmp/t" | wc -c)" -ne "$(wc -c <"$tmp/t")" ]; then echo "not text" >&2; exit 1; fi ;;

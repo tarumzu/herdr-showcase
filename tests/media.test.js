@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { MOD, folder, pdf, png, read, sh, size, until, wav, write } from "./helpers.js";
+import { MOD, WRITTEN, aiff, caf, folder, pdf, png, read, sh, size, until, wav, write } from "./helpers.js";
 
 const media = (...args) => sh(join(MOD, "media.sh"), args.map(String));
 const good = (...args) => { const r = media(...args); assert.equal(r.code, 0, r.err); return r.out; };
@@ -123,6 +123,7 @@ test("text in the encodings that turn up", () => {
   assert.equal(good("text", text("a.md", "# こんにちは\n")), "all\n# こんにちは\n");
   assert.equal(good("text", text("b.txt", Buffer.from("\ufeffA\nB\n", "utf16le"))), "all\nA\nB\n");
   assert.equal(good("text", text("c.csv", Buffer.from([0x93, 0xfa, 0x96, 0x7b, 0x0a]))), "all\n日本\n"); // Shift_JIS
+  for (const [bytes, is] of WRITTEN) assert.equal(good("text", text("d.csv", Buffer.from(bytes, "latin1"))), `all\n${is}`);
   assert.equal(good("text", text("empty.txt", "")), "all\n");
   assert.match(bad("text", text("d.txt", Buffer.from([65, 0, 66, 1]))), /not text/);
   const long = good("text", text("long.txt", "あいうえお\n".repeat(9000)));
@@ -141,6 +142,7 @@ test("a sound's length and outline", () => {
   assert.ok(bars.slice(6).every(b => b > 90), peaks);
   good("wave", src, 10, join(dir, "out/copy.wav"));
   assert.ok(existsSync(join(dir, "out/copy.wav")));
+  for (const [name, content] of [["a.aiff", aiff(wav(2))], ["a.caf", caf(wav(2))]]) assert.equal(Number(good("wave", write(join(dir, name), content), 10).split("\n")[0]), 2, name);
   assert.match(bad("wave", write(join(dir, "b.mp3"), "no"), 10), /not a readable sound/);
 });
 

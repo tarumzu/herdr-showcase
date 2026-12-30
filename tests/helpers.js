@@ -29,6 +29,12 @@ export function write(path, content, mode) {
 export const copy = (name, to) => { mkdirSync(dirname(to), { recursive: true }); cpSync(join(MOD, name), to, { recursive: true }); return to; };
 export const read = path => (existsSync(path) ? readFileSync(path, "utf8") : "");
 
+/** Texts as Excel writes them on Western and on Japanese systems, and what they say. */
+export const WRITTEN = [
+  ["M\xe4rz;\xd6l", "März;Öl"], ["g\xe9n\xe9ration, \xe9l\xe9ments", "génération, éléments"], ["it\x92s \x93fine\x94", "it’s “fine”"], ["Stra\xdfe 5 \x80", "Straße 5 €"],
+  ["\x82\xa0,1", "あ,1"], ["\x83e\x83X\x83g", "テスト"], ["\x8e\x81\x96\xbc,\x8fZ\x8f\x8a", "氏名,住所"], ["\xcc\xd8\xba\xd0", "ﾌﾘｺﾐ"],
+];
+
 /** Only what is given: whoever runs the tests may be in Herdr, or an agent. */
 export const env = more => WINDOWS ? { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(HC|HERDR|CLAUDE)/.test(name))), ...more } : ({ PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: process.env.HOME, TMPDIR: tmpdir(), LANG: "en_US.UTF-8", ...more });
 
@@ -80,4 +86,23 @@ export function pdf(pages) {
   const at = objects.map((o, i) => { const start = out.length; out += `${i + 1} 0 obj\n${o}\nendobj\n`; return start; });
   const table = out.length;
   return `${out}xref\n0 ${at.length + 1}\n0000000000 65535 f \n${at.map(n => `${String(n).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${at.length + 1} /Root 1 0 R >>\nstartxref\n${table}\n%%EOF\n`;
+}
+
+/** The same sound in the other two formats that keep it as it is. */
+export function aiff(wave) {
+  const data = Buffer.from(wave.subarray(44)).swap16(), out = Buffer.alloc(54), rate = wave.readUInt32LE(24);
+  out.write("FORM", 0); out.writeUInt32BE(46 + data.length, 4); out.write("AIFFCOMM", 8); out.writeUInt32BE(18, 16);
+  out.writeUInt16BE(1, 20); out.writeUInt32BE(data.length / 2, 22); out.writeUInt16BE(16, 26);
+  const top = Math.floor(Math.log2(rate)); // as a number of 80 bits
+  out.writeUInt16BE(16383 + top, 28); out.writeBigUInt64BE(BigInt(rate) << BigInt(63 - top), 30);
+  out.write("SSND", 38); out.writeUInt32BE(8 + data.length, 42);
+  return Buffer.concat([out, data]);
+}
+export function caf(wave) {
+  const out = Buffer.alloc(68);
+  out.write("caff", 0); out.writeUInt16BE(1, 4); out.write("desc", 8); out.writeBigInt64BE(32n, 12);
+  out.writeDoubleBE(wave.readUInt32LE(24), 20); out.write("lpcm", 28);
+  [2, 2, 1, 1, 16].forEach((n, i) => out.writeUInt32BE(n, 32 + i * 4)); // little-endian, bytes and frames per packet, channels, bits
+  out.write("data", 52); out.writeBigInt64BE(-1n, 56);
+  return Buffer.concat([out, wave.subarray(44)]);
 }

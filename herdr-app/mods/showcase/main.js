@@ -6,7 +6,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, TextView } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, nextCommand, notify, panes, props, run, settings, spaces, theme, watchFolder, window } from "herdr";
-import { APP, HTML, KINDS, MARKDOWN, OGG, SKIPPED, SVG, WORDS, backslashes, baseName, bytes, clamp, clock, drawnAs, kindOf, missingFrom, since, slashes, stamp, windowsMedia } from "./common.js";
+import { HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, clamp, clock, copied, drawnAs, kindOf, missingFrom, opens, since, slashes, stamp, windowsMedia } from "./common.js";
 
 const CACHE = "data/showcase/cache";
 const OPEN = "data/showcase/open"; // see inboxLoop
@@ -222,9 +222,12 @@ export default class Showcase extends View {
   // Of a folder that is moved in or out only its own path is reported, not the files in it.
   async matters(root, paths) {
     if (paths.some(p => p === root || (kindOf(p) && !SKIPPED.test(p)))) return true;
-    const rest = paths.filter(p => !kindOf(p) && !SKIPPED.test(p));
+    let rest = paths.filter(p => !kindOf(p) && !SKIPPED.test(p));
     if (rest.some(p => this.items.some(i => i.path.startsWith(`${p}/`)))) return true;
-    if (windows()) return rest.some(p => !baseName(p).includes(".")); // a look at them takes as long as a scan
+    if (windows()) { // a look at them takes as long as a scan
+      if (rest.some(p => !baseName(p).includes("."))) return true;
+      rest = rest.filter(p => !SOURCE.test(p));
+    }
     return rest.length > 0 && media("folder", ...rest.slice(0, 100)).then(() => true, () => false);
   }
 
@@ -272,7 +275,7 @@ export default class Showcase extends View {
         do {
           this.drawAgain = false;
           // Pictures first: the others take longer. One that takes too long doesn't hold up the rest.
-          const limit = window()?.platform === "linux" ? 20 : 8; // LibreOffice is slow to start
+          const limit = window()?.platform === "macos" ? 8 : 20; // LibreOffice is slow to start
           const todo = this.all().sort((a, b) => (a.kind !== "image") - (b.kind !== "image"))
             .filter(i => i.kind !== "sound" && i.kind !== "other" && !(i.kind === "doc" && drawnAs(i.path) === "text"));
           if (windows()) await this.drawTogether(todo, cx);
@@ -294,10 +297,12 @@ export default class Showcase extends View {
     for (const item of pictures.filter(i => SVG.test(i.path))) {
       const file = `${CACHE}/${keyOf(item)}.thumb`;
       this.thumbs[keyOf(item)] = await media("full", item.path, `${own()}/${file}`).then(() => `${file}.svg`, () => false);
+      cx.notify();
     }
     for (const rest = pictures.filter(i => !SVG.test(i.path)); rest.length;) {
       const some = rest.splice(0, 10), file = i => `${CACHE}/${keyOf(i)}.thumb.png`;
-      const drawn = (await media("thumbs", 160, ...some.flatMap(i => [i.path, `${own()}/${file(i)}`])).catch(() => "")).split("\n");
+      const drawn = await media("thumbs", 160, ...some.flatMap(i => [i.path, `${own()}/${file(i)}`])).then(out => out.split("\n"), () => null);
+      if (!drawn) continue; // one of them takes too long: they are drawn one by one after this
       some.forEach((item, n) => { this.thumbs[keyOf(item)] = drawn[n] === "1" && file(item); });
       cx.notify();
     }
@@ -375,7 +380,7 @@ export default class Showcase extends View {
     }
     if (item.kind === "sound") {
       // macOS decodes Ogg but its player won't play it, so that plays from a WAV copy.
-      const copy = OGG.test(item.path) && !windows() ? `${own()}/${out}.wav` : null;
+      const copy = copied(item.path, windows()) ? `${own()}/${out}.wav` : null;
       const [seconds, peaks = ""] = (await media("wave", item.path, BARS, copy ?? "")).split("\n");
       return { play: copy ?? item.path, duration: Number(seconds), peaks: peaks.trim().split(" ").filter(Boolean).map(Number) };
     }
@@ -622,7 +627,7 @@ export default class Showcase extends View {
         .child(div().truncate().child(baseName(item.path)))
         .child(div().truncate().text_size(11).text_color(t.dim).child(facts.filter(Boolean).join(" · "))))
       .when(!narrow && !carded, el => el.children(this.pathButtons(item, t)))
-      .when(!APP.test(item.path), el => el.child(this.button("app", words.open, t, cx => this.external("open", item.path, cx))));
+      .when(opens(item.path), el => el.child(this.button("app", words.open, t, cx => this.external("open", item.path, cx))));
   }
 
   row(item, t) {

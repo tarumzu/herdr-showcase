@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, statSync, watch, writeFileSync } from "node:fs
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { HTML, KINDS, MARKDOWN, OGG, SKIPPED, SVG, WORDS, clamp, drawnAs, kindOf, missingFrom, slashes, windowsMedia } from "../herdr-app/mods/showcase/common.js";
+import { HTML, KINDS, MARKDOWN, SKIPPED, SVG, WORDS, clamp, copied, drawnAs, kindOf, missingFrom, opens, slashes, windowsMedia } from "../herdr-app/mods/showcase/common.js";
 import { FILTERS, blocks, bold, dim, frame, kitty, read, rekitty, unkitty, wrap } from "./draw.js";
 
 const WINDOWS = process.platform === "win32", join = WINDOWS ? (...parts) => slashes(path.join(...parts)) : path.join;
@@ -217,7 +217,7 @@ async function view(folder) {
       return { file: join(CACHE, file), w: Number(w), h: Number(h) };
     }
     if (item.kind === "sound") {
-      const copy = OGG.test(item.path) && !WINDOWS ? `${out}.wav` : null, [seconds, peaks = ""] = (await media("wave", item.path, 72, copy ?? "")).split("\n");
+      const copy = copied(item.path, WINDOWS) ? `${out}.wav` : null, [seconds, peaks = ""] = (await media("wave", item.path, 72, copy ?? "")).split("\n");
       const bars = peaks.trim().split(" ").filter(Boolean).map(Number);
       return { play: copy ?? item.path, duration: Number(seconds), peaks: bars.length ? bars : Array(72).fill(8) };
     }
@@ -299,7 +299,7 @@ async function view(folder) {
     else if (what === "back" || what === "forth") { const by = what === "back" ? -1 : 1; if (isSound) seek(position() + by * 5); else if (shown?.pages > 1) turn(by); }
     else if (what === "page") turn(more.by);
     else if (what === "scroll") v.scroll += more.by;
-    else if (what === "open" && item) external("open", item.path);
+    else if (what === "open" && item) external(opens(item.path) ? "open" : "reveal", item.path);
     else if (what === "reveal" && item) external("reveal", item.path);
     else if (what === "copy" && item) copy(item.path);
     else if (what === "filter") {

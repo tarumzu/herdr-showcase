@@ -6,6 +6,8 @@
 //   showcase.exe show <file>...                 as show.sh
 //   showcase.exe on-read [picture]              as on-read.sh
 //   showcase.exe player <file> <from-seconds> [marker] [volume, 0 to 1]
+// showcase.exe has no console, so that none flashes up when the views run it. showcase-cli.exe is the same
+// with one, for agents: a shell waits only for such a program, and passes on what it says.
 // "=" is this file's path, for the views: it ends with 9 if it wasn't made of that, or that has changed.
 // Paths are printed with "/", which Windows takes as well.
 using System;
@@ -42,8 +44,8 @@ class Failure : Exception {
 }
 
 static class Showcase {
-  const int Limit = 30, MaxEdge = 4096, MaxText = 65536, PageEdge = 1600;
-  static readonly string Exe = Process.GetCurrentProcess().MainModule.FileName;
+  const int Limit = 30, MaxEdge = 4096, MaxText = 65536, PageEdge = 1600, ListEdge = 160;
+  static readonly string Exe = Path.Combine(Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName), "showcase.exe");
   static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
 
   [MTAThread] // or the player never hears that a file is open
@@ -84,8 +86,14 @@ static class Showcase {
       case "look": Look(a[0], a[1], int.Parse(a[2]), int.Parse(Arg(a, 3, "30"))); break;
       case "page": Page(a[0], a[1], int.Parse(a[2])); break;
       case "text": Text(a[0]); break;
-      case "wave": Wave(a[0], int.Parse(a[1])); break;
-      case "play": Console.WriteLine(Detached("player", a)); break;
+      case "wave": Wave(a[0], int.Parse(a[1]), Arg(a, 2)); break;
+      case "play":
+        using (var p = Detached("player", a)) {
+          Note(p.Id); // before anybody can ask to stop it
+          if (p.HasExited) File.Delete(Path.Combine(NoteFolder(), p.Id.ToString()));
+          Console.WriteLine(p.Id);
+        }
+        break;
       case "player": return Play(a[0], Number(Arg(a, 1, "0")), Arg(a, 2), Number(Arg(a, 3, "1")));
       case "stop": Stop(a[0], Arg(a, 1)); break;
       case "hush": foreach (var note in Notes()) Kill(Path.GetFileName(note)); break;
@@ -125,13 +133,35 @@ static class Showcase {
     } catch (IOException) { return true; } catch (IndexOutOfRangeException) { return true; }
   }
 
+  /// <summary>Whether it leads to another place. OneDrive marks its files and folders in the same way, but with another tag.</summary>
+  static bool Link(FileSystemInfo entry) {
+    if ((entry.Attributes & FileAttributes.ReparsePoint) == 0) return false;
+    Found found;
+    var search = FindFirstFile(entry.FullName, out found);
+    if (search == new IntPtr(-1)) return true;
+    FindClose(search);
+    return (found.Tag & 0x20000000) != 0;
+  }
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 4)]
+  struct Found {
+    public uint Attributes;
+    public long Created, Read, Written;
+    public uint SizeHigh, SizeLow, Tag, Reserved;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)] public string Name;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)] public string Short;
+  }
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern IntPtr FindFirstFile(string name, out Found found);
+  [DllImport("kernel32.dll")]
+  static extern bool FindClose(IntPtr search);
+
   // Of a link the file behind it counts: its own size and time say nothing.
   static string Fact(string path) {
     try {
       var file = new FileInfo(Native(path));
       long size = file.Length;
       var time = file.LastWriteTimeUtc;
-      if ((file.Attributes & FileAttributes.ReparsePoint) != 0)
+      if (Link(file))
         using (var real = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
           size = real.Length;
           System.Runtime.InteropServices.ComTypes.FILETIME created, read, written;
@@ -204,13 +234,12 @@ static class Showcase {
         foreach (var entry in at.Key.EnumerateFileSystemInfos()) {
           var dir = entry as DirectoryInfo;
           if (dir != null) {
-            bool link = (dir.Attributes & FileAttributes.ReparsePoint) != 0; // it may lead back here
             bool intermediates = dir.Name == "intermediates" && at.Key.Name == "build";
-            if (!shallow && !link && at.Value < 8 && !intermediates && !Skipped.Contains(dir.Name) && !Within(dir.FullName, skip)) folders.Push(new KeyValuePair<DirectoryInfo, int>(dir, at.Value + 1));
+            if (!shallow && at.Value < 8 && !intermediates && !Skipped.Contains(dir.Name) && !Within(dir.FullName, skip) && !Link(dir)) folders.Push(new KeyValuePair<DirectoryInfo, int>(dir, at.Value + 1));
             continue;
           }
           if (!kind.ContainsKey(Type(entry.Name)) || Starts(entry.Name, "._") || Starts(entry.Name, "~$")) continue;
-          var line = (entry.Attributes & FileAttributes.ReparsePoint) != 0 ? Fact(entry.FullName) : Seconds(entry.LastWriteTimeUtc) + "\t" + ((FileInfo)entry).Length + "\t" + Slashes(entry.FullName);
+          var line = Link(entry) ? Fact(entry.FullName) : Seconds(entry.LastWriteTimeUtc) + "\t" + ((FileInfo)entry).Length + "\t" + Slashes(entry.FullName);
           if (line != null && line.Split('\t')[1] != "0") found.Add(new KeyValuePair<long, string>(long.Parse(line.Split('\t')[0]), line));
         }
       } catch (UnauthorizedAccessException) { } catch (IOException) { } catch (SecurityException) { } // the rest still counts
@@ -357,10 +386,15 @@ static class Showcase {
     return new Size((uint)(b[16] << 24 | b[17] << 16 | b[18] << 8 | b[19]), (uint)(b[20] << 24 | b[21] << 16 | b[22] << 8 | b[23]));
   }
 
+  /// <summary>For the list, which shouldn't make OneDrive download everything.</summary>
+  static void OnDisk(string file) {
+    const int recallOnOpen = 0x40000, recallOnRead = 0x400000;
+    if (((int)File.GetAttributes(file) & (recallOnOpen | recallOnRead)) != 0) throw new Failure("not on this computer");
+  }
+
   static void Thumb(string from, string to, int edge) {
     if (Ready(to)) return;
-    const int notHere = 0x400000; // only in the cloud: the list shouldn't make it download everything
-    if (((int)File.GetAttributes(from) & notHere) != 0) throw new Failure("not on this computer");
+    OnDisk(from);
     Place(to, part => Picture(from, d => Png(d, part, edge)));
   }
 
@@ -439,6 +473,7 @@ static class Showcase {
   }
 
   static void Look(string from, string to, int edge, int seconds) {
+    if (edge <= ListEdge) OnDisk(from);
     var type = Type(from);
     bool video = new[] { "mp4", "mov", "m4v", "webm" }.Contains(type);
     var clip = video ? Clip(from) : null;
@@ -502,9 +537,13 @@ static class Showcase {
     }
     bool little = b.Length > 1 && b[0] == 0xff && b[1] == 0xfe, big = b.Length > 1 && b[0] == 0xfe && b[1] == 0xff;
     if (!little && !big && Array.IndexOf(b, (byte)0) >= 0) throw new Failure("not text");
-    // 932 is Excel's CSV on Japanese systems, and the last one what older programs write on this one.
+    // Excel writes CSV in the system's own encoding, which is 932 on Japanese ones. As 932 takes much of what is
+    // written in the others too, there have to be kana or two common kanji in a row, as in media.sh. Three half-width
+    // kana in a row also say so, but in Russian and Greek those are capitals.
     // After a cut the last character may lack some bytes.
-    var tries = little || big ? new[] { little ? 1200 : 1201 } : new[] { 65001, 932, Encoding.Default.CodePage };
+    int own = Encoding.Default.CodePage;
+    bool japanese = own == 932 || Regex.IsMatch(Encoding.GetEncoding(28591).GetString(b), @"\x82[\x9f-\xf1]|\x83[\x40-\x96]|([\x88-\x97][\x40-\x7e\x80-\xfc]){2}" + (own == 1252 ? @"|[\xa6-\xdf]{3}" : ""));
+    var tries = little || big ? new[] { little ? 1200 : 1201 } : japanese ? new[] { 65001, 932, own, 1252 } : new[] { 65001, own, 1252, 932 };
     string text = null;
     foreach (var page in tries) {
       var strict = Encoding.GetEncoding(page, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
@@ -523,7 +562,65 @@ static class Showcase {
 
   // ---- sounds
 
-  static void Wave(string path, int bars) {
+  /// <summary>Windows doesn't know AIFF and CAF. Without compression only the order of the bytes differs from a WAV.</summary>
+  static void Wav(string from, string to) {
+    using (var s = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) using (var wav = new BinaryWriter(File.Create(to))) {
+      Func<int, byte[]> take = n => { var b = new byte[n]; for (int at = 0, k; at < n && (k = s.Read(b, at, n - at)) > 0; at += k) { } return b; };
+      Func<int, long> number = n => take(n).Aggregate(0L, (sum, b) => sum << 8 | b);
+      Func<string> name = () => Encoding.ASCII.GetString(take(4));
+      bool caf = name() == "caff", real = false, little = false;
+      long channels = 0, bits = 0, start = 0, size = 0;
+      double rate = 0;
+      var format = "NONE";
+      s.Position = caf ? 8 : 12;
+      while (s.Position + 12 <= s.Length) {
+        var chunk = name();
+        long length = number(caf ? 8 : 4), here = s.Position;
+        if (length < 0) length = s.Length - here; // CAF: up to the end
+        if (!caf && chunk == "COMM") {
+          channels = number(2); number(4); bits = number(2);
+          rate = Math.Pow(2, (number(2) & 0x7fff) - 16383 - 63) * (ulong)number(8);
+          if (length >= 22) format = name();
+          little = format == "sowt";
+          real = format.ToLowerInvariant() == "fl32" || format.ToLowerInvariant() == "fl64";
+          if (!real && !new[] { "NONE", "twos", "sowt" }.Contains(format)) throw new Failure("not a readable sound");
+        } else if (caf && chunk == "desc") {
+          rate = BitConverter.Int64BitsToDouble(number(8));
+          if (name() != "lpcm") throw new Failure("not a readable sound");
+          long flags = number(4);
+          number(8); channels = number(4); bits = number(4);
+          real = (flags & 1) != 0; little = (flags & 2) != 0;
+        } else if (!caf && chunk == "SSND") {
+          long skip = number(4);
+          start = here + 8 + skip; size = length - 8 - skip;
+        } else if (caf && chunk == "data") {
+          start = here + 4; size = length - 4;
+        }
+        s.Position = here + length + (caf ? 0 : length & 1);
+      }
+      int width = (int)(bits + 7) / 8, frame = width * (int)channels;
+      size = Math.Min(Math.Min(size, s.Length - start), int.MaxValue);
+      if (channels < 1 || channels > 32 || width < 1 || width > 8 || !(rate >= 1 && rate < 1e6) || start == 0 || size < frame) throw new Failure("not a readable sound");
+      size -= size % frame;
+      wav.Write(Encoding.ASCII.GetBytes("RIFF")); wav.Write((uint)(36 + size)); wav.Write(Encoding.ASCII.GetBytes("WAVEfmt ")); wav.Write(16);
+      wav.Write((short)(real ? 3 : 1)); wav.Write((short)channels); wav.Write((int)rate); wav.Write((int)rate * frame); wav.Write((short)frame); wav.Write((short)(width * 8));
+      wav.Write(Encoding.ASCII.GetBytes("data")); wav.Write((uint)size);
+      s.Position = start;
+      for (long left = size; left > 0; ) {
+        var part = take((int)Math.Min(left, frame * 8192));
+        if (width == 1) for (int i = 0; i < part.Length; i++) part[i] ^= 0x80;
+        else if (!little) for (int i = 0; i < part.Length; i += width) Array.Reverse(part, i, width);
+        wav.Write(part);
+        left -= part.Length;
+      }
+    }
+  }
+
+  static void Wave(string path, int bars, string copy) {
+    if (copy != "") {
+      if (!Ready(copy)) Place(copy, part => Wav(path, part));
+      path = copy;
+    }
     var file = Stored(path);
     double seconds = 0;
     try { seconds = Get(file.Properties.GetMusicPropertiesAsync()).Duration.TotalSeconds; } catch (Exception) { }
@@ -558,10 +655,9 @@ static class Showcase {
   }
 
   static int Play(string path, double from, string marker, double volume) {
-    if (marker != "" && File.Exists(marker)) return 0;
-    var note = Path.Combine(NoteFolder(), Process.GetCurrentProcess().Id.ToString());
-    File.WriteAllText(note, "");
+    var note = Note(Process.GetCurrentProcess().Id);
     try {
+      if (marker != "" && File.Exists(marker)) return 0; // the view has closed meanwhile
       string end = null;
       bool opened = false;
       using (var player = new MediaPlayer { AudioCategory = MediaPlayerAudioCategory.Media, Volume = volume }) {
@@ -583,6 +679,10 @@ static class Showcase {
   /// <summary>Each player has a file here, named by its pid.</summary>
   static string NoteFolder() { return Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(Exe), "players")).FullName; }
   static string[] Notes() { return Directory.GetFiles(NoteFolder()); }
+  static string Note(int pid) {
+    var note = Path.Combine(NoteFolder(), pid.ToString());
+    using (new FileStream(note, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete)) return note;
+  }
 
   static void Stop(string pid, string marker) {
     if (marker != "") {
@@ -591,14 +691,15 @@ static class Showcase {
     }
     // Only ever our own player, even if the pid was reused.
     if (File.Exists(Path.Combine(NoteFolder(), pid))) Kill(pid);
-    else if (pid != "0") Thread.Sleep(0);
   }
   static void Kill(string pid) {
     int id;
-    if (int.TryParse(pid, out id)) try {
+    for (int tries = 0; int.TryParse(pid, out id) && tries < 40; tries++) try {
       using (var p = Process.GetProcessById(id))
         if (string.Equals(p.MainModule.FileName, Exe, StringComparison.OrdinalIgnoreCase) && id != Process.GetCurrentProcess().Id) { p.Kill(); p.WaitForExit(2000); }
-    } catch (ArgumentException) { } catch (InvalidOperationException) { } catch (Win32Exception) { } // it has ended
+      break;
+    } catch (ArgumentException) { break; } catch (InvalidOperationException) { break; } // it has ended
+      catch (Win32Exception) { Thread.Sleep(25); } catch (NullReferenceException) { Thread.Sleep(25); } // it is only just starting, or ending
     File.Delete(Path.Combine(NoteFolder(), pid));
   }
 
@@ -610,16 +711,12 @@ static class Showcase {
   }
 
   /// <summary>Goes on after this one has ended, without its pipes: whoever reads those would wait for it.</summary>
-  static int Detached(string command, IEnumerable<string> arguments) {
-    using (var p = Process.Start(new ProcessStartInfo(Exe, Line(new[] { command }.Concat(arguments))) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = Path.GetDirectoryName(Exe) })) return p.Id;
+  static Process Detached(string command, IEnumerable<string> arguments) {
+    return Process.Start(new ProcessStartInfo(Exe, Line(new[] { command }.Concat(arguments))) { UseShellExecute = true, WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = Path.GetDirectoryName(Exe) });
   }
 
-  static void Open(string path) {
-    // Opening a program would run it. Those are only shown in their folder.
-    var runs = ((Environment.GetEnvironmentVariable("PATHEXT") ?? "") + ";.exe;.com;.bat;.cmd;.vbs;.vbe;.js;.jse;.wsf;.wsh;.msc;.ps1;.scr;.pif;.cpl;.msi;.msp;.reg;.lnk;.url;.hta;.jar;.appref-ms;.application").ToLowerInvariant().Split(';');
-    if (runs.Contains("." + Type(path))) Reveal(path);
-    else using (Process.Start(new ProcessStartInfo(Native(path)) { UseShellExecute = true })) { }
-  }
+  // This would run a program: the views ask for it only where opens() in common.js allows it.
+  static void Open(string path) { using (Process.Start(new ProcessStartInfo(Native(path)) { UseShellExecute = true })) { } }
   static void Reveal(string path) {
     IntPtr item;
     uint none;
@@ -675,7 +772,9 @@ static class Showcase {
     var box = Path.Combine(boxes, Regex.Replace(tab, "[^A-Za-z0-9_-]", "_"));
     // One at a time, or two at the same moment would open two panes.
     using (var turn = new Mutex(false, "showcase-" + Regex.Replace(Home().ToLowerInvariant(), "[^a-z0-9]", "-"))) {
-      try { turn.WaitOne(20000); } catch (AbandonedMutexException) { }
+      bool mine;
+      try { mine = turn.WaitOne(20000); } catch (AbandonedMutexException) { mine = true; }
+      if (!mine) throw new Failure("Showcase is busy with other files");
       try {
         bool open = false;
         // Resizing by nothing changes nothing, but says whether the pane still exists, also in a hidden tab.
@@ -727,7 +826,7 @@ static class Showcase {
         if (file == "") return;
         file = Path.Combine(Field(call, "cwd"), file);
       }
-      if (new[] { "png", "jpg", "jpeg", "gif", "webp" }.Contains(Type(file)) && File.Exists(file)) Detached("show", new[] { Native(file) });
+      if (new[] { "png", "jpg", "jpeg", "gif", "webp" }.Contains(Type(file)) && File.Exists(file)) using (Detached("show", new[] { Native(file) })) { }
     } catch (Exception) { } // a hook never gets in the agent's way
   }
 }

@@ -12,8 +12,15 @@ export const KINDS = [
 // Changes in these folders don't matter: media.sh doesn't look there either.
 export const SKIPPED = /\/(node_modules|\.git|\.venv|venv|site-packages|__MACOSX|Pods|DerivedData|\.gradle|\.next|\.cache|build\/intermediates)(\/|$)/;
 export const HTML = /\.html?$/i, SVG = /\.svg$/i;
-export const OGG = /\.(ogg|opus)$/i, MARKDOWN = /\.(md|markdown)$/i, PLAIN = /\.(txt|csv|tsv)$/i, PDF = /\.pdf$/i;
-export const APP = /\.(apk|aab|ipa)$/i; // for a phone: nothing on a Mac opens them
+export const MARKDOWN = /\.(md|markdown)$/i, PLAIN = /\.(txt|csv|tsv)$/i, PDF = /\.pdf$/i;
+// Sounds that the system's player can't read: they are played from a copy as WAV.
+export const copied = (path, windows) => (windows ? /\.(aiff?|caf)$/i : /\.(ogg|opus)$/i).test(path);
+const APP = /\.(apk|aab|ipa)$/i; // for a phone: nothing on a computer opens them
+// Opening a program or a script would run it. An agent can give any file, so only what is known to be harmless is opened.
+const HARMLESS = /\.(json|jsonl|log|xml|ya?ml|toml|ini|css|odt|ods|odp|epub|psd|ico|mkv|avi)$/i;
+export const opens = path => !APP.test(path) && (kindOf(path) !== null || HARMLESS.test(path));
+// A change to one of these on Windows is no folder that was moved in, whatever else has a dot in its name.
+export const SOURCE = /\.([cm]?[jt]sx?|json|css|scss|vue|svelte|py|rb|rs|go|java|kt|swift|[ch](pp|s|xx)?|hpp|php|lua|sh|ps1|sql|ya?ml|toml|ini|xml|gradle|lock|log|tmp|swp|bak|map|pyc|class|o|obj|dll|exe|pdb)$/i;
 
 // Japanese if it is the first of the system's languages, else English.
 export const WORDS = {
@@ -38,7 +45,7 @@ export const WORDS = {
     remote: "別のマシンのフォルダには未対応です", wsl: "WSL のフォルダにはまだ対応していません", unreadable: "フォルダを読めませんでした",
     broken: "プレビューできませんでした", brokenHint: "ファイルが壊れているか、対応していない形式です",
     needs: name => `これを見るには ${name} のインストールが必要です`,
-    cut: "長いので途中まで表示しています。全体は「開く」で見られます",
+    cut: "長いので途中まで表示しています。全体はファイルを開くと見られます",
     missing: path => `ファイルが見つかりません: ${path}`, cantPlay: "再生できませんでした", cantOpen: "開けませんでした",
   },
 };
@@ -64,16 +71,16 @@ export const backslashes = path => path.replaceAll("/", "\\");
  *  `run(program, arguments, milliseconds)` gives { code, stdout, stderr }, or rejects if there is no such program. */
 export function windowsMedia(mod, folder, run) {
   const from = `${mod}/platform/windows`, ask = args => run(`${folder}/showcase.exe`, [`=${from}/showcase.cs`, ...args], 60000);
-  let works = false, making = null;
+  let making = null;
   return async args => {
-    let r = works ? await ask(args) : await ask(args).catch(() => null);
+    const start = Date.now();
+    let r = await ask(args).catch(error => { if (Date.now() - start > 30000) throw error; return null; }); // it took too long, or isn't there
     if (!r || r.code === 9) {
       making ??= run("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", `${from}/build.ps1`, folder], 300000).finally(() => { making = null; });
       const made = await making;
       if (made.code !== 0) throw new Error(made.stderr.trim() || "can't make showcase.exe");
       r = await ask(args);
     }
-    works = true;
     return r;
   };
 }

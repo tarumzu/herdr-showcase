@@ -2,11 +2,11 @@
 // made here first, as on the computer of whoever uses Showcase.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, utimesSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test as each } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { REPO, copy, folder, pdf, png, read, size, until, wav, write } from "./helpers.js";
+import { REPO, WRITTEN, aiff, caf, copy, folder, pdf, png, read, size, until, wav, write } from "./helpers.js";
 
 const win = process.platform === "win32", test = (name, run) => each(name, { skip: !win }, run);
 const home = win ? folder() : "", app = join(home, "herdr app"), bin = join(app, "data/showcase/bin"), exe = join(bin, "showcase.exe");
@@ -56,6 +56,8 @@ test("scan lists the newest files of each kind", () => {
   assert.deepEqual(lines.slice(0, 3).map(l => l[2]), ["p0.png", "p1.png", "p2.png"].map(n => slashes(join(dir, n))));
   assert.equal(lines[6][2], slashes(join(dir, "sub/a.PNG")));
   assert.deepEqual([lines[30][1], lines[30][2]], ["3", slashes(join(dir, "sub/s o ü 日本.mp3"))]);
+  symlinkSync(dir, join(dir, "sub/again"), "junction");
+  assert.equal(good("scan", dir, "deep", join(dir, "skip"), "mp3").trim().split("\n").length, 1);
   assert.equal(good("scan", dir, "shallow", join(dir, "skip"), "mp3"), "");
   assert.match(bad("scan", join(dir, "gone"), "deep", dir, "png"), /gone/);
 });
@@ -138,6 +140,7 @@ test("text in the encodings that turn up, cut between characters", () => {
   assert.equal(text(Buffer.from([0x93, 0xfa, 0x96, 0x7b])), "all\n日本");
   assert.equal(text(Buffer.from("\ufeff日本", "utf16le")), "all\n日本");
   assert.equal(text(Buffer.from("caf\u00e9", "latin1")), "all\ncafé");
+  for (const [bytes, is] of WRITTEN) assert.equal(text(Buffer.from(bytes, "latin1")), `all\n${is}`);
   assert.equal(text(""), "all\n");
   assert.match(bad("text", write(join(dir, "b.txt"), "a\0b")), /not text/);
   const rows = text("日本,1\n".repeat(20000));
@@ -154,6 +157,12 @@ test("a sound's length and outline", () => {
   const [length, others] = bars(sample("tone.m4a"));
   assert.ok(Math.abs(length - 2) < 0.4 && others[1] < 10 && others[8] > 90, `${length}: ${others}`);
   assert.match(bad("wave", write(join(dir, "bad.mp3"), "x"), 10), /not a readable sound/);
+  for (const [name, content] of [["a.aiff", aiff(wav(2))], ["a.caf", caf(wav(2))]]) { // played from a copy
+    const to = join(dir, `out/${name}.wav`);
+    assert.equal(good("wave", write(join(dir, name), content), 10, to).split("\n")[0], "2");
+    assert.deepEqual(readFileSync(to), wav(2), name);
+    assert.match(bad("wave", write(join(dir, `bad ${name}`), content.subarray(0, 30)), 10, join(dir, "out/bad.wav")), /not a readable sound/);
+  }
 });
 
 test("a player ends with its marker, by its pid, and with all others", async () => {
@@ -167,7 +176,13 @@ test("a player ends with its marker, by its pid, and with all others", async () 
   if (lives[1]) assert.ok(alive(two)); // it can't play without a sound device
   good("hush");
   assert.ok(await until(() => !alive(two), 3000));
+  for (let i = 0; i < 5; i++) { // asked to stop as soon as it is known
+    const pid = play(join(dir, "third"));
+    good("stop", pid);
+    assert.ok(!alive(pid));
+  }
   good("play", src, 0, marker); // the view has closed
+  assert.ok(await until(() => !readdirSync(join(bin, "players")).length, 5000));
   const other = spawn("powershell.exe", ["-NoProfile", "-Command", "Start-Sleep 20"]);
   good("stop", other.pid);
   assert.ok(alive(other.pid));
@@ -191,6 +206,9 @@ test("inbox and sweep", () => {
   aged(write(box, "C:/a.png\n"), 1);
   assert.equal(good("inbox", box, ""), `${Math.floor(statSync(box).mtimeMs / 1000)}\nC:/a.png\n`);
 });
+
+/** The same program at a place without spaces in its path. */
+const copyShort = file => slashes(execFileSync("cmd.exe", ["/d", "/c", `for %I in ("${file.replaceAll("/", "\\")}") do @echo %~sI`], { encoding: "utf8", windowsVerbatimArguments: true }).trim());
 
 // A stand-in for herdr-app: node, by way of a small program that gives it the arguments.
 const HERDR = `const { appendFileSync, existsSync, writeFileSync } = require("fs"), [,, state, ...a] = process.argv, has = n => existsSync(state + "/" + n);
@@ -237,5 +255,20 @@ test("on-read shows the pictures that agents look at", async () => {
     write(join(s.state, "log"), "");
     read1(input);
     assert.ok(await until(() => s.asked("ls").length && s.given("tab_1") === slashes(path) + "\n"));
+  }
+});
+
+test("agents get an answer from any shell, and their hooks are heard", async () => {
+  const s = herdr(), cli = slashes(join(bin, "showcase-cli.exe")), path = join(s.dir, "a b.png"), input = JSON.stringify({ tool_name: "Read", tool_input: { file_path: path } });
+  const shells = [["cmd.exe", "/d", "/s", "/c"], ["powershell.exe", "-NoProfile", "-Command"], ["pwsh.exe", "-NoProfile", "-Command"], ["C:/Program Files/Git/bin/bash.exe", "-c"]];
+  for (const [shell, ...before] of shells) {
+    // Unquoted, as it is in the README: a user's folder without spaces.
+    const here = copyShort(cli), ask = (command, more) => spawnSync(shell, [...before, `${here} ${command}`], { cwd: s.dir, env: s.env, encoding: "utf8", ...more });
+    const gone = ask("show gone.png");
+    assert.match(gone.stderr + gone.stdout, /no such file: gone\.png/, shell);
+    assert.notEqual(gone.status, 0, shell);
+    write(join(s.state, "log"), "");
+    ask("on-read", { input });
+    assert.ok(await until(() => s.asked("ls").length), shell);
   }
 });
