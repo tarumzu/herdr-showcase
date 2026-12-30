@@ -25,6 +25,7 @@ function start(project, state, more) {
     type(keys) { from = out.length; child.stdin.write(keys); },
     shows: (what, ms) => until(() => what.test(plain(out.slice(from))), ms).then(ok => assert.ok(ok, `${what} in ${JSON.stringify(plain(out.slice(from)).slice(-1500))}`)),
     sends: what => until(() => what.test(out.slice(from))).then(ok => assert.ok(ok, String(what))),
+    said: () => out.slice(from),
     done, child,
   };
 }
@@ -77,7 +78,7 @@ test("without Kitty graphics a picture is made of blocks", async t => {
 test("a sound's length is shown, and closing leaves nothing playing", async t => {
   const dir = folder(), project = join(dir, "project"), v = (write(join(project, "quiet.wav"), wav(8)), start(project, join(dir, "state")));
   t.after(() => v.child.kill());
-  await v.shows(/▶ {2}0:00 \/ 0:08/);
+  await v.shows(/▶ {2}0:00 {2}●─+ {2}0:08/);
   v.type(" "); // its first half is silent
   await v.shows(/⏸ {2}0:0/);
   const players = () => WINDOWS ? existsSync(join(dir, "state/bin/players")) && readdirSync(join(dir, "state/bin/players")).length : spawnSync("pgrep", ["-f", `platform/.*/player.* ${project}/quiet.wav`], { encoding: "utf8" }).stdout.trim();
@@ -85,6 +86,65 @@ test("a sound's length is shown, and closing leaves nothing playing", async t =>
   if (WINDOWS) v.child.stdin.end(); else v.child.kill("SIGHUP");
   await v.done;
   assert.ok(await until(() => !players()));
+});
+
+test("the bars are dragged, and the volume is kept", async t => {
+  const dir = folder(), project = join(dir, "project"), state = join(dir, "state"), volume = join(state, "volume");
+  write(join(project, "quiet.wav"), wav(8));
+  const v = start(project, state);
+  t.after(() => v.child.kill());
+  await v.shows(/●─+ {2}0:08[\s\S]*Volume +━+● {2}100%/);
+  // In 80 x 24 cells both bars go from column 14 to 70, in the rows 14 and 15.
+  const mouse = (code, x, y, end = "M") => v.type(`\x1b[<${code};${x};${y}${end}`), level = () => read(volume);
+  mouse(0, 42, 15);
+  await v.shows(/ {2}50%/);
+  assert.equal(level(), "0.2500 50\n");
+  mouse(32, 2, 17); // the pointer may leave the bar
+  await v.shows(/●─+ {2}muted/);
+  assert.equal(level(), "0 100\n");
+  mouse(32, 80, 1);
+  await v.shows(/━● {2}100%/);
+  mouse(0, 80, 1, "m");
+  mouse(32, 42, 15); // nothing is held any more
+  mouse(0, 42, 14);
+  await v.shows(/▶ {2}0:04/);
+  mouse(32, 56, 14);
+  await v.shows(/▶ {2}0:06/);
+  mouse(0, 56, 14, "m");
+  assert.equal(level(), "1.0000 100\n");
+  v.type("-");
+  await v.shows(/━●─+ {2}90%/);
+  assert.equal(level(), "0.8100 90\n");
+  v.type("m");
+  await v.shows(/●─+ {2}muted/);
+  assert.equal(level(), "0 90\n");
+  v.type("m");
+  await v.shows(/90%/);
+  v.type("\x1b[D"); // from where the bar was let go
+  await v.shows(/▶ {2}0:01/);
+  v.type("q");
+  await v.done;
+  write(volume, "0.0400 20\n"); // by another pane
+  const again = start(project, state);
+  t.after(() => again.child.kill());
+  await again.shows(/ {2}20%/);
+  write(volume, "0.0900 30\n");
+  again.type("+");
+  await again.shows(/ {2}40%/);
+  again.type(" ");
+  await again.shows(/⏸ {2}0:0/);
+  again.type("\x1b[<0;70;14M\x1b[<0;70;14m"); // to the end: it stops there
+  await again.shows(/▶ {2}0:08 {2}━+● {2}0:08/);
+  await sleep(700);
+  assert.doesNotMatch(plain(again.said()), /0:00/);
+  again.type("\x1b[<0;42;14M");
+  await again.shows(/▶ {2}0:04/);
+  write(join(project, "newer.md"), "# Newer"); // it doesn't take the bar away from the pointer
+  await again.shows(/newer\.md/);
+  await sleep(700);
+  assert.doesNotMatch(plain(again.said()), /# Newer/);
+  again.type("\x1b[<16;42;14m"); // let go with Ctrl held
+  await again.shows(/# Newer/);
 });
 
 test("open starts one pane per tab, and then goes back to it", { skip: WINDOWS }, () => {

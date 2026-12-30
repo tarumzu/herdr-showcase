@@ -13,14 +13,14 @@ Linux and Windows.
 | | Files | In Showcase |
 |---|---|---|
 | **Pictures** | png, jpg, gif, webp, svg, bmp, tiff, heic, avif | Click for actual size |
-| **Sounds** | mp3, wav, m4a, aac, aiff, flac, caf, ogg, opus | A player with a waveform to click |
+| **Sounds** | mp3, wav, m4a, aac, aiff, flac, caf, ogg, opus | A player with a waveform, a seek bar and a volume that stays as you set it |
 | **Videos** | mp4, mov, m4v, webm | A still. Click to play in your default app |
 | **Documents** | pdf, md, txt, csv, tsv, html, Word, Excel, PowerPoint, rtf | PDF page by page, and text you can select |
 | **Packages** | apk, aab, ipa, zip, dmg | Size, time, and buttons for the path and the folder |
 
 | Sound | Video | PDF |
 |---|---|---|
-| ![The sound player, with a waveform and a pause button](screenshots/sound.png) | ![A still from a video with a play button on it](screenshots/video.png) | ![The second of three pages of a PDF](screenshots/pdf.png) |
+| ![The sound player, with a waveform, a seek bar, a pause button and the volume](screenshots/sound.png) | ![A still from a video with a play button on it](screenshots/video.png) | ![The second of three pages of a PDF](screenshots/pdf.png) |
 
 ## Set up
 
@@ -197,11 +197,15 @@ Others get blocks of color.
 | `↑` `↓` or `k` `j` | Previous or next file | Both |
 | `Space` | Play or pause a sound, or open a video. In the app also: a picture fitted or in actual size | Both |
 | `←` `→` | Back or forward 5 seconds in a sound, or one page in a PDF | Both |
+| `-` `+` | Quieter or louder | Both |
+| `m` | Mute | Both |
 | `PgUp` `PgDn` | Scroll a text | TUI |
 | `o` `r` `c` | Open the file, show it in its folder, or copy its path | TUI |
 | `f` `l` | Show one kind of file, or turn **Latest** on or off | TUI |
 | `b` | Draw pictures with blocks, for a terminal that leaves them empty | TUI |
 | `q` | Close | TUI |
+
+Drag the seek bar and the volume, or click anywhere on them. In the TUI, click **Volume** to mute.
 
 While **Latest** is on, the preview moves to each new file, but never cuts off a sound that is playing.
 Choosing a file yourself turns it off.
@@ -358,6 +362,7 @@ documentation but haven't been tried yet, and none has been tried on Windows.
 | SVG in the TUI | A picture | A picture | Its source |
 | ogg and opus | With a waveform | With a waveform | Without a waveform |
 | caf | Any | Any | Only without compression |
+| Changing the volume while a sound plays | At once | After a break of a moment | At once |
 | New files in folders that Git ignores | At once | Within 5 seconds | At once |
 | Files that agents open | With `open` | With `xdg-open` | Not available |
 

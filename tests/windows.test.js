@@ -2,7 +2,7 @@
 // made here first, as on the computer of whoever uses Showcase.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test as each } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -187,6 +187,19 @@ test("a player ends with its marker, by its pid, and with all others", async () 
   good("stop", other.pid);
   assert.ok(alive(other.pid));
   other.kill();
+});
+
+test("the volume is kept in a file, which a player reads while it plays", async () => {
+  const dir = folder(), file = join(dir, "new/volume"), src = write(join(dir, "quiet.wav"), wav(20)), text = () => good("volume", file).trim();
+  assert.equal(text(), "");
+  good("volume", file, "0.3600 60");
+  assert.equal(text(), "0.3600 60");
+  const player = spawn(exe, ["player", src, "1", join(dir, "closed"), file]);
+  let said = "";
+  player.stderr.on("data", d => { said += d; });
+  for (const now of ["0 60", "", "loud", "7 7", "0.0100 10"]) { writeFileSync(file, now); assert.equal(text(), now); await sleep(150); }
+  if (player.exitCode !== null) assert.match(said, /^SourceNotSupported/); // what it says without a sound device
+  player.kill();
 });
 
 test("copy takes the path as Windows writes it", () => {

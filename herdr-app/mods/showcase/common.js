@@ -32,6 +32,7 @@ export const WORDS = {
     none: "Nothing here yet", noneHint: "Images, audio, video, documents and packages made in this folder show up here",
     remote: "Folders on another machine aren't supported", wsl: "Folders in WSL aren't supported yet", unreadable: "Couldn't read the folder",
     broken: "Couldn't preview this file", brokenHint: "It may be damaged, or in a format that isn't supported",
+    volume: "Volume", muted: "muted",
     needs: name => `This needs ${name}, which isn't installed`,
     cut: "Only the start is shown. Open the file to see the rest.",
     missing: path => `File not found: ${path}`, cantPlay: "Couldn't play this file", cantOpen: "Couldn't open this file",
@@ -44,6 +45,7 @@ export const WORDS = {
     none: "まだ何もありません", noneHint: "画像・音声・動画・文書・アプリのファイルがこのフォルダに作られると、ここに出ます",
     remote: "別のマシンのフォルダには未対応です", wsl: "WSL のフォルダにはまだ対応していません", unreadable: "フォルダを読めませんでした",
     broken: "プレビューできませんでした", brokenHint: "ファイルが壊れているか、対応していない形式です",
+    volume: "音量", muted: "消音",
     needs: name => `これを見るには ${name} のインストールが必要です`,
     cut: "長いので途中まで表示しています。全体はファイルを開くと見られます",
     missing: path => `ファイルが見つかりません: ${path}`, cantPlay: "再生できませんでした", cantOpen: "開けませんでした",
@@ -61,6 +63,18 @@ export const stamp = mtime => {
   const d = new Date(mtime * 1000), two = n => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
 };
+
+/** The volume is kept in a file that the players look at while they play: how loud, 0 to 1, and the level to show, 1 to
+ *  100. That is the level to go back to, so it stays when the sound is muted. Ears need more than half for half as loud. */
+export const volumeText = ({ level, muted }) => `${muted ? 0 : ((level / 100) ** 2).toFixed(4)} ${level}`;
+export function volumeFrom(text, other = { level: 100, muted: false }) {
+  const [loud, level] = text.trim().split(" ").map(Number);
+  return level >= 1 && level <= 100 ? { level: Math.round(level), muted: loud === 0 } : other; // not there yet, or half written
+}
+/** The volume after it is set to `to`, 0 to 100. At 0 it is muted, and `before` is the level to go back to. */
+export const volumeAt = (to, before) => to >= 1 ? { level: Math.min(100, Math.round(to)), muted: false } : { level: before, muted: true };
+/** One step up or down; the first one up from muted only brings the sound back. */
+export const volumeStep = ({ level, muted }, by) => muted ? { level, muted: by < 0 } : volumeAt(level + by, level);
 
 /** Paths on Windows, where the programs asked for them and the views write them with "/". */
 export const slashes = path => path.replace(/^\\\\\?\\(UNC\\)?/, (_, share) => share ? "//" : "").replaceAll("\\", "/");

@@ -3,8 +3,8 @@ import { baseName, bytes, clamp, clock, since, stamp } from "../herdr-app/mods/s
 
 export const FILTERS = ["all", "image", "sound", "video", "doc", "other"];
 const HELP = {
-  en: { step: "file", play: "play", seek: "5 s", page: "page", scroll: "scroll", open: "open", copy: "copy path", filter: "filter", follow: "latest", quit: "close", small: "Make this pane larger" },
-  ja: { step: "ファイル", play: "再生", seek: "5秒", page: "ページ", scroll: "スクロール", open: "開く", copy: "パスをコピー", filter: "絞り込み", follow: "最新", quit: "閉じる", small: "もう少し広げてください" },
+  en: { step: "file", play: "play", seek: "5 s", volume: "volume", mute: "mute", page: "page", scroll: "scroll", open: "open", copy: "copy path", filter: "filter", follow: "latest", quit: "close", small: "Make this pane larger" },
+  ja: { step: "ファイル", play: "再生", seek: "5秒", volume: "音量", mute: "消音", page: "ページ", scroll: "スクロール", open: "開く", copy: "パスをコピー", filter: "絞り込み", follow: "最新", quit: "閉じる", small: "もう少し広げてください" },
 };
 
 const style = (on, off) => s => s && `\x1b[${on}m${s}\x1b[${off}m`;
@@ -70,6 +70,12 @@ export function waveform(peaks, cols, rows, part) {
   });
 }
 
+/** A bar with a knob, `cols` wide. */
+export function slider(cols, part) {
+  const at = Math.round(clamp(part, 0, 1) * (cols - 1));
+  return `${accent(`${"━".repeat(at)}●`)}${dim("─".repeat(cols - 1 - at))}`;
+}
+
 function header(view, W, words, hits) {
   const have = new Set(view.all.map(i => i.kind));
   let tabs = FILTERS.filter(id => id === "all" || id === view.filter || have.has(id));
@@ -100,12 +106,21 @@ function preview(view, W, P, words, hits, top) {
   if (!shown || shown.status === "loading") return { lines: note(words.loading) };
   if (shown.status === "error") return { lines: note(words.broken, shown.needs ? words.needs(shown.needs) : words.brokenHint) };
   if (item.kind === "sound") {
-    const cols = Math.min(W - 4, 72), rows = clamp(P - 3, 1, 8), x = Math.floor((W - Math.min(cols, shown.peaks.length)) / 2);
+    const cols = Math.min(W - 4, 72, shown.peaks.length), air = P >= 6 ? 1 : 0, rows = clamp(P - 2 - air, 1, 8), x = Math.floor((W - cols) / 2);
     const part = shown.duration ? view.position / shown.duration : 0;
-    const wave = waveform(shown.peaks, cols, rows, part).map(l => " ".repeat(x) + l), label = `${view.playing ? "⏸" : "▶"}  ${clock(view.position)} / ${clock(shown.duration)}`;
-    const lines = middle([...wave, "", centered(label, W)]), first = top + lines.indexOf(wave[0]);
-    for (let y = 0; y < rows; y++) hits.push({ y: first + y, x0: x, x1: x + Math.min(cols, shown.peaks.length), act: "seek" });
-    hits.push({ y: first + rows + 1, x0: 0, x1: W, act: "play" });
+    const wave = waveform(shown.peaks, cols, rows, part).map(l => " ".repeat(x) + l);
+    const { level, muted } = view.volume, at = muted ? 0 : level / 100;
+    // What is before, on and after each bar; both start in the same column.
+    const bars = [[`${view.playing ? "⏸" : "▶"}  ${clock(view.position)}`, part, clock(shown.duration), "play", "seek"], [words.volume, at, muted ? words.muted : `${level}%`, "mute", "volume"]];
+    const before = Math.max(...bars.map(b => width(b[0]))), after = Math.max(...bars.map(b => width(b[2]))), long = Math.max(3, cols - before - after - 4);
+    const controls = bars.map(([left, to, right]) => `${" ".repeat(x)}${pad(left, before)}  ${slider(long, to)}  ${dim(right)}`);
+    const above = Math.floor((P - rows - air - 2) / 2), first = top + above;
+    const lines = [...blank(above), ...wave, ...blank(air), ...controls, ...blank(P - above - rows - air - 2)];
+    for (let y = 0; y < rows; y++) hits.push({ y: first + y, x0: x, x1: x + cols, act: "seek" });
+    bars.forEach(([,,, press, slide], i) => {
+      const y = first + rows + air + i, start = x + before + 2;
+      hits.push({ y, x0: 0, x1: start - 1, act: press }, { y, x0: start, x1: start + long, act: slide, bar: true });
+    });
     return { lines };
   }
   if (shown.text !== undefined) {
@@ -126,7 +141,7 @@ function preview(view, W, P, words, hits, top) {
 
 function help(view, W) {
   const h = HELP[view.lang], { item, shown, words } = view, keys = [["↑↓", h.step]];
-  if (item?.kind === "sound") keys.push(["space", h.play], ["←→", h.seek]);
+  if (item?.kind === "sound") keys.push(["space", h.play], ["←→", h.seek], ["-+", h.volume], ["m", h.mute]);
   else if (shown?.pages > 1) keys.push(["←→", h.page]);
   else if (shown?.text !== undefined) keys.push(["PgUp PgDn", h.scroll]);
   if (item) keys.push(["o", h.open], ["r", view.mac ? "Finder" : words.folder.toLowerCase()], ["c", h.copy]);
@@ -212,9 +227,10 @@ export function read(data) {
   while (data) {
     let m;
     if ((m = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])/.exec(data))) {
-      const b = Number(m[1]);
+      const b = Number(m[1]) & ~28; // without Shift, Alt and Ctrl
       if (b === 64 || b === 65) events.push({ wheel: b === 64 ? -1 : 1, x: m[2] - 1, y: m[3] - 1 });
-      else if (b === 0 && m[4] === "M") events.push({ click: true, x: m[2] - 1, y: m[3] - 1 });
+      else if (b === 0) events.push({ [m[4] === "M" ? "click" : "drop"]: true, x: m[2] - 1, y: m[3] - 1 });
+      else if (b === 32) events.push({ drag: true, x: m[2] - 1, y: m[3] - 1 });
     } else if ((m = /^\x1b\[6;(\d+);(\d+)t/.exec(data))) events.push({ cell: { w: Number(m[2]), h: Number(m[1]) } });
     else if ((m = /^\x1b_G([^\x1b]*)\x1b\\/.exec(data))) events.push({ graphics: /;OK$/.test(m[1]) });
     else if ((m = /^\x1b\[\?[\d;]*c/.exec(data))) events.push({ asked: true });

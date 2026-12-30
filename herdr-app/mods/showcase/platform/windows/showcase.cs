@@ -5,7 +5,7 @@
 //   showcase.exe thumbs <size> <from> <to>...   several at once: a line for each, "1" if it is there now
 //   showcase.exe show <file>...                 as show.sh
 //   showcase.exe on-read [picture]              as on-read.sh
-//   showcase.exe player <file> <from-seconds> [marker] [volume, 0 to 1]
+//   showcase.exe player <file> <from-seconds> [marker] [volume file]
 // showcase.exe has no console, so that none flashes up when the views run it. showcase-cli.exe is the same
 // with one, for agents: a shell waits only for such a program, and passes on what it says.
 // "=" is this file's path, for the views: it ends with 9 if it wasn't made of that, or that has changed.
@@ -94,8 +94,12 @@ static class Showcase {
           Console.WriteLine(p.Id);
         }
         break;
-      case "player": return Play(a[0], Number(Arg(a, 1, "0")), Arg(a, 2), Number(Arg(a, 3, "1")));
+      case "player": return Play(a[0], Number(Arg(a, 1, "0")), Arg(a, 2), Arg(a, 3));
       case "stop": Stop(a[0], Arg(a, 1)); break;
+      case "volume":
+        if (Arg(a, 1) != "") { Directory.CreateDirectory(Path.GetDirectoryName(Native(a[0]))); Write(a[0], a[1]); }
+        if (File.Exists(a[0])) Console.Write(Shared(a[0]));
+        break;
       case "hush": foreach (var note in Notes()) Kill(Path.GetFileName(note)); break;
       case "open": Sta(() => Open(a[0])); break;
       case "reveal": Sta(() => Reveal(a[0])); break;
@@ -108,7 +112,7 @@ static class Showcase {
       case "sweep": Sweep(a); break;
       case "show": return Show(a);
       case "on-read": OnRead(a); break;
-      default: throw new Failure("usage: showcase.exe root|scan|facts|locate|folder|thumb|thumbs|bitmap|full|look|page|text|wave|play|stop|hush|open|reveal|copy|language|inbox|sweep|show|on-read", 2);
+      default: throw new Failure("usage: showcase.exe root|scan|facts|locate|folder|thumb|thumbs|bitmap|full|look|page|text|wave|play|stop|volume|hush|open|reveal|copy|language|inbox|sweep|show|on-read", 2);
     }
     return 0;
   }
@@ -654,13 +658,13 @@ static class Showcase {
     Console.Write(string.Join(" ", peaks.Select(p => p * 100 / top)));
   }
 
-  static int Play(string path, double from, string marker, double volume) {
+  static int Play(string path, double from, string marker, string volume) {
     var note = Note(Process.GetCurrentProcess().Id);
     try {
       if (marker != "" && File.Exists(marker)) return 0; // the view has closed meanwhile
       string end = null;
       bool opened = false;
-      using (var player = new MediaPlayer { AudioCategory = MediaPlayerAudioCategory.Media, Volume = volume }) {
+      using (var player = new MediaPlayer { AudioCategory = MediaPlayerAudioCategory.Media, Volume = Loud(volume, 1) }) {
         player.CommandManager.IsEnabled = false; // the keyboard's media keys belong to the music player
         player.MediaOpened += delegate { opened = true; };
         player.MediaEnded += delegate { end = ""; };
@@ -669,12 +673,32 @@ static class Showcase {
         while (end == null && !opened && !(marker != "" && File.Exists(marker))) Thread.Sleep(10);
         if (from > 0) player.PlaybackSession.Position = TimeSpan.FromSeconds(from);
         if (end == null) player.Play();
-        while (end == null && !(marker != "" && File.Exists(marker))) Thread.Sleep(50);
+        while (end == null && !(marker != "" && File.Exists(marker))) {
+          double now = player.Volume, loud = Loud(volume, now);
+          if (Math.Abs(loud - now) > 1e-6) player.Volume = loud;
+          Thread.Sleep(50);
+        }
         player.Pause();
       }
       if (!string.IsNullOrEmpty(end)) throw new Failure(end);
       return 0;
     } finally { File.Delete(note); }
+  }
+  /// <summary>How loud, 0 to 1, is the first thing in the volume file. It may change while a sound plays, or be half written.</summary>
+  static double Loud(string file, double other) {
+    if (file == "") return other;
+    try {
+      double loud;
+      return double.TryParse(Shared(file).Split(' ')[0].Trim(), System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture, out loud) && loud <= 1 ? loud : other;
+    } catch (IOException) { return other; } catch (UnauthorizedAccessException) { return other; }
+  }
+  static string Shared(string file) {
+    using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+    using (var reader = new StreamReader(stream)) return reader.ReadToEnd();
+  }
+  static void Write(string file, string text) {
+    using (var stream = new FileStream(file, FileMode.Create, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete))
+    using (var writer = new StreamWriter(stream)) writer.WriteLine(text);
   }
   /// <summary>Each player has a file here, named by its pid.</summary>
   static string NoteFolder() { return Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(Exe), "players")).FullName; }
