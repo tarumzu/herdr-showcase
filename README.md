@@ -283,7 +283,7 @@ Cursor and Copilot CLI follow their documentation but haven't been tried yet.
 ## What it touches
 
 Showcase doesn't use the network. It runs programs that come with macOS (such as `sips`, `qlmanage`,
-`afconvert` and `osascript`) or the ones for Linux [listed above](#what-it-needs), `git` to find the project's folder, and `herdr-app` or `herdr`. It reads
+`afconvert` and `osascript`) or the ones for Linux [listed above](#what-it-needs), and `herdr-app` or `herdr`. It reads
 the files it lists, plus any you or an agent open in it, and keeps copies for display in
 `~/.config/herdr-app/data/showcase`, or for the TUI in
 `~/.local/state/herdr/plugins/tarumzu.showcase`. Copies older than two days are deleted the next time it opens.

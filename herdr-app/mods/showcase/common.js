@@ -9,6 +9,8 @@ export const KINDS = [
   { id: "doc", types: "pdf md markdown txt csv tsv html htm docx xlsx pptx rtf" },
   { id: "other", types: "apk aab ipa zip dmg" }, // and any other file that is opened by hand
 ];
+// Changes in these folders don't matter: media.sh doesn't look there either.
+export const SKIPPED = /\/(node_modules|\.git|\.venv|venv|site-packages|__MACOSX|Pods|DerivedData|\.gradle|\.next|\.cache|build\/intermediates)(\/|$)/;
 export const HTML = /\.html?$/i;
 export const OGG = /\.(ogg|opus)$/i, MARKDOWN = /\.(md|markdown)$/i, PLAIN = /\.(txt|csv|tsv)$/i, PDF = /\.pdf$/i;
 export const APP = /\.(apk|aab|ipa)$/i; // for a phone: nothing on a Mac opens them

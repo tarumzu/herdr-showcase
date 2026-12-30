@@ -5,11 +5,13 @@
 #   media.sh scan  <dir> <deep|shallow> <skip> <types>...  "mtime<TAB>size<TAB>path", newest first;
 #                                             each argument is one kind ("png,jpg") with its own limit
 #   media.sh facts <file>...                  the same for these files, without those that are gone
+#   media.sh locate <file>                    the same for one file, by the real path of its folder
+#   media.sh folder <path>...                 succeeds if one of them is a folder
 #   media.sh thumb <src> <out.png> <edge>     small picture for the list
 #   media.sh full  <src> <out-without-ext>    copy to show: "<file name> <width> <height>"
 #   media.sh bitmap <src> <out.bmp> <width> <height>  exactly that size, uncompressed
 #   media.sh look  <src> <out.png> <edge> [seconds]  a picture of a video or document:
-#                                             "<width> <height>", and the seconds of a video.
+#                                             "<width> <height>", and of a video its seconds and own size.
 #                                             Gives up after so many seconds, or 30
 #   media.sh page  <src> <out.png> <n>        one page of a PDF: "<width> <height> <page> <pages>"
 #   media.sh text  <src>                      "all" or "cut", then the text as UTF-8
@@ -37,13 +39,25 @@ lower_ext() { printf '%s' "${1##*.}" | tr '[:upper:]' '[:lower:]'; }
 # A picture takes its place only when it is finished: what is there is never drawn again.
 part() { part=${1%.png}.$$.png; }
 place() { if [ -s "$part" ]; then mv "$part" "$1"; else rm -f "$part"; return 1; fi; }
+# One that is damaged or half written keeps Quick Look and LibreOffice busy for nothing.
+real_document() {
+  start=$(LC_ALL=C od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' ')
+  case "$(lower_ext "$1")" in
+  docx | xlsx | pptx) [ "$start" = 504b0304 ] ;;
+  rtf) [ "$start" = 7b5c7274 ] ;;
+  esac
+}
+# A copy that can be replaced, also if the file itself is read-only.
+keep() { if cp "$1" "$2.$$" && chmod u+w "$2.$$"; then mv -f "$2.$$" "$2"; else rm -f "$2.$$"; return 1; fi; }
 png_size() { LC_ALL=C od -An -tu1 -j16 -N8 "$1" | awk 'NF { print ($1 * 256 + $2) * 65536 + $3 * 256 + $4, ($5 * 256 + $6) * 65536 + $7 * 256 + $8 }'; }
 
 case "$1" in
 root)
   dir=$(cd "$2" 2>/dev/null && pwd -P) || exit 1
-  top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || top=
-  [ -n "$top" ] && dir=$top
+  # Not with git: on a Mac without Apple's developer tools it asks to install them.
+  top=$dir
+  while [ -n "$top" ] && [ ! -e "$top/.git" ]; do top=${top%/*}; done
+  dir=${top:-$dir}
   home=$(cd "$HOME" && pwd -P)
   mode=deep
   # Never walk a whole home folder or disk.
@@ -53,6 +67,7 @@ root)
   ;;
 scan)
   dir=$2 skip=$4 depth=8
+  ls "$dir" >/dev/null || exit 1 # macOS may not let Herdr in: ls says why
   [ "$3" = shallow ] && depth=1
   shift 4
   kinds=$*
@@ -63,9 +78,9 @@ scan)
   done
   find "$dir" -maxdepth "$depth" \
     \( -type d \( -name node_modules -o -name .git -o -name .venv -o -name venv -o -name site-packages \
-       -o -name Pods -o -name DerivedData -o -name .gradle -o -name .next -o -name .cache \
+       -o -name __MACOSX -o -name Pods -o -name DerivedData -o -name .gradle -o -name .next -o -name .cache \
        -o -path '*/build/intermediates' -o -path "$skip" \) -prune \) -o \
-    \( -type f -size +0 \( "$@" \) -print0 \) 2>/dev/null |
+    \( -type f -size +0 ! -name '._*' ! -name '~$*' \( "$@" \) -print0 \) 2>/dev/null |
     facts | sort -rn | awk -v kinds="$kinds" -v limit="$LIMIT" '
       BEGIN { n = split(kinds, list, " "); for (k = 1; k <= n; k++) { m = split(list[k], types, ","); for (i = 1; i <= m; i++) kind[types[i]] = k } }
       { type = tolower($0); sub(/.*\./, "", type); if (kind[type] && seen[kind[type]]++ < limit) print }'
@@ -75,6 +90,16 @@ facts)
   shift
   printf '%s\0' "$@" | facts
   exit 0
+  ;;
+locate)
+  dir=$(cd "$(dirname "$2")" 2>/dev/null && pwd -P) || exit 0
+  printf '%s\0' "${dir%/}/$(basename "$2")" | facts
+  exit 0
+  ;;
+folder)
+  shift
+  for path; do [ ! -d "$path" ] || exit 0; done
+  exit 1
   ;;
 thumb)
   mkdir -p "$(dirname "$3")"
@@ -91,24 +116,26 @@ full)
   mkdir -p "$(dirname "$3")"
   ext=$(lower_ext "$2")
   if [ "$ext" = svg ]; then
-    cp "$2" "$3.svg" && echo "$(basename "$3").svg 0 0"
+    keep "$2" "$3.svg" && echo "$(basename "$3").svg 0 0"
     exit
   fi
   size=$(picture_size "$2") || exit
-  w=${size% *} h=${size#* }
+  read -r w h turned <<EOF
+$size
+EOF
   if [ "$w" -eq 0 ] || [ "$h" -eq 0 ]; then echo "not a readable image" >&2; exit 1; fi
   big=0
   if [ "$w" -gt "$MAX_EDGE" ] || [ "$h" -gt "$MAX_EDGE" ]; then big=1; fi
   case "$ext" in png | jpg | jpeg | gif | webp | bmp) native=1 ;; *) native=0 ;; esac
-  if [ "$native" = 1 ] && [ "$big" = 0 ]; then
-    cp "$2" "$3.$ext" || exit 1
+  if [ "$native" = 1 ] && [ "$big" = 0 ] && [ "${turned:-0}" = 0 ]; then
     out=$3.$ext
-  elif [ "$big" = 1 ]; then
-    out=$3.png
-    picture "$2" "$out" "$MAX_EDGE" || exit 1
+    keep "$2" "$out" || exit 1
   else
     out=$3.png
-    picture "$2" "$out" || exit 1
+    if [ "$big" = 1 ]; then edge=$MAX_EDGE; else edge=; fi
+    part "$out"
+    picture "$2" "$part" $edge || rm -f "$part"
+    place "$out" || exit 1
   fi
   echo "$(basename "$out") $w $h"
   ;;
@@ -120,15 +147,12 @@ look)
     tmp=$(mktemp -d) || exit 1
     trap 'rm -rf "$tmp"' EXIT
     part "$3"
-    look "$2" "$part" "$4" "${5:-30}" || rm -f "$part"
+    { real_document "$2" && look "$2" "$part" "$4" "${5:-30}"; } || rm -f "$part"
     place "$3" || { echo "can't draw this" >&2; exit 1; }
   fi
-  size=$(png_size "$3")
-  case "$(lower_ext "$2")" in
-  mp4 | mov | m4v | webm) seconds=$(video_seconds "$2") ;;
-  *) seconds= ;;
-  esac
-  echo "$size${seconds:+ $seconds}"
+  case "$(lower_ext "$2")" in mp4 | mov | m4v | webm) facts=$(video_facts "$2") ;; *) facts= ;; esac
+  # The picture is the right way up. A video may be stored on its side, and then its own size is too.
+  echo "$(png_size "$3") $facts" | awk '{ if (($1 - $2) * ($4 - $5) < 0) { t = $4; $4 = $5; $5 = t } $1 = $1; print }'
   ;;
 page)
   mkdir -p "$(dirname "$3")"
@@ -137,22 +161,24 @@ page)
 text)
   tmp=$(mktemp -d) || exit 1
   trap 'rm -rf "$tmp"' EXIT
-  state=all
-  if [ "$(wc -c <"$2")" -gt "$MAX_TEXT" ]; then
-    state='cut'
-    head -c "$MAX_TEXT" "$2" | LC_ALL=C sed '$d' >"$tmp/t" # the last line may end inside a character
-  else
-    cat "$2" >"$tmp/t" || exit 1
-  fi
+  head -c "$MAX_TEXT" "$2" >"$tmp/t" || exit 1
+  if [ "$(wc -c <"$2")" -gt "$MAX_TEXT" ]; then state='cut'; else state=all; fi
+  # CP932 is Excel's CSV on Japanese systems. After a cut the last character may lack some bytes.
+  tries='UTF-8:0 CP932:0'
+  [ "$state" = all ] || tries='UTF-8:0 UTF-8:1 UTF-8:2 UTF-8:3 CP932:0 CP932:1'
   case "$(head -c 2 "$tmp/t" | LC_ALL=C od -An -tx1 | tr -d ' ')" in
-  fffe | feff) from=UTF-16 ;;
-  *)
-    if [ "$(LC_ALL=C tr -d '\000' <"$tmp/t" | wc -c)" -ne "$(wc -c <"$tmp/t")" ]; then echo "not text" >&2; exit 1; fi
-    from=UTF-8
-    iconv -f UTF-8 -t UTF-8 "$tmp/t" >/dev/null 2>&1 || from=CP932 # Excel's CSV on Japanese systems
-    ;;
+  fffe | feff) tries='UTF-16:0 UTF-16:2' ;;
+  *) if [ "$(LC_ALL=C tr -d '\000' <"$tmp/t" | wc -c)" -ne "$(wc -c <"$tmp/t")" ]; then echo "not text" >&2; exit 1; fi ;;
   esac
-  iconv -f "$from" -t UTF-8 "$tmp/t" >"$tmp/u" 2>/dev/null || { echo "unknown encoding" >&2; exit 1; }
+  from=
+  for try in $tries; do
+    if head -c $(($(wc -c <"$tmp/t") - ${try#*:})) "$tmp/t" | iconv -f "${try%:*}" -t UTF-8 >"$tmp/u" 2>/dev/null; then from=$try; break; fi
+  done
+  [ -n "$from" ] || [ ! -s "$tmp/t" ] || { echo "unknown encoding" >&2; exit 1; }
+  if [ "$state" != all ]; then # without the line that was cut, unless that is most of the text
+    LC_ALL=C sed '$d' "$tmp/u" >"$tmp/v"
+    if [ $(($(wc -c <"$tmp/v") * 2)) -gt "$(wc -c <"$tmp/u")" ]; then mv "$tmp/v" "$tmp/u"; fi
+  fi
   echo "$state"
   cat "$tmp/u"
   ;;
@@ -211,5 +237,5 @@ sweep)
   mkdir -p "$@" && find "$@" -type f -mtime +2 -delete 2>/dev/null
   exit 0
   ;;
-*) echo "usage: media.sh root|scan|facts|thumb|bitmap|full|look|page|text|wave|play|stop|hush|open|reveal|copy|language|inbox|sweep" >&2; exit 2 ;;
+*) echo "usage: media.sh root|scan|facts|locate|folder|thumb|bitmap|full|look|page|text|wave|play|stop|hush|open|reveal|copy|language|inbox|sweep" >&2; exit 2 ;;
 esac

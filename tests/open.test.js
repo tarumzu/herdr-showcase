@@ -15,12 +15,18 @@ write(join(dir, "mod/show.sh"), `[ -z "$FAIL" ] || exit 1\necho "showcase: $*" >
 for (const name of ["a.png", "b.MP3", "c.mp4", "d.pdf", "e.md", "f.apk", "page.html", "code.js", "g.zip"]) write(join(dir, name), "x");
 let n = 0;
 
-/** What an agent gets: its output is read, not on a terminal. */
+// Gives a command a terminal, as Herdr does. Two of them are an agent's terminal in Herdr's.
+const tty = write(join(dir, "tty"), process.platform === "darwin"
+  ? '#!/bin/sh\nexec script -q /dev/null "$@" </dev/null\n'
+  : `#!/bin/sh\nexec script -qec "$(printf "'%s' " "$@")" /dev/null </dev/null\n`, 0o755);
+
+/** What an agent gets: it runs in a terminal, but reads the output of its commands itself. */
 function agent(args, more) {
   const mine = `${log}${n++}`;
-  const r = sh(script, args, { cwd: dir, env: { ...HERDR, LOG: mine, ...more } });
-  assert.equal(r.code, 0);
-  return { did: read(mine).trim(), err: r.err };
+  const r = sh(tty, ["/bin/sh", "-c", '"$@" >"$LOG.out" 2>"$LOG.err"; echo $? >"$LOG.code"', "sh", script, ...args], { cwd: dir, env: { ...HERDR, LOG: mine, ...more } });
+  assert.equal(r.code, 0, r.err);
+  assert.equal(read(`${mine}.code`), "0\n");
+  return { did: read(mine).trim(), err: read(`${mine}.err`) };
 }
 
 for (const name of ["a.png", "b.MP3", "c.mp4", "d.pdf", "e.md", "f.apk"]) test(`an agent's ${name} is shown`, () => {
@@ -39,10 +45,6 @@ test("the real one takes over if Showcase can't show it", () => {
   assert.match(r.err, /couldn't show it/);
 });
 
-// Gives a command a terminal, as Herdr does. Two of them are an agent's terminal in Herdr's.
-const tty = write(join(dir, "tty"), process.platform === "darwin"
-  ? '#!/bin/sh\nexec script -q /dev/null "$@"\n'
-  : `#!/bin/sh\nexec script -qec "$(printf "'%s' " "$@")" /dev/null\n`, 0o755);
 async function typed(line, more) {
   const mine = `${log}${n++}`;
   detached(`cd "$DIR" && ${line}`, { ...HERDR, LOG: mine, DIR: dir, OPEN: script, TTY: tty, ...more });
@@ -52,6 +54,8 @@ test("what a person types goes to the real one", async () =>
   assert.equal(await typed(`"$TTY" "$OPEN" a.png`), "real: a.png"));
 test("an agent's own terminal inside Herdr's is told apart", async () =>
   assert.equal(await typed(`"$TTY" "$TTY" "$OPEN" a.png`), "showcase: a.png"));
+test("an app that was started from the terminal gets the real one", async () =>
+  assert.equal(await typed('"$OPEN" a.png'), "real: a.png"));
 test("Claude Code is known by its variable", async () =>
   assert.equal(await typed(`"$TTY" "$OPEN" a.png`, { CLAUDECODE: "1" }), "showcase: a.png"));
 

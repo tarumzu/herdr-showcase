@@ -1,7 +1,7 @@
 // show.sh against a stand-in for herdr-app that notes what it is asked.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { rmSync } from "node:fs";
+import { rmSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { copy, env, folder, read, sh, write } from "./helpers.js";
@@ -40,6 +40,13 @@ test("opens a pane beside the terminal, once", () => {
   assert.equal(s.show(["c.mp3", "a b.png"]).code, 0);
   assert.equal(s.given("tab_1"), `${join(s.dir, "c.mp3")}\n${path}\n`);
   assert.equal(s.asked("do pane.split").length, 1);
+});
+
+test("a file is given by its real path, as in the list", () => {
+  const s = setup();
+  symlinkSync(".", join(s.dir, "way"));
+  assert.equal(s.show(["way/c.mp3"]).code, 0);
+  assert.equal(s.given("tab_1"), join(s.dir, "c.mp3") + "\n");
 });
 
 test("opens another if its pane was closed", () => {

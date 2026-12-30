@@ -1,9 +1,10 @@
 // The TUI's pane from start to end, with a pipe in place of the terminal and a stand-in for herdr.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { utimesSync } from "node:fs";
+import { renameSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { stripVTControlCharacters as plain } from "node:util";
 import { REPO, env, folder, pdf, png, read, until, wav, write } from "./helpers.js";
 
@@ -41,6 +42,22 @@ test("a pane shows the newest file, follows new ones, and turns pages", async t 
   await v.shows(/40×20/);
   v.type("q");
   assert.equal(await v.done, 0);
+});
+
+test("a folder that is moved in or out is noticed", async t => {
+  const dir = folder(), project = join(dir, "project");
+  write(join(project, "one.md"), "first"); utimesSync(join(project, "one.md"), 1e9, 1e9);
+  write(join(dir, "made/two.md"), "second");
+  const v = start(project, join(dir, "state"));
+  t.after(() => v.child.kill());
+  await v.shows(/first/);
+  await sleep(1000); // the watcher takes a moment to start
+  v.type("");
+  renameSync(join(dir, "made"), join(project, "made"));
+  await v.shows(/second/);
+  v.type("");
+  renameSync(join(project, "made"), join(dir, "made"));
+  await v.shows(/first/);
 });
 
 test("without Kitty graphics a picture is made of blocks", async t => {
