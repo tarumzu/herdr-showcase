@@ -8,8 +8,9 @@ too_big() {
   case "$1" in / | /Volumes | /Users | /private | /tmp | /private/tmp) return 0 ;; esac
   [ "$(dirname "$1")" = /Volumes ]
 }
-facts() { xargs -0 stat -f '%m%t%z%t%N' 2>/dev/null; }
-changed() { stat -f %m "$1"; }
+# By its full name: Homebrew's stat takes other options, and may come first in PATH.
+facts() { xargs -0 /usr/bin/stat -L -f '%m%t%z%t%N' 2>/dev/null; }
+changed() { /usr/bin/stat -f %m "$1"; }
 turn() { lock=$1; shift; exec /usr/bin/lockf -k -t 20 "$lock" "$@"; }
 places() {
   osascript -l JavaScript - "$@" 2>/dev/null <<'JS'
@@ -22,11 +23,24 @@ function run([spaces, status, terminal]) {
 JS
 }
 
-picture_size() { sips -g pixelWidth -g pixelHeight "$1" 2>/dev/null | awk '/pixelWidth/{w=$2} /pixelHeight/{h=$2} END{print w+0, h+0}'; }
-picture() { if [ -n "$3" ]; then sips -s format png -Z "$3" "$1" --out "$2"; else sips -s format png "$1" --out "$2"; fi >/dev/null 2>&1; }
+picture_size() { osascript -l JavaScript "$here/platform/macos/picture.js" "$1" 2>/dev/null || echo 0 0 0; }
+picture() {
+  if [ "$(lower_ext "$1")" = svg ]; then sips -s format png -Z "${3:-1600}" "$1" --out "$2"
+  else osascript -l JavaScript "$here/platform/macos/picture.js" "$1" "$2" "$3"; fi >/dev/null 2>&1
+}
 bitmap() { sips -s format bmp -z "$4" "$3" "$1" --out "$2" >/dev/null 2>&1; }
+# Quick Look never ends for a file it has no picture for: a zip, or one that is damaged or half written.
+whole() {
+  start=$(LC_ALL=C od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' ')
+  case "$(lower_ext "$1")" in
+  mp4 | mov | m4v) [ -n "$(video_facts "$1")" ] ;;
+  webm) [ "$start" = 1a45dfa3 ] ;;
+  docx | xlsx | pptx) [ "$start" = 504b0304 ] ;;
+  rtf) [ "$start" = 7b5c7274 ] ;;
+  esac
+}
 look() {
-  # Quick Look never ends for a file it has no picture for, such as a zip.
+  whole "$1" || return 1
   qlmanage -t -s "$3" -o "$tmp" "$1" >/dev/null 2>&1 &
   left=$(($4 * 10))
   while kill -0 $! 2>/dev/null; do
@@ -37,13 +51,13 @@ look() {
   wait $! 2>/dev/null
   mv "$tmp"/*.png "$2" 2>/dev/null
 }
-video_seconds() { avmediainfo "$1" 2>/dev/null | awk '/^Duration:/{print $2; exit}'; }
+video_facts() { avmediainfo "$1" 2>/dev/null | awk '/^Duration:/ && !s { s = $2 } /Presentation Dimensions:/ && !w { w = $3; h = $5 } END { if (s) print s, w + 0, h + 0 }'; }
 page() { osascript -l JavaScript "$here/platform/macos/page.js" "$@"; }
 
 sound_seconds() { afinfo "$1" 2>/dev/null | awk '/estimated duration/{print $3; exit}'; }
 sound_copy() { afconvert -f WAVE -d LEI16 "$1" "$2" >/dev/null 2>&1; }
 sound_outline() { # afconvert's WAVE header is 4096 bytes
-  afconvert -f WAVE -d UI8@8000 -c 1 "$1" "$2.wav" >/dev/null 2>&1 && tail -c +4097 "$2.wav" >"$2"
+  afconvert -f WAVE -d UI8@8000 -c 1 --mix "$1" "$2.wav" >/dev/null 2>&1 && tail -c +4097 "$2.wav" >"$2"
 }
 can_play() { :; }
 player() { exec osascript -l JavaScript "$PLAYER" "$@"; }

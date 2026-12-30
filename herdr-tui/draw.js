@@ -15,14 +15,22 @@ export const dim = style(2, 22), bold = style(1, 22), reverse = style(7, 27), ac
 /** File names and contents may hold escape sequences: nothing of that kind may reach the terminal. */
 export const clean = s => s.normalize("NFC").replace(/\t/g, "    ").replace(/[\p{Cc}\u2028-\u202e\u2066-\u2069]/gu, "");
 const WIDE = /[\u1100-\u115f\u2e80-\u303e\u3041-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{1f300}-\u{1f64f}\u{1f680}-\u{1f6ff}\u{1f900}-\u{1f9ff}\u{20000}-\u{3fffd}]/u;
-const cells = c => /[\p{M}\u200b-\u200d]/u.test(c) ? 0 : WIDE.test(c) ? 2 : 1;
-export const width = s => { let n = 0; for (const c of s) n += cells(c); return n; };
+const alone = c => /[\p{M}\u200b-\u200d]/u.test(c) ? 0 : /[\u{1f1e6}-\u{1f1ff}]/u.test(c) ? 1 : WIDE.test(c) || /\p{Emoji_Presentation}/u.test(c) ? 2 : 1;
+/** The cells of one character as people see it, which may be several: U+FE0F makes an emoji of a sign. */
+function cells(c) {
+  let n = 0, before = 0;
+  for (const part of c) { if (part === "\ufe0f" && before === 1) n++; before = alone(part); n += before; }
+  return n;
+}
+const segments = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const characters = s => /^[\x20-\x7e]*$/.test(s) ? s : Array.from(segments.segment(s), p => p.segment);
+export const width = s => { let n = 0; for (const c of characters(s)) n += cells(c); return n; };
 
 /** Cut to at most n cells. */
 export function cut(s, n) {
   if (width(s) <= n) return s;
   let out = "", used = 0;
-  for (const c of s) { if (used + cells(c) > n - 1) break; out += c; used += cells(c); }
+  for (const c of characters(s)) { if (used + cells(c) > n - 1) break; out += c; used += cells(c); }
   return n > 0 ? `${out}…` : "";
 }
 const pad = (s, n) => s + " ".repeat(Math.max(0, n - width(s)));
@@ -33,7 +41,7 @@ export function wrap(text, n) {
   const out = [];
   for (const raw of text.split(/\r\n|\r|\n/)) {
     let line = "", used = 0;
-    for (const c of clean(raw)) {
+    for (const c of characters(clean(raw))) {
       if (used + cells(c) > n) {
         const at = line.lastIndexOf(" ");
         const rest = c !== " " && at > line.length * 0.6 ? line.slice(at + 1) : "";
@@ -87,7 +95,7 @@ function preview(view, W, P, words, hits, top) {
   const note = (title, hint) => middle([centered(title, W), ...(hint ? wrap(hint, W - 4).map(l => centered(l, W, dim)) : [])]);
   if (!item) {
     if (view.status === "loading") return { lines: note(words.looking) };
-    return { lines: view.status === "error" ? note(words.unreadable) : note(words.none, words.noneHint) };
+    return { lines: view.status === "error" ? note(words.unreadable, clean(view.error ?? "")) : note(words.none, words.noneHint) };
   }
   if (!shown || shown.status === "loading") return { lines: note(words.loading) };
   if (shown.status === "error") return { lines: note(words.broken, shown.needs ? words.needs(shown.needs) : words.brokenHint) };
@@ -145,7 +153,7 @@ export function frame(view, W, H) {
   const rows = [header(view, W, words, hits), rule], { lines, box, most } = preview(view, W, P, words, hits, 2);
   rows.push(...lines);
   if (item) {
-    const size = shown?.w && (item.kind === "image" || item.kind === "video") ? `${shown.w}×${shown.h}` : null;
+    const size = shown?.w && (item.kind === "image" || item.kind === "video") ? (shown.own ?? [shown.w, shown.h]).join("×") : null;
     const facts = [size, shown?.firstOnly ? words.firstOnly : null, shown?.duration ? clock(shown.duration) : null, bytes(item.size), since(item.mtime, words)];
     rows.push(rule, ` ${bold(cut(clean(baseName(item.path)), W - 2))}`, ` ${dim(cut(facts.filter(Boolean).join(" · "), W - 2))}`);
   }

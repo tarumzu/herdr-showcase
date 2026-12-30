@@ -14,7 +14,7 @@ too_big() {
   esac
   return 1
 }
-facts() { xargs -0r stat --printf '%Y\t%s\t%n\n' 2>/dev/null; }
+facts() { xargs -0r stat -L --printf '%Y\t%s\t%n\n' 2>/dev/null; }
 changed() { stat -c %Y "$1"; }
 turn() { lock=$1; shift; exec flock -w 20 "$lock" "$@"; }
 places() {
@@ -45,15 +45,19 @@ picture_size() {
   plain "$1"
   size=
   case "$(lower_ext "$1")" in heic | avif) ! magick_reads "$1" || size=$(magick_any "$name" -format '%w %h' info:) ;; esac
-  [ -n "$size" ] || size=$(ffprobe -v error -select_streams v -show_entries stream=width,height -of csv=p=0:s=x "file:$name" 2>/dev/null |
-    awk -Fx -v type="$(lower_ext "$1")" 'NR == 1 { w = $1 + 0; h = $2 + 0 } END { if (type == "heic" && NR > 1) w = 0; print w + 0, h + 0 }')
+  # A photo that was taken upright is often stored lying on its side, with a note to turn it.
+  [ -n "$size" ] || size=$(ffprobe -v error -select_streams v -read_intervals '%+#1' -of default=nw=1 \
+    -show_entries stream=width,height:stream_side_data=rotation:frame_side_data=rotation "file:$name" 2>/dev/null |
+    awk -F= -v type="$(lower_ext "$1")" '
+      $1 == "width" && !n++ { w = $2 + 0 } $1 == "height" && !h { h = $2 + 0 } $1 == "rotation" { turned = 1; r = $2 % 180 }
+      END { if (type == "heic" && n > 1) w = 0; if (r) print h + 0, w + 0, 1; else print w + 0, h + 0, turned + 0 }')
   case "$size" in
-  0* | *' 0')
+  '' | 0* | *' 0 '?)
     if magick_reads "$1"; then size=$(magick_any "$name" -format '%w %h' info:)
     else case "$(lower_ext "$1")" in webp | heic | avif) need magick ImageMagick ;; esac; fi
     ;;
   esac
-  echo "${size:-0 0}"
+  echo "${size:-0 0 0}"
 }
 picture() {
   if [ "$(lower_ext "$1")" = svg ]; then
@@ -69,14 +73,13 @@ picture() {
   [ -z "$edge" ] || set -- "$@" -vf "scale=$edge:$edge:force_original_aspect_ratio=decrease"
   original=$1
   shift
-  # Not turned by what the camera noted, so that it has the size from picture_size.
-  ffmpeg -v error -nostdin -y -noautorotate -i "file:$name" "$@" -c:v png -f image2 -update 1 "file:$to" 2>/dev/null || rm -f "$to"
+  ffmpeg -v error -nostdin -y -i "file:$name" "$@" -c:v png -f image2 -update 1 "file:$to" 2>/dev/null || rm -f "$to"
   [ -s "$to" ] || { magick_reads "$original" && magick_any "$name" ${edge:+-resize "${edge}x$edge"} "png:$to"; }
 }
 bitmap() {
   need ffmpeg ffmpeg
   plain "$1"
-  ffmpeg -v error -nostdin -y -noautorotate -i "file:$name" -frames:v 1 -vf "scale=$3:$4:flags=area" -pix_fmt bgr24 -c:v bmp -f image2 -update 1 "file:$2" 2>/dev/null
+  ffmpeg -v error -nostdin -y -i "file:$name" -frames:v 1 -vf "scale=$3:$4:flags=area" -pix_fmt bgr24 -c:v bmp -f image2 -update 1 "file:$2" 2>/dev/null
   [ -s "$2" ] || { magick_reads "$1" && magick_any "$name" -resize "$3x$4!" -background white -alpha remove -alpha off -type TrueColor "bmp3:$2"; }
 }
 
@@ -123,7 +126,10 @@ look() {
   *) return 1 ;;
   esac
 }
-video_seconds() { sound_seconds "$1"; }
+video_facts() {
+  ffprobe -v error -select_streams v:0 -show_entries format=duration:stream=width,height -of default=nw=1 "file:$1" 2>/dev/null |
+    awk -F= '{ v[$1] = $2 } END { if (v["duration"] + 0) print v["duration"], v["width"] + 0, v["height"] + 0 }'
+}
 page() {
   need pdftoppm poppler-utils
   pages=$(pdfinfo "$1" 2>/dev/null | awk '/^Pages:/{print $2}')

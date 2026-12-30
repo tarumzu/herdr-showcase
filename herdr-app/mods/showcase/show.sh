@@ -13,7 +13,8 @@ case "$(uname -s)" in Darwin) . "$here/platform/macos/tools.sh" ;; *) . "$here/p
 files=
 for file; do
   [ -f "$file" ] || { echo "no such file: $file" >&2; exit 1; }
-  files="$files$(cd "$(dirname "$file")" && pwd)/$(basename "$file")
+  dir=$(cd "$(dirname "$file")" && pwd -P) # as in the list, or it is there twice
+  files="$files${dir%/}/$(basename "$file")
 "
 done
 

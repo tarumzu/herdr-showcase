@@ -79,11 +79,11 @@ One mod, `mods/showcase/`. No layout and no shipped mods.
   beside, which gets the keyboard back), `overlay` (set by Herdr in a dialog).
 - Its commands: `showcase.next`, `.prev`, `.play`, `.focus`, `.open:<path>`, and `.wake`, which does
   nothing and tells `show.sh` whether a copy is on screen.
-- `media.sh`: everything that touches files, with `find`, `od`, `awk`, `iconv` and `git`. The rest
+- `media.sh`: everything that touches files, with `find`, `od`, `awk` and `iconv`. The rest
   differs between systems and is in `platform/<system>/tools.sh`, the same functions in each.
 - `platform/macos`: only tools that ship with macOS: `sips`, `qlmanage`, `avmediainfo`, `afinfo`,
-  `afconvert`, `lockf`, `osascript`. `player.js` (`AVAudioPlayer`) and `page.js` (`PDFKit`) are
-  JavaScript for Automation, run by `osascript`.
+  `afconvert`, `lockf`, `osascript`. `player.js` (`AVAudioPlayer`), `page.js` (`PDFKit`) and
+  `picture.js` (`ImageIO`) are JavaScript for Automation, run by `osascript`.
 - `platform/linux`: `ffmpeg`, `ffprobe`, `ffplay` (in `player.sh`), `pdftoppm`, `pdfinfo`,
   `rsvg-convert`, `jq`, `flock`, `xdg-open`, and `soffice` and ImageMagick if they are there. A missing
   one ends the script with `needs: <name>` among the errors, which the view turns into a message.
@@ -116,9 +116,17 @@ One mod, `mods/showcase/`. No layout and no shipped mods.
   which is lost when another file replaces it: focus the view again, if its pane is the focused one.
 - Start `watchFolder` before the scan, or a file made in between is missed. Never walk a home folder
   or a whole disk: scan only its top level every 5 seconds, without watching.
+- When a folder is moved in or out, only its own path is reported, not the files in it.
+- Find the git root by walking up to `.git`. On a Mac without Apple's developer tools, `git` asks to
+  install them.
+- Photos taken upright are often stored lying down with a note to turn them, which `image()` and
+  terminals may not heed. Turn the pixels, and give the turned size.
+- macOS puts `._name.png` beside `name.png` on drives that aren't its own format, and Office puts
+  `~$name.docx` beside an open document. Leave both out.
 - Leave source code out of the list. Every edit would be the newest file.
 - `qlmanage -t` never ends for a file it has no picture for, such as a zip or an apk. Stop it after a
-  while: 30 seconds for documents and videos, 3 for types that aren't listed.
+  while: 30 seconds for documents and videos, 8 for thumbnails, 3 for types that aren't listed. Look at
+  the first bytes before, as a damaged video or document takes just as long.
 - Android builds fill `build/intermediates` with pictures and half-made packages. Skip it.
 - `sips` draws only the first page of a PDF. CSV files from Excel in Japan are often Shift_JIS.
 - White pages vanish on a light theme without the border.

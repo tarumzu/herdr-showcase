@@ -2,11 +2,11 @@
 //   node showcase.js open            opens the pane beside the focused one, or goes to it
 //   node showcase.js view [folder]   what runs in that pane
 import { execFile, spawnSync } from "node:child_process";
-import { mkdirSync, readFileSync, watch, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, watch, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { HTML, KINDS, MARKDOWN, OGG, WORDS, clamp, drawnAs, kindOf, missingFrom } from "../herdr-app/mods/showcase/common.js";
+import { HTML, KINDS, MARKDOWN, OGG, SKIPPED, WORDS, clamp, drawnAs, kindOf, missingFrom } from "../herdr-app/mods/showcase/common.js";
 import { FILTERS, blocks, bold, dim, frame, kitty, read, rekitty, unkitty, wrap } from "./draw.js";
 
 const MEDIA = join(dirname(fileURLToPath(import.meta.url)), "../herdr-app/mods/showcase/media.sh");
@@ -109,6 +109,11 @@ async function view(folder) {
 
   // ---- files
 
+  function fail(error) {
+    Object.assign(v, { status: "error", all: [], error: String(error?.stderr || error?.message || error).trim() });
+    settle();
+  }
+
   async function scan() {
     if (scanning) { again = true; return; }
     scanning = true;
@@ -125,10 +130,18 @@ async function view(folder) {
         v.status = "ready";
         settle();
       } while (again);
-    } catch { v.status = "error"; v.all = []; settle(); } finally {
+    } catch (error) { fail(error); } finally {
       scanning = false;
       restUntil = Date.now() + 3 * (Date.now() - start); // a big project isn't searched all the time
     }
+  }
+
+  /** Of a folder that is moved in or out only its own name is reported, not the files in it. */
+  function matters(root, name) {
+    const path = join(root, name);
+    if (SKIPPED.test(path)) return false;
+    if (kindOf(name) || v.all.some(i => i.path.startsWith(`${path}/`))) return true;
+    try { return statSync(path).isDirectory(); } catch { return false; }
   }
 
   async function moveTo(dir) {
@@ -144,7 +157,7 @@ async function view(folder) {
     if (mode === "deep" && mac) try {
       let due = null;
       watcher = watch(root, { recursive: true }, (_event, name) => {
-        if (due || (name && (!kindOf(name) || /(^|\/)(node_modules|\.git)\//.test(name)))) return;
+        if (due || (name && !matters(root, name))) return;
         due = setTimeout(() => { due = null; scan(); }, 300);
       });
       watcher.on("error", () => { watcher?.close(); watcher = null; });
@@ -186,7 +199,7 @@ async function view(folder) {
 
   async function load(item, key) {
     const out = join(CACHE, key);
-    const look = async limit => { const [w, h, duration] = (await media("look", item.path, `${out}.png`, 1600, limit ?? 30)).trim().split(" ").map(Number); return { file: `${out}.png`, w, h, duration }; };
+    const look = async limit => { const [w, h, duration, ownW, ownH] = (await media("look", item.path, `${out}.png`, 1600, limit ?? 30)).trim().split(" ").map(Number); return { file: `${out}.png`, w, h, duration, own: ownW ? [ownW, ownH] : null }; };
     if (item.kind === "image") {
       if (/\.svg$/i.test(item.path)) return look();
       const [, file, w, h] = (await media("full", item.path, out)).trim().match(/^(.*) (\d+) (\d+)$/);
@@ -336,7 +349,7 @@ async function view(folder) {
 
   const context = (() => { try { return JSON.parse(process.env.HERDR_PLUGIN_CONTEXT_JSON); } catch { return {}; } })();
   source = context.focused_pane_id ?? null;
-  await moveTo(folder ?? context.focused_pane_cwd ?? process.cwd()).catch(() => { v.status = "error"; draw(); });
+  await moveTo(folder ?? context.focused_pane_cwd ?? process.cwd()).catch(fail);
   if (TAB && !folder) setInterval(() => { whereabouts().catch(() => null); }, 2000);
   setInterval(() => { if (!watcher && v.root && !scanning && Date.now() > restUntil) scan(); }, mac ? 5000 : 2000);
   setInterval(() => { draw(); }, 30000); // the ages

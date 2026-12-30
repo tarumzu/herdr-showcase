@@ -6,7 +6,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, TextView } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, nextCommand, notify, panes, props, run, settings, spaces, theme, watchFolder, window } from "herdr";
-import { APP, HTML, KINDS, MARKDOWN, OGG, WORDS, baseName, bytes, clamp, clock, drawnAs, kindOf, missingFrom, since, stamp } from "./common.js";
+import { APP, HTML, KINDS, MARKDOWN, OGG, SKIPPED, WORDS, baseName, bytes, clamp, clock, drawnAs, kindOf, missingFrom, since, stamp } from "./common.js";
 
 const CACHE = "data/showcase/cache";
 const OPEN = "data/showcase/open"; // see inboxLoop
@@ -106,29 +106,43 @@ export default class Showcase extends View {
 
   moveTo(where, cx) {
     this.where = where;
-    this.root = null;
-    this.items = [];
-    this.status = where.machine ? "remote" : "loading";
-    this.watch?.cancel();
-    if (where.machine) return;
+    if (where.machine) { this.leave("remote", cx); return; }
     cx.spawn(async cx => {
+      let moved = false;
       try {
         const [root, mode] = (await media("root", where.cwd)).split("\n");
-        if (this.where !== where) return;
+        if (this.where !== where || root === this.root) return; // another folder of the same project
+        this.leave("loading", cx);
         this.root = root;
         this.mode = mode;
+        moved = true;
         await this.scan(cx);
       } catch (error) {
-        if (this.where === where) { this.status = "error"; this.error = String(error?.message ?? error); cx.notify(); }
+        if (this.where !== where) return;
+        this.leave("error", cx, moved ? this.root : null);
+        this.error = String(error?.stderr || error?.message || error).trim();
+        cx.notify();
       }
     });
+  }
+
+  /** The list goes away, and with it what stops a sound. */
+  leave(status, cx, root = null) {
+    this.root = root;
+    this.items = [];
+    this.status = status;
+    this.watch?.cancel();
+    if (!this.current()) this.stop(cx);
   }
 
   // One at a time, or an older result could come in last. What changes meanwhile is looked at right after it.
   async scan(cx) {
     if (this.scanning) { this.scanAgain = true; return this.scanning; }
     const start = Date.now();
-    this.scanning = (async () => { do { this.scanAgain = false; await this.scanOnce(cx); } while (this.scanAgain); })();
+    this.scanning = (async () => { do {
+      this.scanAgain = false;
+      try { await this.scanOnce(cx); } catch (error) { if (!this.scanAgain) throw error; } // it may be of the folder before
+    } while (this.scanAgain); })();
     try { await this.scanning; } finally {
       this.scanning = null;
       this.restUntil = Date.now() + 3 * (Date.now() - start); // a big project isn't searched all the time
@@ -164,7 +178,8 @@ export default class Showcase extends View {
   // Shows what should be shown now. Never takes a sound away while it plays.
   settle(cx) {
     const now = this.current(), top = this.latest();
-    if (top && !this.sound.playing && (!now || !this.passes(now) || (this.follow && now.path !== top.path))) this.select(top, cx, false);
+    if (!now && !top) this.stop(cx); // its file is gone, and there is nothing else
+    if (top && (!now || (!this.sound.playing && (!this.passes(now) || (this.follow && now.path !== top.path))))) this.select(top, cx, false);
     else if (now && this.shown?.key !== keyOf(now)) this.show(now, cx); // rewritten on disk
   }
 
@@ -186,13 +201,21 @@ export default class Showcase extends View {
             await this.scan(cx);
           }
           const paths = await watch;
-          due = this.root === root && paths.some(p => p === root || (kindOf(p) && !p.startsWith(cache)));
+          due = this.root === root && await this.matters(root, paths.filter(p => !p.startsWith(cache)));
         } catch {
           await cx.sleep(5000);
           await this.scan(cx).catch(() => null);
         }
       }
     });
+  }
+
+  // Of a folder that is moved in or out only its own path is reported, not the files in it.
+  async matters(root, paths) {
+    if (paths.some(p => p === root || (kindOf(p) && !SKIPPED.test(p)))) return true;
+    const rest = paths.filter(p => !kindOf(p) && !SKIPPED.test(p));
+    if (rest.some(p => this.items.some(i => i.path.startsWith(`${p}/`)))) return true;
+    return rest.length > 0 && media("folder", ...rest.slice(0, 100)).then(() => true, () => false);
   }
 
   // The other end of show.sh, for agents: it writes the files to show to data/showcase/open/<tab>.
@@ -238,11 +261,13 @@ export default class Showcase extends View {
       try {
         do {
           this.drawAgain = false;
-          for (const item of this.all()) {
+          // Pictures first: the others take longer. One that takes too long doesn't hold up the rest.
+          const limit = window()?.platform === "linux" ? 20 : 8; // LibreOffice is slow to start
+          for (const item of this.all().sort((a, b) => (a.kind !== "image") - (b.kind !== "image"))) {
             const key = keyOf(item);
             if (item.kind === "sound" || item.kind === "other" || (item.kind === "doc" && drawnAs(item.path) === "text") || this.thumbs[key] !== undefined) continue;
             const file = `${CACHE}/${key}.thumb.png`;
-            this.thumbs[key] = await media(item.kind === "image" ? "thumb" : "look", item.path, `${appHome()}/${file}`, 160).then(() => file, () => false);
+            this.thumbs[key] = await media(item.kind === "image" ? "thumb" : "look", item.path, `${appHome()}/${file}`, 160, limit).then(() => file, () => false);
             cx.notify();
           }
         } while (this.drawAgain);
@@ -253,10 +278,10 @@ export default class Showcase extends View {
   // Opens one file from anywhere: a clicked link, a drop, `herdr-app do showcase.open:<path>`.
   async open(path, cx) {
     if (path.startsWith("~/")) path = `${home()}${path.slice(1)}`;
-    const [found] = files(await media("facts", path).catch(() => ""));
+    const [found] = files(await media("locate", path).catch(() => ""));
     if (!found) { notify({ title: "Showcase", body: words.missing(path), level: "error" }); return; }
     const item = { ...found, kind: found.kind ?? "other" };
-    this.extra = [item, ...this.extra.filter(e => e.path !== path)].slice(0, 20);
+    this.extra = [item, ...this.extra.filter(e => e.path !== item.path)].slice(0, 20);
     this.filter = "all";
     this.select(item, cx);
     this.reveal();
@@ -327,8 +352,8 @@ export default class Showcase extends View {
       return { play: copy ?? item.path, duration: Number(seconds), peaks: peaks.trim().split(" ").filter(Boolean).map(Number) };
     }
     const look = async limit => {
-      const [w, h, seconds] = (await media("look", item.path, `${appHome()}/${out}.png`, 1600, limit ?? 30)).trim().split(" ").map(Number);
-      return { file: `${out}.png`, w, h, duration: seconds };
+      const [w, h, seconds, ownW, ownH] = (await media("look", item.path, `${appHome()}/${out}.png`, 1600, limit ?? 30)).trim().split(" ").map(Number);
+      return { file: `${out}.png`, w, h, duration: seconds, own: ownW ? [ownW, ownH] : null };
     };
     if (item.kind === "video") return look();
     if (item.kind === "other" && kindOf(item.path)) return {}; // see card()
@@ -562,7 +587,7 @@ export default class Showcase extends View {
 
   details(item, narrow, t) {
     const shown = this.shown, carded = item.kind === "other" && shown?.status === "ready" && !shown.file && shown.text === undefined;
-    const size = shown?.w && (item.kind === "image" || item.kind === "video") ? `${shown.w}×${shown.h}` : null;
+    const size = shown?.w && (item.kind === "image" || item.kind === "video") ? (shown.own ?? [shown.w, shown.h]).join("×") : null;
     const facts = [size, shown?.firstOnly ? words.firstOnly : null, shown?.duration ? clock(shown.duration) : null, bytes(item.size), ago(item.mtime)];
     return h_flex().h(DETAILS).flex_none().px(12).gap(4).items_center().border_t(1).border_color(t.border)
       .child(v_flex().flex_1().min_w(0)

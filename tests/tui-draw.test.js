@@ -56,6 +56,9 @@ test("nothing in a file or its name reaches the terminal as a command", () => {
 
 test("text is measured and wrapped by cells", () => {
   assert.equal(width("日本 ab"), 7);
+  for (const [text, cells] of [["✅", 2], ["⭐⚡❌", 6], ["🟢", 2], ["❤️", 2], ["❤", 1], ["1️⃣", 2], ["🇯🇵", 2], ["é", 1], ["─▀⏸", 3]]) assert.equal(width(text), cells, text);
+  assert.ok(wrap("✅❤️".repeat(50), 41).every(l => width(l) <= 41 && !l.startsWith("\ufe0f")));
+  assert.equal(cut("✅✅✅", 5), "✅✅…");
   assert.equal(cut("日本語", 5), "日本…");
   assert.equal(cut("abc", 3), "abc");
   assert.deepEqual(wrap("日本語です\n\nhello big world", 9), ["日本語で", "す", "", "hello big", "world"]);

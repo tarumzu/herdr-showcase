@@ -1,7 +1,7 @@
 // media.sh with the tools of the system the tests run on: macOS, or Linux with what README.md lists.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, utimesSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { MOD, folder, pdf, png, read, sh, size, until, wav, write } from "./helpers.js";
@@ -89,7 +89,7 @@ test("look gives up on a file that never finishes", () => {
   const dir = folder(), pid = join(dir, "pid"), out = join(dir, "out.png");
   write(join(dir, "bin", mac ? "qlmanage" : "soffice"), `#!/bin/sh\necho $$ > '${pid}'\nexec sleep 30\n`, 0o755);
   const start = Date.now();
-  const r = sh(join(MOD, "media.sh"), ["look", write(join(dir, "a.docx"), "x"), out, "100", "1"], { env: { PATH: `${join(dir, "bin")}:/usr/bin:/bin:/usr/sbin:/sbin` } });
+  const r = sh(join(MOD, "media.sh"), ["look", write(join(dir, "a.docx"), "PK\x03\x04"), out, "100", "1"], { env: { PATH: `${join(dir, "bin")}:/usr/bin:/bin:/usr/sbin:/sbin` } });
   assert.notEqual(r.code, 0);
   assert.match(r.err, /can't draw this/);
   assert.ok(Date.now() - start < 8000);
@@ -108,8 +108,8 @@ test("look draws a web page on macOS, and leaves it to be read as text elsewhere
 test("look draws a video, and says how long it is", { skip: mac }, () => {
   const dir = folder(), src = join(dir, "a.mp4"), out = join(dir, "out/v.png");
   execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x200:duration=3", src]);
-  assert.match(good("look", src, out, 1600), /^320 200 3\.0*\n$/);
-  assert.match(good("look", src, join(dir, "out/small.png"), 160), /^160 100 3/);
+  assert.match(good("look", src, out, 1600), /^320 200 3\.0* 320 200\n$/);
+  assert.match(good("look", src, join(dir, "out/small.png"), 160), /^160 100 3\S* 320 200\n$/);
 });
 
 test("look draws an svg", () => {
@@ -184,14 +184,102 @@ test("look draws the first page of a PDF, for the list", () => {
   assert.ok(Math.max(...size(out)) <= 320 && size(out)[0] > size(out)[1], size(out).join("x"));
 });
 
-test("a photo that was taken upright keeps one size all the way", { skip: mac }, () => {
-  const dir = folder(), flat = join(dir, "flat.jpg");
-  execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc=size=400x300", "-frames:v", "1", "-update", "1", flat]);
-  const exif = Buffer.from("ffe1002245786966000049492a0008000000010012010300010000000600000000000000", "hex"); // turned by 90 degrees
-  const jpeg = readFileSync(flat), src = write(join(dir, "up.jpg"), Buffer.concat([jpeg.subarray(0, 2), exif, jpeg.subarray(2)]));
-  assert.equal(good("full", src, join(dir, "out/f")), "f.jpg 400 300\n");
+/** A lying JPEG with the camera's note that it was taken upright. */
+function upright(path) {
+  const flat = path.replace(/\.jpg$/, ".flat.jpg"), src = write(path.replace(/\.jpg$/, ".png"), png(400, 300));
+  if (mac) execFileSync("sips", ["-s", "format", "jpeg", src, "--out", flat], { stdio: "ignore" });
+  else execFileSync("ffmpeg", ["-v", "error", "-i", src, "-update", "1", flat]);
+  const exif = Buffer.from("ffe1002245786966000049492a0008000000010012010300010000000600000000000000", "hex"), jpeg = readFileSync(flat);
+  return write(path, Buffer.concat([jpeg.subarray(0, 2), exif, jpeg.subarray(2)]));
+}
+test("a photo that was taken upright is shown upright", () => {
+  const dir = folder(), src = upright(join(dir, "up.jpg"));
+  assert.equal(good("full", src, join(dir, "out/f")), "f.png 300 400\n");
+  assert.deepEqual(size(join(dir, "out/f.png")), [300, 400]);
   good("thumb", src, join(dir, "out/t.png"), 200);
-  assert.deepEqual(size(join(dir, "out/t.png")), [200, 150]);
+  assert.deepEqual(size(join(dir, "out/t.png")), [150, 200]);
+});
+
+test("a read-only picture can be shown again", () => {
+  const dir = folder();
+  for (const [name, content] of [["a.png", png(3, 2)], ["b.svg", "<svg/>"]]) {
+    const src = write(join(dir, name), content, 0o444);
+    assert.equal(good("full", src, join(dir, "out")), good("full", src, join(dir, "out")));
+  }
+});
+
+test("scan leaves out what macOS and Office put beside a file", () => {
+  const dir = folder();
+  for (const name of ["a.png", "._a.png", "__MACOSX/b.png", "a.docx", "~$a.docx"]) write(join(dir, name), "abc");
+  assert.deepEqual(good("scan", dir, "deep", join(dir, "none"), "png", "docx").split("\n").filter(Boolean).map(l => l.split("\t")[2]).sort(), ["a.docx", "a.png"].map(f => join(dir, f)));
+});
+
+test("scan says so if it may not look", { skip: process.getuid() === 0 }, () => {
+  const dir = folder(), shut = join(dir, "shut");
+  write(join(shut, "a.png"), "abc");
+  chmodSync(shut, 0o311);
+  const r = media("scan", shut, "deep", join(dir, "none"), "png");
+  chmodSync(shut, 0o755);
+  assert.equal(r.code, 1);
+  assert.match(r.err, /shut.*denied/i);
+});
+
+test("the project's folder is found without git", () => {
+  const dir = folder(), bin = join(dir, "bin"), PATH = `${bin}:/usr/bin:/bin:/usr/sbin:/sbin`;
+  write(join(bin, "git"), `#!/bin/sh\necho asked > '${join(dir, "asked")}'\nexit 1\n`, 0o755);
+  write(join(dir, "repo/.git/HEAD"), "x"); write(join(dir, "tree/.git"), "gitdir: x"); // as in a worktree
+  for (const repo of ["repo", "tree"]) {
+    write(join(dir, repo, "src/in/a.txt"), "x");
+    assert.equal(sh(join(MOD, "media.sh"), ["root", join(dir, repo, "src/in")], { env: { PATH } }).out, `${join(dir, repo)}\ndeep\n`);
+  }
+  assert.ok(!existsSync(join(dir, "asked")));
+});
+
+test("Homebrew's stat in PATH doesn't matter", { skip: !mac }, () => {
+  const dir = folder(), src = write(join(dir, "a.png"), "abc");
+  write(join(dir, "bin/stat"), "#!/bin/sh\nexit 1\n", 0o755);
+  assert.match(sh(join(MOD, "media.sh"), ["facts", src], { env: { PATH: `${join(dir, "bin")}:/usr/bin:/bin` } }).out, /\t3\t/);
+});
+
+test("a link has the time and size of its file, and a folder its real path", () => {
+  const dir = folder(), file = write(join(dir, "real/a.png"), "abcde"), link = join(dir, "real/latest.png");
+  aged(file, 60);
+  symlinkSync("a.png", link);
+  symlinkSync("real", join(dir, "way"));
+  const [mtime, bytes] = good("facts", link).split("\t");
+  assert.deepEqual([Number(mtime), bytes], [Math.floor(statSync(file).mtimeMs / 1000), "5"]);
+  assert.equal(good("locate", join(dir, "way/latest.png")).trim().split("\t")[2], link);
+  assert.equal(good("locate", join(dir, "none/a.png")), "");
+});
+
+test("folder tells a folder from a file", () => {
+  const dir = folder(), file = write(join(dir, "sub/a.o"), "x");
+  good("folder", file, join(dir, "sub"));
+  bad("folder", file, join(dir, "gone"));
+});
+
+test("a damaged video or document doesn't take long", { skip: !mac }, () => {
+  const dir = folder(), start = Date.now();
+  for (const name of ["a.mp4", "a.webm", "a.docx", "a.rtf"]) bad("look", write(join(dir, name), "x".repeat(5000)), join(dir, `out/${name}.png`), 160);
+  assert.ok(Date.now() - start < 6000);
+});
+
+test("both channels are in a sound's outline", () => {
+  const dir = folder(), n = 8000, sound = wav(2), src = Buffer.concat([sound.subarray(0, 44), Buffer.alloc(n * 4)]);
+  src.writeUInt16LE(2, 22); src.writeUInt32LE(8000 * 4, 28); src.writeUInt16LE(4, 32);
+  for (let i = 0; i < n; i++) src.writeInt16LE(Math.round(20000 * Math.sin(i / 3)), 44 + i * 4 + 2); // on the right only
+  const peaks = good("wave", write(join(dir, "right.wav"), src), 10).split("\n")[1].trim().split(" ").map(Number);
+  assert.ok(peaks.every(p => p > 80), peaks.join(" "));
+});
+
+test("long texts are cut between characters, in any encoding", () => {
+  const dir = folder(), text = (name, content) => good("text", write(join(dir, name), content));
+  const line = text("line.txt", "あ".repeat(50000));
+  assert.match(line, /^cut\nあ+$/);
+  assert.ok(line.length > 20000);
+  assert.match(text("wide.csv", Buffer.from("\ufeff" + "日本,1\r\n".repeat(20000), "utf16le")), /^cut\n(日本,1\r\n)+$/);
+  assert.match(text("pair.txt", Buffer.from("\ufeffa" + "😀".repeat(30000), "utf16le")), /^cut\na(😀)+$/u);
+  assert.match(text("sjis.csv", Buffer.concat([Buffer.from("a"), ...Array(50000).fill(Buffer.from([0x93, 0xfa]))])), /^cut\na日+$/);
 });
 
 test("a FLAC from a pipe has a length", { skip: mac }, () => {
