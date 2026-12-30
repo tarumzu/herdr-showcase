@@ -13,9 +13,9 @@ and a plugin for Herdr's TUI.
 - **Sounds:** mp3, wav, m4a, aac, aiff, flac, caf, ogg, opus, with a waveform to click through.
 - **Videos:** mp4, mov, m4v, webm, as a still. Click to play in your default app.
 - **Documents:** PDF page by page; Markdown, text, CSV and TSV as text you can select; a picture of
-  the page for HTML, and of the start of Word, Excel, PowerPoint and RTF files.
+  the page for HTML (its source on Linux), and of the start of Word, Excel, PowerPoint and RTF files.
 - **Packages:** apk, aab, ipa, zip and dmg, with the size, the time, and buttons for the path and
-  Finder. What is inside isn't shown.
+  the folder. What is inside isn't shown.
 
 | Sound | Video | PDF |
 |---|---|---|
@@ -24,14 +24,35 @@ and a plugin for Herdr's TUI.
 It moves to new files as they appear, but never cuts off a sound that is playing. Source code and
 settings files aren't listed, because every edit would come up as the newest file.
 
-The interface is in Japanese if that is the first of your preferred languages in macOS, and in English
-otherwise.
+The interface is in Japanese if that is the first of your preferred languages in macOS, or the language
+of your locale on Linux, and in English otherwise.
+
+## What it needs
+
+**macOS:** nothing else for the desktop app. The TUI version needs Node.js 20 or newer.
+
+**Linux:** a few programs that do what macOS has built in. On Debian and Ubuntu:
+
+```sh
+sudo apt install ffmpeg jq poppler-utils librsvg2-bin
+```
+
+| Program | For |
+|---|---|
+| `ffmpeg` | Pictures, sounds and videos |
+| `poppler-utils` | PDF |
+| `librsvg2-bin` | Thumbnails of SVG files |
+| `jq` | Files that agents open or look at |
+| LibreOffice, if you want it | Word, Excel, PowerPoint and RTF |
+| ImageMagick, if you want it | Pictures that `ffmpeg` can't read, such as some HEIC and moving WebP files |
+| `wl-clipboard` or `xclip`, if you want it | Copying a path in the TUI version |
+
+Without one of them the rest still works, and the preview says what is missing. The TUI version needs
+Node.js 20 or newer here too.
 
 ## In the desktop app
 
 ### Install
-
-Showcase needs macOS. It was made and tested with Herdr 0.1.21 on macOS 27.3.
 
 ```sh
 git clone https://github.com/tarumzu/herdr-showcase.git
@@ -46,7 +67,7 @@ and undo what you did under [Set up your agents](#set-up-your-agents).
 
 ### Use
 
-Press `Cmd+Shift+P`, type `showcase`, and choose one:
+Press `Cmd+Shift+P`, or `Ctrl+Shift+P` on Linux, type `showcase`, and choose one:
 
 - **Showcase: Open beside** opens it beside the terminal, to stay there.
 - **Showcase: Open in a dialog** opens it over the window. `Esc` closes it.
@@ -59,13 +80,13 @@ While **Latest** is on, the preview moves to each new file. Choosing a file your
 | `Space` | Play or pause a sound, open a video, or switch a picture between fitted and actual size |
 | `←` `→` | Back or forward 5 seconds in a sound, or one page in a PDF |
 
-You can drop a file from Finder on Showcase to see it, and drag one from the list into a terminal.
+You can drop a file on Showcase to see it, and drag one from the list into a terminal.
 
 ## In the TUI
 
 ![Herdr's TUI with Showcase beside a terminal: a picture, its size and age, and the list of files](screenshots/tui.png)
 
-This needs macOS too, Herdr 0.9.5 or newer, and Node.js 20 or newer.
+This needs Herdr 0.9.5 or newer, and Node.js 20 or newer.
 
 ```sh
 herdr plugin install tarumzu/herdr-showcase
@@ -90,7 +111,7 @@ move to it, to use these:
 | `Space` | Play or pause a sound, or open a video |
 | `←` `→` | Back or forward 5 seconds in a sound, or one page in a PDF |
 | `PgUp` `PgDn` | Scroll a text |
-| `o` `r` `c` | Open the file, show it in Finder, or copy its path |
+| `o` `r` `c` | Open the file, show it in its folder, or copy its path |
 | `f` `l` | Show one kind of file, or turn **Latest** on or off |
 | `b` | Draw pictures with blocks, for a terminal that leaves them empty |
 | `q` | Close |
@@ -108,10 +129,10 @@ To remove it, run `herdr plugin uninstall tarumzu.showcase`, and take the key ou
 *For the desktop app.* Files that an agent saves in the project need no setup. These two steps are for the rest: files that
 an agent opens, and pictures that it looks at. Showcase opens by itself for both.
 
-### 1. When an agent runs `open`
+### 1. When an agent runs `open` or `xdg-open`
 
-Do this once, for every agent. It adds a line to `~/.zshrc` and `~/.zprofile`; with bash, use
-`~/.bashrc` and `~/.bash_profile`. Then start your agents in a new terminal.
+Do this once, for every agent. Then start your agents in a new terminal. On macOS it adds a line to
+`~/.zshrc` and `~/.zprofile`; with bash, use `~/.bashrc` and `~/.bash_profile`.
 
 ```sh
 for f in ~/.zshrc ~/.zprofile; do
@@ -119,10 +140,18 @@ for f in ~/.zshrc ~/.zprofile; do
 done
 ```
 
-What you type yourself still goes to the real `open`, and so do links, folders, web pages, zip and
-dmg files, and calls with options such as `open -a`.
+On Linux this is about `xdg-open`, and the folder is `bin/linux`:
 
-**Codex** also needs your permission: its sandbox blocks `open`, so allow it when Codex asks.
+```sh
+for f in ~/.bashrc ~/.profile; do # with zsh, ~/.zshrc and ~/.zprofile
+  echo '[ -n "$HC_TERMINAL_ID" ] && PATH="$HOME/.config/herdr-app/mods/showcase/bin/linux:$PATH"' >> $f
+done
+```
+
+What you type yourself still goes to the real `open` or `xdg-open`, and so do links, folders, web pages,
+zip and dmg files, and calls with options such as `open -a`.
+
+**Codex** also needs your permission: its sandbox blocks this, so allow it when Codex asks.
 
 ### 2. When an agent looks at a picture
 
@@ -245,23 +274,24 @@ To show me a file, run `sh ~/.config/herdr-app/mods/showcase/show.sh <file>...`
 
 </details>
 
-This includes the screenshots that agents take to check their own work. It needs `/usr/bin/jq`, which
-recent versions of macOS include.
+This includes the screenshots that agents take to check their own work. It needs `jq`, which recent
+versions of macOS include.
 
-Both steps were tried with Claude Code, Codex 0.180 and OpenCode 1.15. The parts for Gemini CLI,
+Both steps were tried on macOS with Claude Code, Codex 0.180 and OpenCode 1.15. The parts for Gemini CLI,
 Cursor and Copilot CLI follow their documentation but haven't been tried yet.
 
 ## What it touches
 
 Showcase doesn't use the network. It runs programs that come with macOS (such as `sips`, `qlmanage`,
-`afconvert` and `osascript`), `git` to find the project's folder, and `herdr-app` or `herdr`. It reads
+`afconvert` and `osascript`) or the ones for Linux [listed above](#what-it-needs), `git` to find the project's folder, and `herdr-app` or `herdr`. It reads
 the files it lists, plus any you or an agent open in it, and keeps copies for display in
 `~/.config/herdr-app/data/showcase`, or for the TUI in
 `~/.local/state/herdr/plugins/tarumzu.showcase`. Copies older than two days are deleted the next time it opens.
 
 ## Limits
 
-- Folders on another machine aren't supported.
+- Folders on another machine aren't supported, and neither is Windows.
+- On Linux, HTML is shown as its source, and new files in folders that Git ignores take up to 5 seconds.
 - It lists the newest 30 files of each kind, up to eight folders deep, and skips folders such as
   `node_modules`. In a home folder or at the top of a disk it only looks at the folder itself.
 - Text is shown up to 64 KB.

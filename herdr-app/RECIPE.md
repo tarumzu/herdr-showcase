@@ -23,10 +23,10 @@ One column, all colors from `theme()`, 13px text. From top to bottom:
    - *PDF:* one page on white with a 1px border. With more than one page, a 32px row below it with
      ‹, `2 / 5` and ›.
    - *Markdown:* rendered. *Text, CSV, TSV:* a code block. Both can be selected and scrolled.
-   - *HTML, Word, Excel, PowerPoint, RTF:* Quick Look's picture of it, on white.
+   - *HTML, Word, Excel, PowerPoint, RTF:* a picture of it, on white. HTML on Linux: its source.
    - *apk, aab, ipa, zip, dmg (Other):* a 44px box icon, the name, the size with the date and time,
-     and bordered Copy path and Finder buttons. Any other file that is dropped or given by an agent is
-     shown as text, else as Quick Look's picture, else like this.
+     and bordered Copy path and Finder (on Linux, Folder) buttons. Any other file that is dropped or
+     given by an agent is shown as text, else as Quick Look's picture, else like this.
 3. **Details, 44px**, with a border above. The file name over an 11px line in `dim`: pixel size for
    pictures and videos, "start only" for Office and RTF files, length, file size, age. On the right
    Copy path, Finder and Open; not the first two if the preview has them, and not Open for apk, aab
@@ -39,11 +39,11 @@ Narrower than 340px, the folder name, Copy path and Finder go away. Below 380px 
 move closer together, so that they fit down to about 300px. The filters scroll sideways below that.
 
 All wording exists in English and Japanese. Japanese is used if it is the first of the
-preferred languages in macOS (`defaults read -g AppleLanguages`).
+preferred languages in macOS (`defaults read -g AppleLanguages`), or the locale's on Linux.
 
 With no files it says "Nothing here yet" and what would appear here. There are also
-messages for looking, loading, a folder on another machine, an unreadable folder and a file that
-can't be previewed.
+messages for looking, loading, a folder on another machine, an unreadable folder, a file that can't
+be previewed, and a program that has to be installed first.
 
 ## How it behaves
 
@@ -79,15 +79,21 @@ One mod, `mods/showcase/`. No layout and no shipped mods.
   beside, which gets the keyboard back), `overlay` (set by Herdr in a dialog).
 - Its commands: `showcase.next`, `.prev`, `.play`, `.focus`, `.open:<path>`, and `.wake`, which does
   nothing and tells `show.sh` whether a copy is on screen.
-- `media.sh`: everything that touches files, with tools that ship with macOS: `find`, `stat`,
-  `sips`, `qlmanage`, `avmediainfo`, `afinfo`, `afconvert`, `iconv`, `osascript`. Also `git`.
-- `player.js` (`AVAudioPlayer`) and `page.js` (`PDFKit`): JavaScript for Automation, run by `osascript`.
+- `media.sh`: everything that touches files, with `find`, `od`, `awk`, `iconv` and `git`. The rest
+  differs between systems and is in `platform/<system>/tools.sh`, the same functions in each.
+- `platform/macos`: only tools that ship with macOS: `sips`, `qlmanage`, `avmediainfo`, `afinfo`,
+  `afconvert`, `lockf`, `osascript`. `player.js` (`AVAudioPlayer`) and `page.js` (`PDFKit`) are
+  JavaScript for Automation, run by `osascript`.
+- `platform/linux`: `ffmpeg`, `ffprobe`, `ffplay` (in `player.sh`), `pdftoppm`, `pdfinfo`,
+  `rsvg-convert`, `jq`, `flock`, `xdg-open`, and `soffice` and ImageMagick if they are there. A missing
+  one ends the script with `needs: <name>` among the errors, which the view turns into a message.
 - `link.js`: opens a clicked path in the dialog.
 - `show.sh`: writes the paths to `data/showcase/open/<tab>`, which the view watches. `<tab>.pane`
   beside it holds the pane's id. It calls `herdr-app ls`, `status` and `do` with `pane.split`,
-  `pane.resize`, `pane.focus` and `showcase.wake`. Calls take turns through `lockf`.
+  `pane.resize`, `pane.focus` and `showcase.wake`. Calls take turns through a lock.
 - `bin/open`: comes before `/usr/bin/open` in `PATH`. Passes media, documents, apk, aab and ipa that
-  an agent opens to `show.sh`, and everything else to the real one.
+  an agent opens to `show.sh`, and everything else to the real one. `bin/linux/xdg-open` does this for
+  `xdg-open`, by running it.
 - `on-read.sh`: a hook for after a tool has run, which passes the pictures that agents look at to
   `show.sh`. It takes the JSON of Claude Code (`Read`), Codex (`view_image`), Gemini CLI
   (`read_file`), Cursor (`Read`) and Copilot CLI (`view`), and returns at once without printing.
@@ -126,7 +132,10 @@ One mod, `mods/showcase/`. No layout and no shipped mods.
 - The link rule does nothing in the shipped `main` layout, which has no `link_handlers`. A duplicated
   layout gets the rule.
 - Limits: 30 files of each kind, 8 folders deep, 64 KB of text, 4096px pictures, 1600px pages.
-  Folders on other machines aren't supported. macOS only.
+  Folders on other machines aren't supported. macOS and Linux.
+- On Linux `watchFolder` leaves out folders that Git ignores, where builds go: scan every 5 seconds too.
+- LibreOffice can't share its profile with a copy that is open. Give it one of its own.
+- `ffplay` is killed by its marker file through `player.sh`, since it can't watch one itself.
 
 ## Done when
 
@@ -136,7 +145,7 @@ One mod, `mods/showcase/`. No layout and no shipped mods.
 - A picture saved while a sound plays doesn't interrupt it.
 - `herdr-app do showcase.play` plays the chosen sound and the bars fill up; running it again pauses.
 - An `.ogg` file can be heard.
-- After the pane is closed during a sound, no `player.js` process is left.
+- After the pane is closed during a sound, no player process is left.
 - `show.sh a.png` in a terminal without the pane opens one and the keyboard stays in the terminal.
   Running it again doesn't open a second.
 - A broken picture shows "Couldn't preview this file" and the rest still works.
