@@ -1,0 +1,18 @@
+{
+  // The TUI, the tests and the scripts, which Node.js runs as they are. The app's view is in herdr-app/tsconfig.json.
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["ES2024"],
+    "module": "NodeNext",
+    "types": ["node"],
+    "strict": true,
+    "noUncheckedIndexedAccess": false,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "include": ["herdr-tui", "tests", "scripts", "eslint.config.ts", "herdr-app/src/opencode.ts"]
+}

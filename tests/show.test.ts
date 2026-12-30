@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { rmSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { copy, env, folder, read, sh, write } from "./helpers.js";
+import { copy, env, folder, read, sh, write } from "./helpers.ts";
 
 const HERDR = `#!/bin/sh
 echo "$*" >> "$STATE/log"
@@ -22,10 +22,10 @@ function setup() {
   const script = copy("show.sh", join(home, "mods/showcase/show.sh"));
   copy("platform", join(home, "mods/showcase/platform"));
   write(join(dir, "bin/herdr-app"), HERDR, 0o755); write(join(state, "log"), "");
-  const options = terminal => ({ cwd: dir, env: { PATH: `${join(dir, "bin")}:${env().PATH}`, STATE: state, HC_TERMINAL_ID: terminal ?? "t1" } });
+  const options = (terminal?: string) => ({ cwd: dir, env: { PATH: `${join(dir, "bin")}:${env().PATH}`, STATE: state, HC_TERMINAL_ID: terminal ?? "t1" } });
   for (const name of ["a b.png", "c.mp3"]) write(join(dir, name), "x");
-  return { dir, state, script, options, show: (files, terminal) => sh(script, files, options(terminal)),
-    given: tab => read(join(home, "data/showcase/open", tab)), asked: what => read(join(state, "log")).split("\n").filter(l => l.startsWith(what)) };
+  return { dir, state, script, options, show: (files: string[], terminal?: string) => sh(script, files, options(terminal)),
+    given: (tab: string) => read(join(home, "data/showcase/open", tab)), asked: (what: string) => read(join(state, "log")).split("\n").filter(l => l.startsWith(what)) };
 }
 
 test("opens a pane beside the terminal, once", () => {

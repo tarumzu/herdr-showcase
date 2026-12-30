@@ -3,20 +3,21 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { copy, folder, read, sh, until, write } from "./helpers.js";
+import { type Env, copy, folder, read, sh, until, write } from "./helpers.ts";
 
 function setup() {
   const dir = folder(), script = copy("on-read.sh", join(dir, "mod/on-read.sh")), log = join(dir, "log");
   write(join(dir, "mod/show.sh"), `printf '%s\\n' "$@" >> '${log}'\n`);
   const picture = write(join(dir, "my work/a b.PNG"), "x");
-  const hook = (input, args = [], env = { HC_TERMINAL_ID: "t1" }) => {
+  const hook = (input: unknown, args: string[] = [], env: Env = { HC_TERMINAL_ID: "t1" }) => {
     const r = sh(script, args, { input: typeof input === "string" ? input : JSON.stringify(input), env });
     assert.deepEqual(r, { code: 0, out: "", err: "" }); // agents take what a hook prints as an answer
   };
   return { dir, log, picture, hook, work: join(dir, "my work") };
 }
 
-const shown = {
+type Setup = ReturnType<typeof setup>;
+const shown: Record<string, (s: Setup) => object> = {
   "Claude Code": s => ({ tool_name: "Read", cwd: "/", tool_input: { file_path: s.picture } }),
   "Codex, relative to its folder": s => ({ tool_name: "view_image", cwd: s.work, tool_input: { path: "a b.PNG" } }),
   "Gemini CLI, relative to its folder": s => ({ tool_name: "read_file", cwd: s.dir, tool_input: { file_path: "my work/a b.PNG" } }),
@@ -39,7 +40,7 @@ test("shows a picture given as an argument", async () => {
 
 test("leaves everything else alone", async () => {
   const s = setup(), svg = write(join(s.work, "x.svg"), "x"), code = write(join(s.work, "x.js"), "x");
-  const claude = more => ({ tool_name: "Read", tool_input: { file_path: s.picture }, ...more });
+  const claude = (more?: object) => ({ tool_name: "Read", tool_input: { file_path: s.picture }, ...more });
   s.hook(claude({ agent_id: "a1" })); // a subagent
   s.hook(claude({ tool_name: "Write" }));
   s.hook(claude({ tool_input: { file_path: svg } }));

@@ -4,25 +4,25 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { test as each } from "node:test";
+import { test as each, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { REPO, WRITTEN, aiff, caf, copy, folder, pdf, png, read, size, until, wav, write } from "./helpers.js";
+import { type Env, REPO, WRITTEN, aiff, caf, copy, folder, pdf, png, read, size, until, wav, write } from "./helpers.ts";
 
-const win = process.platform === "win32", test = (name, run) => each(name, { skip: !win }, run);
+const win = process.platform === "win32", test = (name: string, run: (t: TestContext) => void | Promise<void>) => each(name, { skip: !win }, run);
 const home = win ? folder() : "", app = join(home, "herdr app"), bin = join(app, "data/showcase/bin"), exe = join(bin, "showcase.exe");
-const slashes = path => path.replaceAll("\\", "/");
+const slashes = (path: string) => path.replaceAll("\\", "/");
 const build = () => spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", join(app, "mods/showcase/platform/windows/build.ps1"), bin], { encoding: "utf8" });
 if (win) {
   copy("platform", join(app, "mods/showcase/platform"));
   const r = build();
   assert.equal(r.status, 0, r.stderr + r.stdout);
 }
-const media = (args, more) => { const r = spawnSync(exe, args.map(String), { encoding: "utf8", timeout: 60000, input: "", ...more }); return { code: r.status, out: r.stdout, err: r.stderr }; };
-const good = (...args) => { const r = media(args); assert.equal(r.code, 0, r.err); return r.out; };
-const bad = (...args) => { const r = media(args); assert.notEqual(r.code, 0); return r.err; };
-const aged = (path, minutes) => { const t = Date.now() / 1000 - minutes * 60; utimesSync(path, t, t); return path; };
-const sample = name => join(REPO, "tests/samples", name);
-const alive = pid => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const media = (args: (string | number)[], more?: { cwd?: string; env?: NodeJS.ProcessEnv; input?: string }) => { const r = spawnSync(exe, args.map(String), { encoding: "utf8", timeout: 60000, input: "", ...more }); return { code: r.status, out: r.stdout, err: r.stderr }; };
+const good = (...args: (string | number)[]) => { const r = media(args); assert.equal(r.code, 0, r.err); return r.out; };
+const bad = (...args: (string | number)[]) => { const r = media(args); assert.notEqual(r.code, 0); return r.err; };
+const aged = (path: string, minutes: number) => { const t = Date.now() / 1000 - minutes * 60; utimesSync(path, t, t); return path; };
+const sample = (name: string) => join(REPO, "tests/samples", name);
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 
 test("it is made once, and again when the source has changed", () => {
   const made = statSync(exe).mtimeMs, source = join(app, "mods/showcase/platform/windows/showcase.cs"), current = `=${source}`;
@@ -41,7 +41,7 @@ test("root is the repository's folder, and never a whole home folder or disk", (
   const dir = folder(), sub = join(dir, "Repo/src/in");
   mkdirSync(sub, { recursive: true }); mkdirSync(join(dir, "Repo/.git"));
   assert.equal(good("root", sub.toLowerCase()), `${slashes(join(dir, "Repo"))}\ndeep\n`); // as it is on the disk
-  assert.equal(good("root", process.env.USERPROFILE).split("\n")[1], "shallow");
+  assert.equal(good("root", process.env.USERPROFILE!).split("\n")[1], "shallow");
   assert.equal(good("root", "C:\\"), "C:/\nshallow\n");
   bad("root", join(dir, "gone"));
 });
@@ -49,7 +49,7 @@ test("root is the repository's folder, and never a whole home folder or disk", (
 test("scan lists the newest files of each kind", () => {
   const dir = folder();
   for (let i = 0; i < 40; i++) aged(write(join(dir, `p${i}.png`), "abc"), i);
-  for (const [name, age] of [["sub/a.PNG", 5.5], ["sub/s o ü 日本.mp3", 500], ["node_modules/x.png", 0], ["build/intermediates/x.png", 0], ["__MACOSX/b.png", 0], ["skip/x.png", 0], ["._p.png", 0], ["code.js", 0]]) aged(write(join(dir, name), "abc"), age);
+  for (const [name, age] of [["sub/a.PNG", 5.5], ["sub/s o ü 日本.mp3", 500], ["node_modules/x.png", 0], ["build/intermediates/x.png", 0], ["__MACOSX/b.png", 0], ["skip/x.png", 0], ["._p.png", 0], ["code.js", 0]] as const) aged(write(join(dir, name), "abc"), age);
   write(join(dir, "empty.png"), "");
   const lines = good("scan", dir, "deep", join(dir, "skip"), "png,jpg", "mp3,wav").trim().split("\n").map(l => l.split("\t"));
   assert.equal(lines.length, 31);
@@ -135,7 +135,7 @@ test("Office files ask for LibreOffice, or are drawn", () => {
 });
 
 test("text in the encodings that turn up, cut between characters", () => {
-  const dir = folder(), text = content => good("text", write(join(dir, "a.csv"), content));
+  const dir = folder(), text = (content: string | Buffer) => good("text", write(join(dir, "a.csv"), content));
   assert.equal(text("日本,1\r\n"), "all\n日本,1\r\n");
   assert.equal(text(Buffer.from([0x93, 0xfa, 0x96, 0x7b])), "all\n日本");
   assert.equal(text(Buffer.from("\ufeff日本", "utf16le")), "all\n日本");
@@ -150,14 +150,14 @@ test("text in the encodings that turn up, cut between characters", () => {
 });
 
 test("a sound's length and outline", () => {
-  const dir = folder(), bars = src => { const [seconds, peaks] = good("wave", src, 10).split("\n"); return [Number(seconds), peaks.trim().split(" ").map(Number)]; };
+  const dir = folder(), bars = (src: string) => { const [seconds, peaks = ""] = good("wave", src, 10).split("\n"); return [Number(seconds), peaks.trim().split(" ").map(Number)] as const; };
   const [seconds, peaks] = bars(write(join(dir, "a b.wav"), wav(2)));
   assert.equal(seconds, 2);
   assert.ok(peaks.length === 10 && peaks[1] < 3 && peaks[8] > 95, peaks.join(" "));
   const [length, others] = bars(sample("tone.m4a"));
   assert.ok(Math.abs(length - 2) < 0.4 && others[1] < 10 && others[8] > 90, `${length}: ${others}`);
   assert.match(bad("wave", write(join(dir, "bad.mp3"), "x"), 10), /not a readable sound/);
-  for (const [name, content] of [["a.aiff", aiff(wav(2))], ["a.caf", caf(wav(2))]]) { // played from a copy
+  for (const [name, content] of [["a.aiff", aiff(wav(2))], ["a.caf", caf(wav(2))]] as const) { // played from a copy
     const to = join(dir, `out/${name}.wav`);
     assert.equal(good("wave", write(join(dir, name), content), 10, to).split("\n")[0], "2");
     assert.deepEqual(readFileSync(to), wav(2), name);
@@ -167,7 +167,7 @@ test("a sound's length and outline", () => {
 
 test("a player ends with its marker, by its pid, and with all others", async () => {
   const dir = folder(), src = write(join(dir, "quiet.wav"), wav(20)), marker = join(dir, "out/closed");
-  const play = to => { const start = Date.now(), pid = Number(good("play", src, 1, to)); assert.ok(Date.now() - start < 5000, "it doesn't wait for the player"); return pid; };
+  const play = (to: string) => { const start = Date.now(), pid = Number(good("play", src, 1, to)); assert.ok(Date.now() - start < 5000, "it doesn't wait for the player"); return pid; };
   const one = play(marker), two = play(join(dir, "other"));
   await sleep(1500);
   const lives = [one, two].map(alive);
@@ -184,8 +184,8 @@ test("a player ends with its marker, by its pid, and with all others", async () 
   good("play", src, 0, marker); // the view has closed
   assert.ok(await until(() => !readdirSync(join(bin, "players")).length, 5000));
   const other = spawn("powershell.exe", ["-NoProfile", "-Command", "Start-Sleep 20"]);
-  good("stop", other.pid);
-  assert.ok(alive(other.pid));
+  good("stop", other.pid!);
+  assert.ok(alive(other.pid!));
   other.kill();
 });
 
@@ -221,7 +221,7 @@ test("inbox and sweep", () => {
 });
 
 /** The same program at a place without spaces in its path. */
-const copyShort = file => slashes(execFileSync("cmd.exe", ["/d", "/c", `for %I in ("${file.replaceAll("/", "\\")}") do @echo %~sI`], { encoding: "utf8", windowsVerbatimArguments: true }).trim());
+const copyShort = (file: string) => slashes(spawnSync("cmd.exe", ["/d", "/c", `for %I in ("${file.replaceAll("/", "\\")}") do @echo %~sI`], { encoding: "utf8", windowsVerbatimArguments: true }).stdout.trim());
 
 // A stand-in for herdr-app: node, by way of a small program that gives it the arguments.
 const HERDR = `const { appendFileSync, existsSync, writeFileSync } = require("fs"), [,, state, ...a] = process.argv, has = n => existsSync(state + "/" + n);
@@ -239,11 +239,11 @@ function herdr() {
   write(stand, `@"${process.execPath}" "${script}" "${state}" %*\r\n`);
   for (const name of ["a b.png", "c.mp3"]) write(join(dir, name), "x");
   const env = { ...process.env, SHOWCASE_HERDR: stand, HC_TERMINAL_ID: "t1" };
-  return { dir, state, env, asked: what => read(join(state, "log")).split("\n").filter(l => l.startsWith(what)), given: tab => read(join(app, "data/showcase/open", tab)) };
+  return { dir, state, env, asked: (what: string) => read(join(state, "log")).split("\n").filter(l => l.startsWith(what)), given: (tab: string) => read(join(app, "data/showcase/open", tab)) };
 }
 
 test("show opens a pane beside the terminal, once", () => {
-  const s = herdr(), path = slashes(join(s.dir, "a b.png")), show = (files, env) => media(["show", ...files], { cwd: s.dir, env: { ...s.env, ...env } });
+  const s = herdr(), path = slashes(join(s.dir, "a b.png")), show = (files: string[], env?: Env) => media(["show", ...files], { cwd: s.dir, env: { ...s.env, ...env } });
   assert.deepEqual(show(["a b.png"]), { code: 0, out: `shown in Showcase:\n${path}\n`, err: "" });
   assert.deepEqual([s.given("tab_1"), s.given("tab_1.pane")], [path + "\n", "p9"]);
   assert.match(s.asked("do pane.split")[0], /pane.*p1/);
@@ -259,7 +259,7 @@ test("show opens a pane beside the terminal, once", () => {
 });
 
 test("on-read shows the pictures that agents look at", async () => {
-  const s = herdr(), path = join(s.dir, "a b.png"), read1 = (input, env, ...args) => { const r = media(["on-read", ...args], { input: typeof input === "string" ? input : JSON.stringify(input), env: { ...s.env, ...env } }); assert.deepEqual([r.code, r.out, r.err], [0, "", ""]); };
+  const s = herdr(), path = join(s.dir, "a b.png"), read1 = (input: unknown, env?: Env, ...args: string[]) => { const r = media(["on-read", ...args], { input: typeof input === "string" ? input : JSON.stringify(input), env: { ...s.env, ...env } }); assert.deepEqual([r.code, r.out, r.err], [0, "", ""]); };
   for (const input of [{ tool_name: "Bash", tool_input: { file_path: path } }, { tool_name: "Read", agent_id: "x", tool_input: { file_path: path } }, { tool_name: "Read", tool_input: { file_path: join(s.dir, "c.mp3") } }, "nonsense", ""]) read1(input);
   read1({ tool_name: "Read", tool_input: { file_path: path } }, { HC_TERMINAL_ID: "" });
   await sleep(1500);
@@ -276,7 +276,7 @@ test("agents get an answer from any shell, and their hooks are heard", async () 
   const shells = [["cmd.exe", "/d", "/s", "/c"], ["powershell.exe", "-NoProfile", "-Command"], ["pwsh.exe", "-NoProfile", "-Command"], ["C:/Program Files/Git/bin/bash.exe", "-c"]];
   for (const [shell, ...before] of shells) {
     // Unquoted, as it is in the README: a user's folder without spaces.
-    const here = copyShort(cli), ask = (command, more) => spawnSync(shell, [...before, `${here} ${command}`], { cwd: s.dir, env: s.env, encoding: "utf8", ...more });
+    const here = copyShort(cli), ask = (command: string, more?: { env?: Env; input?: string }) => spawnSync(shell, [...before, `${here} ${command}`], { cwd: s.dir, env: s.env, encoding: "utf8", ...more });
     const gone = ask("show gone.png");
     assert.match(gone.stderr + gone.stdout, /no such file: gone\.png/, shell);
     assert.notEqual(gone.status, 0, shell);

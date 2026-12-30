@@ -1,3 +1,4 @@
+// Made from herdr-app/src/opencode.ts in github.com/tarumzu/herdr-showcase by `npm run build`.
 // A plugin for OpenCode, not a part of the mod: a picture that OpenCode reads in a Herdr terminal is
 // shown in Showcase too. It works once it is linked or copied into ~/.config/opencode/plugins (see README.md).
 import { spawn } from "node:child_process";

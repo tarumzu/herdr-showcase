@@ -4,27 +4,28 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { KINDS, opens, windowsMedia } from "../herdr-app/mods/showcase/common.js";
-import { MOD, REPO, WINDOWS, copy, folder, read, until, write } from "./helpers.js";
+import { KINDS, opens, windowsMedia } from "../herdr-app/src/common.ts";
+import { MOD, REPO, WINDOWS, copy, folder, read, until, write } from "./helpers.ts";
 
 const readme = read(join(REPO, "README.md")), INSTALLED = "~/.config/herdr-app/mods/showcase/";
-const part = agent => {
+const part = (agent: string) => {
   const found = readme.match(new RegExp(`<summary><b>${agent}</b>[^]*?\`\`\`\\w+\\n([^]*?)\`\`\``));
   assert.ok(found, `no part for ${agent}`);
-  return found[1];
+  return found[1]!;
 };
 
 const command = `sh ${INSTALLED}on-read.sh`;
-const group = config => { assert.equal(config.length, 1); assert.deepEqual(config[0].hooks, [{ type: "command", command }]); return config[0].matcher; };
-const hooks = {
-  "Claude Code": c => group(c.hooks.PostToolUse),
-  "Codex": c => group(c.hooks.PostToolUse),
-  "Gemini CLI": c => group(c.hooks.AfterTool),
-  "Cursor": c => { const [h] = c.hooks.postToolUse; assert.equal(h.command, command); return h.matcher; },
-  "GitHub Copilot CLI": c => { const [h] = c.hooks.postToolUse; assert.equal(h.bash, command); return h.matcher; },
+type Hook = { command?: string; bash?: string; matcher: string; hooks: object[] };
+const group = (config: Hook[]) => { assert.equal(config.length, 1); assert.deepEqual(config[0].hooks, [{ type: "command", command }]); return config[0]!.matcher; };
+const hooks: Record<string, (c: { hooks: Record<string, Hook[]> }) => string> = {
+  "Claude Code": c => group(c.hooks.PostToolUse!),
+  "Codex": c => group(c.hooks.PostToolUse!),
+  "Gemini CLI": c => group(c.hooks.AfterTool!),
+  "Cursor": c => { const h = c.hooks.postToolUse![0]!; assert.equal(h.command, command); return h.matcher; },
+  "GitHub Copilot CLI": c => { const h = c.hooks.postToolUse![0]!; assert.equal(h.bash, command); return h.matcher; },
 };
 for (const [agent, tool] of Object.entries(hooks)) test(`README: the hook for ${agent} names a tool that on-read.sh knows`, () => {
-  const [, known] = read(join(MOD, "on-read.sh")).match(/IN\((.*?)\)/);
+  const [, known] = read(join(MOD, "on-read.sh")).match(/IN\((.*?)\)/)!;
   assert.ok(JSON.parse(`[${known}]`).includes(tool(JSON.parse(part(agent)))));
 });
 
@@ -43,7 +44,7 @@ test("OpenCode's plugin passes on what the read tool read, in both versions", { 
   t.after(() => { for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; });
   process.env.HOME = home;
   process.env.HC_TERMINAL_ID = "t1";
-  const { default: plugin } = await import(pathToFileURL(copy("opencode.js", join(home, "showcase.js"))));
+  const { default: plugin } = await import(pathToFileURL(copy("opencode.js", join(home, "showcase.js"))).href);
   const lines = () => read(log).split("\n").filter(Boolean).map(l => JSON.parse(l));
 
   const v1 = (await plugin.server({ directory: "/work" }))["tool.execute.after"];
@@ -52,16 +53,16 @@ test("OpenCode's plugin passes on what the read tool read, in both versions", { 
   assert.ok(await until(() => lines().length === 1));
   assert.deepEqual(lines()[0], { tool_name: "Read", tool_input: { filePath: "a.png" }, cwd: "/work" });
 
-  let v2;
-  await plugin.setup({ tool: { hook: async (name, f) => { assert.equal(name, "execute.after"); v2 = f; } } });
-  v2({ tool: "read", status: "error", input: { path: "b.png" } });
-  v2({ tool: "read", status: "completed", input: { path: "c.png" } });
+  let v2: ((e: object) => void) | undefined;
+  await plugin.setup({ tool: { hook: async (name: string, f: typeof v2) => { assert.equal(name, "execute.after"); v2 = f; } } });
+  v2!({ tool: "read", status: "error", input: { path: "b.png" } });
+  v2!({ tool: "read", status: "completed", input: { path: "c.png" } });
   assert.ok(await until(() => lines().length === 2));
   assert.deepEqual(lines()[1].tool_input, { path: "c.png" });
 });
 
 test("English and Japanese have the same wording", () => {
-  const [, source] = read(join(MOD, "common.js")).match(/^export const WORDS = (\{[^]*?^\});/m);
+  const [, source] = read(join(MOD, "common.js")).match(/^export const WORDS = (\{[^]*?^\});/m)!;
   const { en, ja } = new Function(`return ${source}`)();
   assert.deepEqual(Object.keys(ja).sort(), Object.keys(en).sort());
   for (const key of Object.keys(en)) assert.equal(typeof ja[key], typeof en[key], key);
@@ -76,12 +77,12 @@ test("open passes on every type that is listed, but for those with a better plac
 });
 
 test("README: what it says for Windows names what is made there", () => {
-  const [, command] = readme.match(/^ *(C:\/Users\/you\/\S+ on-read)$/m), exe = "/.config/herdr-app/data/showcase/bin/showcase-cli.exe";
+  const [, command] = readme.match(/^ *(C:\/Users\/you\/\S+ on-read)$/m)!, exe = "/.config/herdr-app/data/showcase/bin/showcase-cli.exe";
   assert.equal(command, `C:/Users/you${exe} on-read`);
   assert.ok(read(join(MOD, "opencode.js")).includes("/data/showcase/bin/showcase.exe"));
   assert.ok(readme.includes(`C:/Users/you${exe} show <file>`));
   const known = [...read(join(MOD, "platform/windows/showcase.cs")).matchAll(/^ {6}case "([\w-]+)":/gm)].map(m => m[1]);
-  const asked = [...`${read(join(MOD, "main.js"))}${read(join(REPO, "herdr-tui/showcase.js"))}`.matchAll(/\bmedia\("(\w+)"/g)].map(m => m[1]);
+  const asked = [...`${read(join(MOD, "main.js"))}${read(join(REPO, "herdr-tui/showcase.ts"))}`.matchAll(/\bmedia\("(\w+)"/g)].map(m => m[1]);
   assert.deepEqual([...new Set(asked)].filter(c => !known.includes(c)), []);
 });
 
@@ -90,9 +91,9 @@ test("README: each system has its own part, with what is right there", () => {
   assert.deepEqual(Object.keys(systems), ["macOS", "Linux", "Windows 10 or 11"]);
   const toml = read(join(REPO, "herdr-plugin.toml"));
   for (const [name, text] of Object.entries(systems)) {
-    const [, id] = text.match(/^command = "tarumzu\.showcase\.([\w-]+)"$/m), system = name.split(" ")[0].toLowerCase();
+    const [, id] = text.match(/^command = "tarumzu\.showcase\.([\w-]+)"$/m)!, system = name.split(" ")[0].toLowerCase();
     const action = toml.split("\n[[").find(part => part.startsWith(`actions]]\nid = "${id}"\n`));
-    assert.match(action, new RegExp(`^platforms = .*"${system}"`, "m"), name);
+    assert.match(action ?? "", new RegExp(`^platforms = .*"${system}"`, "m"), name);
     assert.ok(text.includes("herdr plugin install tarumzu/herdr-showcase"), name);
   }
   assert.ok(systems.macOS.includes("/mods/showcase/bin:$PATH") && systems.Linux.includes("/mods/showcase/bin/linux:$PATH"));
@@ -105,9 +106,9 @@ test("only what is harmless is opened with another program", () => {
 });
 
 test("Windows: the program is made when it is missing or old, and again when it is gone", async () => {
-  const asked = [], has = { exe: false, old: false };
+  const asked: string[] = [], has = { exe: false, old: false };
   const media = windowsMedia("C:/mod", "C:/bin", async (program, args) => {
-    asked.push(program.split("/").pop());
+    asked.push(program.split("/").pop()!);
     if (program === "powershell.exe") { Object.assign(has, { exe: true, old: false }); return { code: 0, stdout: "", stderr: "" }; }
     if (!has.exe) throw new Error("ENOENT");
     return has.old ? { code: 9, stdout: "", stderr: "" } : { code: 0, stdout: args[1], stderr: "" };

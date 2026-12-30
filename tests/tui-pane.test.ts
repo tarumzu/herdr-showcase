@@ -6,25 +6,25 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { stripVTControlCharacters as plain } from "node:util";
-import { MOD, REPO, WINDOWS, env, folder, pdf, png, read, until, wav, write } from "./helpers.js";
+import { MOD, REPO, WINDOWS, env, folder, pdf, png, read, until, wav, write } from "./helpers.ts";
 
-const SCRIPT = join(REPO, "herdr-tui/showcase.js");
+const SCRIPT = join(REPO, "herdr-tui/showcase.ts");
 
 // Windows makes its program when it is first needed. Once is enough here.
 const made = WINDOWS ? join(folder(), "bin") : null;
 if (made) execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(MOD, "platform/windows/build.ps1"), made]);
 
-function start(project, state, more) {
+function start(project: string, state: string, more?: Record<string, string>) {
   if (made) cpSync(made, join(state, "bin"), { recursive: true });
   const child = spawn(process.execPath, [SCRIPT, "view", project], { env: env({ HERDR_PLUGIN_STATE_DIR: state, SDL_AUDIODRIVER: "dummy", ...more }) });
   let out = "", from = 0;
-  child.stdout.setEncoding("utf8").on("data", d => { out += d; });
-  child.stderr.setEncoding("utf8").on("data", d => { out += d; });
-  const done = new Promise(end => { child.on("exit", end); });
+  child.stdout.setEncoding("utf8").on("data", (d: string) => { out += d; });
+  child.stderr.setEncoding("utf8").on("data", (d: string) => { out += d; });
+  const done = new Promise<number | null>(end => { child.on("exit", end); });
   return {
-    type(keys) { from = out.length; child.stdin.write(keys); },
-    shows: (what, ms) => until(() => what.test(plain(out.slice(from))), ms).then(ok => assert.ok(ok, `${what} in ${JSON.stringify(plain(out.slice(from)).slice(-1500))}`)),
-    sends: what => until(() => what.test(out.slice(from))).then(ok => assert.ok(ok, String(what))),
+    type(keys: string) { from = out.length; child.stdin.write(keys); },
+    shows: (what: RegExp, ms?: number) => until(() => what.test(plain(out.slice(from))), ms).then(ok => assert.ok(ok, `${what} in ${JSON.stringify(plain(out.slice(from)).slice(-1500))}`)),
+    sends: (what: RegExp) => until(() => what.test(out.slice(from))).then(ok => assert.ok(ok, String(what))),
     said: () => out.slice(from),
     done, child,
   };
@@ -95,7 +95,7 @@ test("the bars are dragged, and the volume is kept", async t => {
   t.after(() => v.child.kill());
   await v.shows(/●─+ {2}0:08[\s\S]*Volume +━+● {2}100%/);
   // In 80 x 24 cells both bars go from column 14 to 70, in the rows 14 and 15.
-  const mouse = (code, x, y, end = "M") => v.type(`\x1b[<${code};${x};${y}${end}`), level = () => read(volume);
+  const mouse = (code: number, x: number, y: number, end = "M") => v.type(`\x1b[<${code};${x};${y}${end}`), level = () => read(volume);
   mouse(0, 42, 15);
   await v.shows(/ {2}50%/);
   assert.equal(level(), "0.2500 50\n");
@@ -152,7 +152,7 @@ test("open starts one pane per tab, and then goes back to it", { skip: WINDOWS }
   const herdr = write(join(dir, "herdr"), `#!/bin/sh\nif [ "$1 $2" = "pane list" ]; then cat "${list}"; else echo "$@" >> "${log}"; fi\n`, 0o755);
   const more = { HERDR_BIN_PATH: herdr, HERDR_PLUGIN_ID: "tarumzu.showcase", HERDR_PLUGIN_STATE_DIR: state, HERDR_TAB_ID: "w1:t1", HERDR_PANE_ID: "w1:p1" };
   const open = () => { const r = spawnSync(process.execPath, [SCRIPT, "open"], { env: env(more), encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); };
-  const panes = (...ids) => write(list, JSON.stringify({ result: { panes: ids.map(id => ({ pane_id: id, tab_id: "w1:t1" })) } }));
+  const panes = (...ids: string[]) => write(list, JSON.stringify({ result: { panes: ids.map(id => ({ pane_id: id, tab_id: "w1:t1" })) } }));
   panes("w1:p1");
   open();
   write(join(state, "panes/w1_t1"), "w1:p2"); // as the pane does when it starts

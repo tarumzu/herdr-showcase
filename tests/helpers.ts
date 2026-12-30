@@ -19,45 +19,47 @@ export function folder() {
   return dir;
 }
 
-export function write(path, content, mode) {
+export type Env = Record<string, string | undefined>;
+
+export function write(path: string, content: string | Buffer, mode?: number) {
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, content);
   if (mode) chmodSync(path, mode);
   return path;
 }
 
-export const copy = (name, to) => { mkdirSync(dirname(to), { recursive: true }); cpSync(join(MOD, name), to, { recursive: true }); return to; };
-export const read = path => (existsSync(path) ? readFileSync(path, "utf8") : "");
+export const copy = (name: string, to: string) => { mkdirSync(dirname(to), { recursive: true }); cpSync(join(MOD, name), to, { recursive: true }); return to; };
+export const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : "");
 
 /** Texts as Excel writes them on Western and on Japanese systems, and what they say. */
-export const WRITTEN = [
+export const WRITTEN: [bytes: string, text: string][] = [
   ["M\xe4rz;\xd6l", "März;Öl"], ["g\xe9n\xe9ration, \xe9l\xe9ments", "génération, éléments"], ["it\x92s \x93fine\x94", "it’s “fine”"], ["Stra\xdfe 5 \x80", "Straße 5 €"],
   ["\x82\xa0,1", "あ,1"], ["\x83e\x83X\x83g", "テスト"], ["\x8e\x81\x96\xbc,\x8fZ\x8f\x8a", "氏名,住所"], ["\xcc\xd8\xba\xd0", "ﾌﾘｺﾐ"],
 ];
 
 /** Only what is given: whoever runs the tests may be in Herdr, or an agent. */
-export const env = more => WINDOWS ? { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(HC|HERDR|CLAUDE)/.test(name))), ...more } : ({ PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: process.env.HOME, TMPDIR: tmpdir(), LANG: "en_US.UTF-8", ...more });
+export const env = (more?: Env): Env => WINDOWS ? { ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(HC|HERDR|CLAUDE)/.test(name))), ...more } : ({ PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: process.env.HOME, TMPDIR: tmpdir(), LANG: "en_US.UTF-8", ...more });
 
-export function sh(script, args = [], { input = "", cwd, ...more } = {}) {
-  const r = spawnSync("/bin/sh", [script, ...args], { input, cwd, env: env(more.env), encoding: "utf8", timeout: 60000 });
+export function sh(script: string, args: (string | number)[] = [], { input = "", ...more }: { input?: string; cwd?: string; env?: Env } = {}) {
+  const r = spawnSync("/bin/sh", [script, ...args.map(String)], { input, cwd: more.cwd, env: env(more.env), encoding: "utf8", timeout: 60000 });
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 
 /** Runs a line of shell without any terminal, and not as a child of this process. */
-export function detached(line, more) {
+export function detached(line: string, more?: Env) {
   spawn("/bin/sh", ["-c", `(${line}) </dev/null >/dev/null 2>&1 &`], { detached: true, stdio: "ignore", env: env(more) }).unref();
 }
 
-export async function until(check, ms = 10000) {
+export async function until<T>(check: () => T, ms = 10000): Promise<T> {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) { const v = check(); if (v) return v; }
   return check();
 }
 
 /** The width and height that a PNG says it has. */
-export const size = file => { const b = readFileSync(file); return [b.readUInt32BE(16), b.readUInt32BE(20)]; };
+export const size = (file: string) => { const b = readFileSync(file); return [b.readUInt32BE(16), b.readUInt32BE(20)]; };
 
-export function png(width, height) {
-  const chunk = (type, data) => {
+export function png(width: number, height: number) {
+  const chunk = (type: string, data: Buffer) => {
     const body = Buffer.concat([Buffer.from(type), data]), out = Buffer.alloc(body.length + 8);
     out.writeUInt32BE(data.length, 0); body.copy(out, 4); out.writeUInt32BE(crc32(body), body.length + 4);
     return out;
@@ -69,7 +71,7 @@ export function png(width, height) {
 }
 
 /** Silent in the first half, a tone in the second. */
-export function wav(seconds, rate = 8000) {
+export function wav(seconds: number, rate = 8000) {
   const n = seconds * rate, out = Buffer.alloc(44 + n * 2);
   out.write("RIFF", 0); out.writeUInt32LE(36 + n * 2, 4); out.write("WAVEfmt ", 8); out.writeUInt32LE(16, 16);
   out.writeUInt16LE(1, 20); out.writeUInt16LE(1, 22); out.writeUInt32LE(rate, 24); out.writeUInt32LE(rate * 2, 28);
@@ -78,7 +80,7 @@ export function wav(seconds, rate = 8000) {
   return out;
 }
 
-export function pdf(pages) {
+export function pdf(pages: number) {
   const ids = Array.from({ length: pages }, (_, i) => i + 3);
   const objects = ["<< /Type /Catalog /Pages 2 0 R >>", `<< /Type /Pages /Count ${pages} /Kids [${ids.map(i => `${i} 0 R`).join(" ")}] >>`,
     ...ids.map(() => "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 200] >>")];
@@ -89,7 +91,7 @@ export function pdf(pages) {
 }
 
 /** The same sound in the other two formats that keep it as it is. */
-export function aiff(wave) {
+export function aiff(wave: Buffer) {
   const data = Buffer.from(wave.subarray(44)).swap16(), out = Buffer.alloc(54), rate = wave.readUInt32LE(24);
   out.write("FORM", 0); out.writeUInt32BE(46 + data.length, 4); out.write("AIFFCOMM", 8); out.writeUInt32BE(18, 16);
   out.writeUInt16BE(1, 20); out.writeUInt32BE(data.length / 2, 22); out.writeUInt16BE(16, 26);
@@ -98,7 +100,7 @@ export function aiff(wave) {
   out.write("SSND", 38); out.writeUInt32BE(8 + data.length, 42);
   return Buffer.concat([out, data]);
 }
-export function caf(wave) {
+export function caf(wave: Buffer) {
   const out = Buffer.alloc(68);
   out.write("caff", 0); out.writeUInt16BE(1, 4); out.write("desc", 8); out.writeBigInt64BE(32n, 12);
   out.writeDoubleBE(wave.readUInt32LE(24), 20); out.write("lpcm", 28);

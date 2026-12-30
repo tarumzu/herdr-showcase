@@ -5,13 +5,13 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, 
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { MOD, WRITTEN, aiff, caf, env, folder, pdf, png, read, sh, size, until, wav, write } from "./helpers.js";
+import { type Env, MOD, WRITTEN, aiff, caf, env, folder, pdf, png, read, sh, size, until, wav, write } from "./helpers.ts";
 
-const media = (...args) => sh(join(MOD, "media.sh"), args.map(String));
-const good = (...args) => { const r = media(...args); assert.equal(r.code, 0, r.err); return r.out; };
-const bad = (...args) => { const r = media(...args); assert.notEqual(r.code, 0); return r.err; };
-const mac = process.platform === "darwin", convert = (src, to) => mac ? execFileSync("sips", ["-s", "format", to.split(".").pop(), src, "--out", to]) : execFileSync("ffmpeg", ["-v", "error", "-i", src, to]);
-const aged = (path, minutes) => { const t = Date.now() / 1000 - minutes * 60; utimesSync(path, t, t); };
+const media = (...args: (string | number)[]) => sh(join(MOD, "media.sh"), args.map(String));
+const good = (...args: (string | number)[]) => { const r = media(...args); assert.equal(r.code, 0, r.err); return r.out; };
+const bad = (...args: (string | number)[]) => { const r = media(...args); assert.notEqual(r.code, 0); return r.err; };
+const mac = process.platform === "darwin", convert = (src: string, to: string) => mac ? execFileSync("sips", ["-s", "format", to.split(".").pop()!, src, "--out", to]) : execFileSync("ffmpeg", ["-v", "error", "-i", src, to]);
+const aged = (path: string, minutes: number) => { const t = Date.now() / 1000 - minutes * 60; utimesSync(path, t, t); };
 
 test("root is the repository's folder, and never a whole home folder or disk", () => {
   const dir = folder(), inner = join(dir, "repo/src");
@@ -19,7 +19,7 @@ test("root is the repository's folder, and never a whole home folder or disk", (
   assert.equal(good("root", inner), `${inner}\ndeep\n`);
   execFileSync("git", ["init", "-q", join(dir, "repo")]);
   assert.equal(good("root", inner), `${join(dir, "repo")}\ndeep\n`);
-  assert.match(good("root", process.env.HOME), /\nshallow\n$/);
+  assert.match(good("root", process.env.HOME!), /\nshallow\n$/);
   assert.equal(good("root", "/"), "/\nshallow\n");
   bad("root", join(dir, "missing"));
 });
@@ -29,7 +29,7 @@ test("scan lists the newest files of each kind", () => {
   const names = { "old.png": 30, "new one.PNG": 1, "deep/er/song.mp3": 10, "cache/copy.png": 0, "node_modules/x/logo.png": 0, ".git/x.png": 0, "code.js": 0, "empty.png": 0,
     "app/build/intermediates/half.png": 0, "app/build/outputs/app.apk": 20 };
   for (const [name, minutes] of Object.entries(names)) { const path = write(join(dir, name), name === "empty.png" ? "" : "abc"); aged(path, minutes); }
-  const scan = (mode, ...kinds) => good("scan", dir, mode, skip, ...kinds).split("\n").filter(Boolean).map(l => l.split("\t"));
+  const scan = (mode: string, ...kinds: string[]) => good("scan", dir, mode, skip, ...kinds).split("\n").filter(Boolean).map(l => l.split("\t"));
   const all = scan("deep", "png,jpg", "mp3");
   assert.deepEqual(all.map(f => f[2]), ["new one.PNG", "deep/er/song.mp3", "old.png"].map(f => join(dir, f)));
   assert.equal(all[0][1], "3");
@@ -73,7 +73,7 @@ test("facts leaves out what is gone", () => {
 });
 
 test("the language is the system's first", { skip: mac }, () => {
-  const speaks = env => sh(join(MOD, "media.sh"), ["language"], { env }).out;
+  const speaks = (env: Env) => sh(join(MOD, "media.sh"), ["language"], { env }).out;
   assert.equal(speaks({ LANG: "ja_JP.UTF-8" }), "ja\n");
   assert.equal(speaks({ LANG: "ja_JP.UTF-8", LC_ALL: "en_US.UTF-8" }), "en\n");
   assert.equal(speaks({ LANG: "C" }), "en\n");
@@ -120,7 +120,7 @@ test("look draws an svg", () => {
 });
 
 test("text in the encodings that turn up", () => {
-  const dir = folder(), text = (name, content) => write(join(dir, name), content);
+  const dir = folder(), text = (name: string, content: string | Buffer) => write(join(dir, name), content);
   assert.equal(good("text", text("a.md", "# こんにちは\n")), "all\n# こんにちは\n");
   assert.equal(good("text", text("b.txt", Buffer.from("\ufeffA\nB\n", "utf16le"))), "all\nA\nB\n");
   assert.equal(good("text", text("c.csv", Buffer.from([0x93, 0xfa, 0x96, 0x7b, 0x0a]))), "all\n日本\n"); // Shift_JIS
@@ -143,7 +143,7 @@ test("a sound's length and outline", () => {
   assert.ok(bars.slice(6).every(b => b > 90), peaks);
   good("wave", src, 10, join(dir, "out/copy.wav"));
   assert.ok(existsSync(join(dir, "out/copy.wav")));
-  for (const [name, content] of [["a.aiff", aiff(wav(2))], ["a.caf", caf(wav(2))]]) assert.equal(Number(good("wave", write(join(dir, name), content), 10).split("\n")[0]), 2, name);
+  for (const [name, content] of [["a.aiff", aiff(wav(2))], ["a.caf", caf(wav(2))]] as const) assert.equal(Number(good("wave", write(join(dir, name), content), 10).split("\n")[0]), 2, name);
   assert.match(bad("wave", write(join(dir, "b.mp3"), "no"), 10), /not a readable sound/);
 });
 
@@ -188,7 +188,7 @@ test("look draws the first page of a PDF, for the list", () => {
 });
 
 /** A lying JPEG with the camera's note that it was taken upright. */
-function upright(path) {
+function upright(path: string) {
   const flat = path.replace(/\.jpg$/, ".flat.jpg"), src = write(path.replace(/\.jpg$/, ".png"), png(400, 300));
   if (mac) execFileSync("sips", ["-s", "format", "jpeg", src, "--out", flat], { stdio: "ignore" });
   else execFileSync("ffmpeg", ["-v", "error", "-i", src, "-update", "1", flat]);
@@ -205,7 +205,7 @@ test("a photo that was taken upright is shown upright", () => {
 
 test("a read-only picture can be shown again", () => {
   const dir = folder();
-  for (const [name, content] of [["a.png", png(3, 2)], ["b.svg", "<svg/>"]]) {
+  for (const [name, content] of [["a.png", png(3, 2)], ["b.svg", "<svg/>"]] as const) {
     const src = write(join(dir, name), content, 0o444);
     assert.equal(good("full", src, join(dir, "out")), good("full", src, join(dir, "out")));
   }
@@ -217,7 +217,7 @@ test("scan leaves out what macOS and Office put beside a file", () => {
   assert.deepEqual(good("scan", dir, "deep", join(dir, "none"), "png", "docx").split("\n").filter(Boolean).map(l => l.split("\t")[2]).sort(), ["a.docx", "a.png"].map(f => join(dir, f)));
 });
 
-test("scan says so if it may not look", { skip: process.getuid() === 0 }, () => {
+test("scan says so if it may not look", { skip: process.getuid?.() === 0 }, () => {
   const dir = folder(), shut = join(dir, "shut");
   write(join(shut, "a.png"), "abc");
   chmodSync(shut, 0o311);
@@ -276,7 +276,7 @@ test("both channels are in a sound's outline", () => {
 });
 
 test("long texts are cut between characters, in any encoding", () => {
-  const dir = folder(), text = (name, content) => good("text", write(join(dir, name), content));
+  const dir = folder(), text = (name: string, content: string | Buffer) => good("text", write(join(dir, name), content));
   const line = text("line.txt", "あ".repeat(50000));
   assert.match(line, /^cut\nあ+$/);
   assert.ok(line.length > 20000);
@@ -292,7 +292,7 @@ test("a FLAC from a pipe has a length", { skip: mac }, () => {
 });
 
 test("what is missing is named when it is needed", { skip: mac }, () => {
-  const dir = folder(), only = (name, ...programs) => {
+  const dir = folder(), only = (name: string, ...programs: string[]) => {
     execFileSync("sh", ["-c", 'mkdir "$1"; d=$1; shift; for t in sh dirname uname mkdir tr awk basename mktemp rm ln mv "$@"; do ln -s "$(command -v $t)" "$d/$t"; done', "sh", join(dir, name), ...programs]);
     return { env: { PATH: join(dir, name) } };
   };
@@ -304,10 +304,10 @@ test("what is missing is named when it is needed", { skip: mac }, () => {
 });
 
 /** One function of the Linux tools. These need nothing from Linux. */
-const linux = (args, more) => sh("-c", ['here=$1; shift; . "$here/platform/linux/tools.sh"; "$@"', "sh", MOD, ...args], more);
+const linux = (args: string[], more?: Parameters<typeof sh>[2]) => sh("-c", ['here=$1; shift; . "$here/platform/linux/tools.sh"; "$@"', "sh", MOD, ...args], more);
 
 test("on Linux a drive isn't searched as a whole, but a project on it is", () => {
-  const big = dir => linux(["too_big", dir]).code === 0;
+  const big = (dir: string) => linux(["too_big", dir]).code === 0;
   for (const dir of ["/", "/home", "/mnt/c", "/media/me", "/media/me/disk", "/run/media/me/disk", "/tmp"]) assert.ok(big(dir), dir);
   for (const dir of ["/home/me/app", "/mnt/c/app", "/media/me/disk/app", "/run/media/me/disk/work/app"]) assert.ok(!big(dir), dir);
 });
@@ -341,7 +341,7 @@ test("on Linux a new volume is heard from where the sound is by now", async t =>
   write(volume, "0 50\n");
   assert.ok(await until(() => said()[1]));
   assert.match(said()[1], /-af volume=0 -ss [3-6](\.\d+)? /);
-  if (process.platform === "linux") assert.ok(Number(/-ss (\S+)/.exec(said()[1])[1]) > 3.8, said()[1]);
+  if (process.platform === "linux") assert.ok(Number(/-ss (\S+)/.exec(said()[1]!)![1]) > 3.8, said()[1]);
   await sleep(400);
   assert.equal(said().length, 2);
 });

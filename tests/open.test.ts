@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { test } from "node:test";
-import { copy, detached, folder, read, sh, until, write } from "./helpers.js";
+import { type Env, copy, detached, folder, read, sh, until, write } from "./helpers.ts";
 
 const HERDR = { HC_TERMINAL_ID: "t1" };
 const dir = folder(), log = join(dir, "log"), script = copy("bin/open", join(dir, "mod/bin/open"));
@@ -21,7 +21,7 @@ const tty = write(join(dir, "tty"), process.platform === "darwin"
   : `#!/bin/sh\nexec script -qec "$(printf "'%s' " "$@")" /dev/null </dev/null\n`, 0o755);
 
 /** What an agent gets: it runs in a terminal, but reads the output of its commands itself. */
-function agent(args, more) {
+function agent(args: string[], more?: Env) {
   const mine = `${log}${n++}`;
   const r = sh(tty, ["/bin/sh", "-c", '"$@" >"$LOG.out" 2>"$LOG.err"; echo $? >"$LOG.code"', "sh", script, ...args], { cwd: dir, env: { ...HERDR, LOG: mine, ...more } });
   assert.equal(r.code, 0, r.err);
@@ -45,7 +45,7 @@ test("the real one takes over if Showcase can't show it", () => {
   assert.match(r.err, /couldn't show it/);
 });
 
-async function typed(line, more) {
+async function typed(line: string, more?: Env) {
   const mine = `${log}${n++}`;
   detached(`cd "$DIR" && ${line}`, { ...HERDR, LOG: mine, DIR: dir, OPEN: script, TTY: tty, ...more });
   return (await until(() => read(mine))).trim();

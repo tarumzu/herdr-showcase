@@ -1,0 +1,12 @@
+{
+  // What runs in Herdr's app: no Node.js and no browser. `npm run types` gets the types of what there is.
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "module": "ES2022",
+    "moduleResolution": "bundler",
+    "types": [],
+    "strictPropertyInitialization": false, // a view gets its fields in init()
+    "paths": { "herdr": ["../.types/herdr.d.ts"] }
+  },
+  "include": ["src/main.ts", "src/common.ts", "src/link.ts", "../.types/*.d.ts"]
+}
