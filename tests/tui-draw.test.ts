@@ -73,6 +73,17 @@ test("text is measured and wrapped by cells", () => {
   assert.equal(wrap("x".repeat(25), 10).length, 3);
 });
 
+test("the bars keep their place and length whatever the time and the volume are", () => {
+  for (const [lang, duration] of [["en", 3725], ["ja", 3725], ["en", 9]] as const) {
+    const places = new Set<string>();
+    for (const position of [0, 9, 71, 599, 600, 3725]) for (const volume of [{ level: 100, muted: false }, { level: 5, muted: false }, { level: 60, muted: true }]) {
+      const { hits } = frame({ ...only(item("a.wav", "sound"), { duration, peaks: Array(72).fill(50) }), lang, words: WORDS[lang], position: Math.min(position, duration), volume }, 60, 24);
+      places.add(hits.filter(h => h.bar).map(h => `${h.x0}-${h.x1}`).join(" "));
+    }
+    assert.equal(places.size, 1, [...places].join(", "));
+  }
+});
+
 test("the volume says when it is muted, and stays in sight in a small pane", () => {
   const sound = (more?: Partial<View>) => ({ ...only(item("a.wav", "sound"), { duration: 65, peaks: Array(72).fill(50) }), ...more });
   const text = (v: View, w: number, h: number) => frame(v, w, h).rows.map(plain).join("\n");

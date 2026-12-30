@@ -94,11 +94,11 @@ test("the bars are dragged, and the volume is kept", async t => {
   const v = start(project, state);
   t.after(() => v.child.kill());
   await v.shows(/●─+ {2}0:08[\s\S]*Volume +━+● {2}100%/);
-  // In 80 x 24 cells both bars go from column 14 to 70, in the rows 14 and 15.
+  // In 80 x 24 cells both bars go from column 14 to 69, in the rows 14 and 15.
   const mouse = (code: number, x: number, y: number, end = "M") => v.type(`\x1b[<${code};${x};${y}${end}`), level = () => read(volume);
-  mouse(0, 42, 15);
-  await v.shows(/ {2}50%/);
-  assert.equal(level(), "0.2500 50\n");
+  mouse(0, 47, 15);
+  await v.shows(/ {2}60%/);
+  assert.equal(level(), "0.3600 60\n");
   mouse(32, 2, 17); // the pointer may leave the bar
   await v.shows(/●─+ {2}muted/);
   assert.equal(level(), "0 100\n");
@@ -133,7 +133,7 @@ test("the bars are dragged, and the volume is kept", async t => {
   await again.shows(/ {2}40%/);
   again.type(" ");
   await again.shows(/⏸ {2}0:0/);
-  again.type("\x1b[<0;70;14M\x1b[<0;70;14m"); // to the end: it stops there
+  again.type("\x1b[<0;69;14M\x1b[<0;69;14m"); // to the end: it stops there
   await again.shows(/▶ {2}0:08 {2}━+● {2}0:08/);
   await sleep(700);
   assert.doesNotMatch(plain(again.said()), /0:00/);
