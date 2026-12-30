@@ -398,6 +398,8 @@ It is written in TypeScript. The TUI runs that as it is; for the app, `npm run b
 npm run build && npm run lint && npm run typecheck && npm test
 ```
 
+A pull request that changes `version` in `herdr-plugin.toml` makes a [release](https://github.com/tarumzu/herdr-showcase/releases) when it is merged.
+
 ## License
 
 [MIT](LICENSE)
