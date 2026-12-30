@@ -2,15 +2,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { KINDS, opens, windowsMedia } from "../herdr-app/src/common.ts";
 import { MOD, REPO, WINDOWS, copy, env, folder, read, until, write } from "./helpers.ts";
 
-const readme = read(join(REPO, "README.md")), INSTALLED = "~/.config/herdr-app/mods/showcase/";
+const readme = read(join(REPO, "README.md")), agents = read(join(REPO, "docs/agents.md")), INSTALLED = "~/.config/herdr-app/mods/showcase/";
 const part = (agent: string) => {
-  const found = readme.match(new RegExp(`<summary><b>${agent}</b>[^]*?\`\`\`\\w+\\n([^]*?)\`\`\``));
+  const found = agents.match(new RegExp(`<summary><b>${agent}</b>[^]*?\`\`\`\\w+\\n([^]*?)\`\`\``));
   assert.ok(found, `no part for ${agent}`);
   return found[1]!;
 };
@@ -25,14 +25,15 @@ const hooks: Record<string, (c: { hooks: Record<string, Hook[]> }) => string> = 
   "Cursor": c => { const h = c.hooks.postToolUse![0]!; assert.equal(h.command, command); return h.matcher; },
   "GitHub Copilot CLI": c => { const h = c.hooks.postToolUse![0]!; assert.equal(h.bash, command); return h.matcher; },
 };
-for (const [agent, tool] of Object.entries(hooks)) test(`README: the hook for ${agent} names a tool that on-read.sh knows`, () => {
+for (const [agent, tool] of Object.entries(hooks)) test(`the page for agents: the hook for ${agent} names a tool that on-read.sh knows`, () => {
   const [, known] = read(join(MOD, "on-read.sh")).match(/IN\((.*?)\)/)!;
   assert.ok(JSON.parse(`[${known}]`).includes(tool(JSON.parse(part(agent)))));
 });
 
-test("README: every file it points to exists", () => {
-  const paths = [...readme.matchAll(/(?:~|\$HOME)\/\.config\/herdr-app\/mods\/showcase\/([\w./-]*\w)/g)].map(m => join(MOD, m[1]));
-  const links = [...readme.matchAll(/\]\(([\w./-]+)\)/g)].map(m => join(REPO, m[1]));
+test("README and the page for agents: every file they point to exists", () => {
+  const paths = [...`${readme}${agents}`.matchAll(/(?:~|\$HOME)\/\.config\/herdr-app\/mods\/showcase\/([\w./-]*\w)/g)].map(m => join(MOD, m[1]));
+  const links = [["README.md", readme], ["docs/agents.md", agents], ["herdr-app/README.md", read(join(REPO, "herdr-app/README.md"))]]
+    .flatMap(([page, text]) => [...text!.matchAll(/\]\(([\w./-]+)(?:#[\w-]+)?\)/g)].map(m => join(REPO, dirname(page!), m[1])));
   assert.ok(paths.length > 5 && links.length > 4);
   for (const path of [...paths, ...links]) assert.ok(existsSync(path), path);
 });
@@ -77,11 +78,11 @@ test("open passes on every type that is listed, but for those with a better plac
   assert.deepEqual(passed.filter(type => !listed.includes(type)), []);
 });
 
-test("README: what it says for Windows names what is made there", () => {
-  const [, command] = readme.match(/^ *(C:\/Users\/you\/\S+ on-read)$/m)!, exe = "/.config/herdr-app/data/showcase/bin/showcase-cli.exe";
+test("the page for agents: what it says for Windows names what is made there", () => {
+  const [, command] = agents.match(/^ *(C:\/Users\/you\/\S+ on-read)$/m)!, exe = "/.config/herdr-app/data/showcase/bin/showcase-cli.exe";
   assert.equal(command, `C:/Users/you${exe} on-read`);
   assert.ok(read(join(MOD, "opencode.js")).includes("/data/showcase/bin/showcase.exe"));
-  assert.ok(readme.includes(`C:/Users/you${exe} show <file>`));
+  assert.ok(agents.includes(`C:/Users/you${exe} show <file>`));
   const known = [...read(join(MOD, "platform/windows/showcase.cs")).matchAll(/^ {6}case "([\w-]+)":/gm)].map(m => m[1]);
   const asked = [...`${read(join(MOD, "main.js"))}${read(join(REPO, "herdr-tui/showcase.ts"))}`.matchAll(/\bmedia\("(\w+)"/g)].map(m => m[1]);
   assert.deepEqual([...new Set(asked)].filter(c => !known.includes(c)), []);
