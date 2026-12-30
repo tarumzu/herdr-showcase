@@ -136,9 +136,10 @@ function preview(view: View, W: number, P: number, words: Words, hits: Hit[], to
     const part = duration ? view.position / duration : 0;
     const wave = waveform(peaks, cols, rows, part).map(l => " ".repeat(x) + l);
     const { level, muted } = view.volume, at = muted ? 0 : level / 100;
-    // What is before, on and after each bar; both start in the same column.
-    const bars: [left: string, part: number, right: string, press: Act, slide: Act][] = [[`${view.playing ? "⏸" : "▶"}  ${clock(view.position)}`, part, clock(duration), "play", "seek"], [words.volume, at, muted ? words.muted : `${level}%`, "mute", "volume"]];
-    const before = Math.max(...bars.map(b => width(b[0]))), after = Math.max(...bars.map(b => width(b[2]))), long = Math.max(3, cols - before - after - 4);
+    // What is before, on and after each bar; both start in the same column, and keep it whatever the time and the volume are.
+    const end = clock(duration);
+    const bars: [left: string, part: number, right: string, press: Act, slide: Act][] = [[`${view.playing ? "⏸" : "▶"}  ${clock(view.position).padStart(end.length)}`, part, end, "play", "seek"], [words.volume, at, muted ? words.muted : `${level}%`, "mute", "volume"]];
+    const before = Math.max(...bars.map(b => width(b[0]))), after = Math.max(width(end), width("100%"), width(words.muted)), long = Math.max(3, cols - before - after - 4);
     const controls = bars.map(([left, to, right]) => `${" ".repeat(x)}${pad(left, before)}  ${slider(long, to)}  ${dim(right)}`);
     const above = Math.floor((P - rows - air - 2) / 2), first = top + above;
     const lines = [...blank(above), ...wave, ...blank(air), ...controls, ...blank(P - above - rows - air - 2)];

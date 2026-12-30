@@ -690,6 +690,8 @@ export default class Showcase extends View {
     const { duration = 0 } = shown, at = this.held ?? this.position(), part = duration ? at / duration : 0;
     const width = Math.max(80, Math.min(560, box.width - 24)), tall = clamp(box.height - 110, 24, 120), side = (width - 40) / 2;
     const peaks: number[] = shown.peaks?.length ? shown.peaks : Array(BARS).fill(8);
+    // As wide as the longest time gets: digits differ in width, and the bar would change its length with them.
+    const time = (seconds: number) => div().w(clock(duration).length * 7.5).flex_none().whitespace_nowrap().text_size(12).child(clock(seconds));
     return v_flex().size_full().items_center().justify_center().gap(12)
       .when(box.height >= 110, el => el.child(h_flex().id("wave").w(width).h(tall).items_center().justify_between().cursor_pointer()
         .on_mouse_down("left", (e, cx) => {
@@ -700,9 +702,9 @@ export default class Showcase extends View {
         .children(peaks.map((peak, i) => div().flex_none().rounded(1).w(Math.max(1, width / peaks.length - 2))
           .h(Math.max(2, peak / 100 * tall)).bg((i + 0.5) / peaks.length <= part ? t.accent : t.border)))))
       .child(h_flex().w(width).flex_none().gap(10).items_center()
-        .child(div().flex_none().text_size(12).text_color(t.muted).child(clock(at)))
+        .child(time(at).text_color(t.muted))
         .child(div().flex_1().min_w(0).child(this.slider(this.seekBar, part, this.held !== null, t)))
-        .child(div().flex_none().text_size(12).text_color(t.dim).child(clock(duration))))
+        .child(time(duration).text_right().text_color(t.dim)))
       .child(h_flex().w(width).flex_none().items_center()
         .child(div().w(side).flex_none())
         .child(div().id("play").size(40).flex_none().flex().items_center().justify_center().rounded(20).bg(t.solid).cursor_pointer()
