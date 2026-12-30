@@ -1,6 +1,6 @@
 // bin/open shows what an agent opens, and leaves the rest to the real open.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { test } from "node:test";
 import { copy, detached, folder, read, sh, until, write } from "./helpers.js";
@@ -71,5 +71,8 @@ test("two copies in PATH don't call each other for ever", () => {
   const PATH = [join(dir, "mod/bin/linux"), join(second, "linux"), join(dir, "mod/bin/linux"), join(dir, "usr bin"), "/usr/bin", "/bin"].join(":");
   for (const first of [stand, join(second, "linux/xdg-open")]) assert.equal(sh(first, ["page.html"], { cwd: dir, env: { ...HERDR, LOG: mine, PATH } }).code, 0);
   assert.equal(read(mine), "real: page.html\n".repeat(2));
-  assert.equal(sh(stand, ["page.html"], { cwd: dir, env: { ...HERDR, LOG: mine, PATH: `${PATH.split(":").slice(0, 3).join(":")}:/usr/bin:/bin` } }).code, existsSync("/usr/bin/xdg-open") ? 0 : 127);
+  // Without a real one behind them it says so. The system may have one, so only a few programs are in PATH.
+  execFileSync("sh", ["-c", 'mkdir "$1" && for t in sh dirname ps tr; do ln -s "$(command -v $t)" "$1/$t"; done', "sh", join(dir, "few")]);
+  const none = sh(stand, ["page.html"], { cwd: dir, env: { ...HERDR, LOG: mine, PATH: [...PATH.split(":").slice(0, 3), join(dir, "few")].join(":") } });
+  assert.deepEqual([none.code, none.err], [127, "xdg-open: not found\n"]);
 });
