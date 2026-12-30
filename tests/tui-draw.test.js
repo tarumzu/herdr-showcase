@@ -107,6 +107,7 @@ test("keys, clicks and answers are told apart, even in pieces", () => {
   assert.deepEqual(events("\x1b[A\x1bOBj \x1b[6~\x03"), ["up", "down", "j", "space", "pagedown", "q"].map(key => ({ key })));
   assert.deepEqual(events("\x1b[<0;5;3M\x1b[<0;5;3m\x1b[<65;1;2M"), [{ click: true, x: 4, y: 2 }, { drop: true, x: 4, y: 2 }, { wheel: 1, x: 0, y: 1 }]);
   assert.deepEqual(events("\x1b[<32;6;3M\x1b[<35;7;3M\x1b[<2;5;3M"), [{ drag: true, x: 5, y: 2 }]);
+  assert.deepEqual(events("\x1b[<16;5;3M\x1b[<36;6;3M\x1b[<8;6;3m\x1b[<69;1;2M").map(e => Object.keys(e)[0]), ["click", "drag", "drop", "wheel"]); // with Ctrl, Shift, Alt, Shift
   assert.deepEqual(events("\x1b[6;44;20t\x1b_Gi=1;OK\x1b\\\x1b[?62;22c"), [{ cell: { w: 20, h: 44 } }, { graphics: true }, { asked: true }]);
   assert.deepEqual(events("\x1b_Gi=1;ENOTSUPPORTED:no\x1b\\"), [{ graphics: false }]);
   assert.deepEqual(events("\x1b[1;5C\x1b[I"), []); // not ours
@@ -137,6 +138,7 @@ test("the volume comes back as it was, also after muting", () => {
   for (const volume of [{ level: 100, muted: false }, { level: 1, muted: false }, { level: 60, muted: true }]) assert.deepEqual(volumeFrom(volumeText(volume)), volume);
   assert.equal(volumeText({ level: 50, muted: false }), "0.2500 50");
   assert.equal(volumeText({ level: 50, muted: true }), "0 50");
+  assert.deepEqual(volumeFrom("0.5", { level: 7, muted: true }), { level: 7, muted: true });
   for (const text of ["", "loud", "0.5", "0.5 900", "-1 -1"]) assert.deepEqual(volumeFrom(text), { level: 100, muted: false }, text);
   assert.deepEqual(volumeAt(0, 70), { level: 70, muted: true });
   assert.deepEqual(volumeAt(33.4, 70), { level: 33, muted: false });

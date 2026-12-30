@@ -67,9 +67,9 @@ export const stamp = mtime => {
 /** The volume is kept in a file that the players look at while they play: how loud, 0 to 1, and the level to show, 1 to
  *  100. That is the level to go back to, so it stays when the sound is muted. Ears need more than half for half as loud. */
 export const volumeText = ({ level, muted }) => `${muted ? 0 : ((level / 100) ** 2).toFixed(4)} ${level}`;
-export function volumeFrom(text) {
+export function volumeFrom(text, other = { level: 100, muted: false }) {
   const [loud, level] = text.trim().split(" ").map(Number);
-  return level >= 1 && level <= 100 ? { level: Math.round(level), muted: loud === 0 } : { level: 100, muted: false };
+  return level >= 1 && level <= 100 ? { level: Math.round(level), muted: loud === 0 } : other; // not there yet, or half written
 }
 /** The volume after it is set to `to`, 0 to 100. At 0 it is muted, and `before` is the level to go back to. */
 export const volumeAt = (to, before) => to >= 1 ? { level: Math.min(100, Math.round(to)), muted: false } : { level: before, muted: true };

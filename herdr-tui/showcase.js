@@ -30,7 +30,7 @@ async function media(...args) {
   if (r.code) throw new Error(r.stderr.trim() || "failed");
   return r.stdout;
 }
-const savedVolume = () => { try { return volumeFrom(readFileSync(VOLUME, "utf8")); } catch { return volumeFrom(""); } };
+const savedVolume = now => { try { return volumeFrom(readFileSync(VOLUME, "utf8"), now); } catch { return now ?? volumeFrom(""); } };
 const panes = async () => JSON.parse(await run(HERDR, ["pane", "list"])).result.panes;
 
 if (process.argv[2] === "open") await open(); else await view(process.argv[3]);
@@ -48,7 +48,7 @@ async function view(folder) {
   const sound = { from: 0, startedAt: 0, pid: null, turn: 0 };
   const style = join(STATE, "pictures"); // "blocks" if chosen with b
   let cell = null, graphics = null, coarse = (() => { try { return readFileSync(style, "utf8") === "blocks"; } catch { return false; } })();
-  let drawn = [], last = { hits: [] }, mode = "deep", watcher = null, source = null, held = null, scanning = false, again = false, restUntil = 0, queued = false, quiet = null;
+  let drawn = [], last = { hits: [] }, mode = "deep", watcher = null, source = null, held = null, waiting = false, scanning = false, again = false, restUntil = 0, queued = false, quiet = null;
   let picture = null; // what is on the screen: its key, and whether it was sent to the terminal
   const id = 1 + process.pid % 1000000;
 
@@ -191,8 +191,9 @@ async function view(folder) {
   function settle() {
     v.list = v.all.filter(i => v.filter === "all" || i.kind === v.filter);
     const now = v.item && v.list.find(i => i.path === v.item.path);
-    // A new file never cuts off a sound that is playing.
-    if (now && v.playing) show(now); else show(v.follow || !now ? v.list[0] ?? null : now);
+    // A new file never cuts off a sound that is playing, or takes a bar away from the pointer: then it waits.
+    waiting = Boolean(held) && !v.playing;
+    if (now && (v.playing || held)) show(now); else show(v.follow || !now ? v.list[0] ?? null : now);
   }
 
   function show(item) {
@@ -267,7 +268,7 @@ async function view(folder) {
     if (from >= v.shown.duration - 0.05) from = 0;
     Object.assign(sound, { from, startedAt: Date.now() + PLAYER_START });
     v.playing = true;
-    v.volume = savedVolume(); // another pane may have changed it
+    v.volume = savedVolume(v.volume);
     draw();
     try {
       const pid = (await media("play", v.shown.play, from, CLOSED, VOLUME)).trim();
@@ -285,7 +286,10 @@ async function view(folder) {
 
   function seek(to) {
     to = clamp(to, 0, v.shown?.duration ?? 0);
-    if (v.playing) play(to); else { sound.from = to; draw(); }
+    if (v.playing && to < v.shown.duration - 0.05) { play(to); return; } // from the end it would start over
+    if (v.playing) stop();
+    sound.from = to;
+    draw();
   }
 
   function setVolume(to) {
@@ -300,6 +304,7 @@ async function view(folder) {
   const copy = file => media("copy", file).catch(() => put(`\x1b]52;c;${Buffer.from(file).toString("base64")}\x07`)).then(() => say(words.copied));
   function act(what, more = {}) {
     const { item, shown } = v, isSound = item?.kind === "sound";
+    if (["mute", "louder", "quieter"].includes(what)) v.volume = savedVolume(v.volume); // another pane may have changed it
     if (what === "next") step(1);
     else if (what === "prev") step(-1);
     else if (what === "select") { v.follow = false; show(v.list.find(i => i.path === more.path) ?? v.item); }
@@ -329,16 +334,22 @@ async function view(folder) {
   const KEYS = { down: "next", j: "next", up: "prev", k: "prev", left: "back", h: "back", right: "forth", o: "open", enter: "open", r: "reveal", c: "copy", y: "copy", f: "filter", tab: "filter", l: "follow", b: "blocks", m: "mute", "+": "louder", "=": "louder", "-": "quieter", q: "quit" };
   // On a bar its first and last cell are its ends. The bars of a waveform have a width.
   const partOf = (hit, x) => clamp(hit.bar ? (x - hit.x0) / (hit.x1 - hit.x0 - 1) : (x - hit.x0 + 0.5) / (hit.x1 - hit.x0), 0, 1);
+  function letGo() {
+    held = null;
+    if (waiting) settle();
+  }
+
   function on(e) {
+    if (e.key && held) letGo(); // the terminal didn't say so
     if (e.cell) { if (e.cell.w > 0 && e.cell.h > 0) cell = e.cell; } else if (e.graphics !== undefined) graphics = e.graphics;
     else if (e.asked) { graphics ??= false; ready(); } // it answers this last, so it doesn't know the others
     else if (e.wheel) { if (v.shown?.text !== undefined && e.y < 2 + (v.lines ? (process.stdout.rows || 24) * 0.6 : 0)) act("scroll", { by: e.wheel * 3 }); else act(e.wheel > 0 ? "next" : "prev"); }
-    else if (e.click) { const hit = last.hits.find(h => h.y === e.y && e.x >= h.x0 && e.x < h.x1); held = hit && (hit.act === "seek" || hit.act === "volume") ? { hit, x: e.x, before: v.volume.level } : null; if (hit) act(hit.act, { ...hit, ...held, part: partOf(hit, e.x) }); }
+    else if (e.click) { const hit = last.hits.find(h => h.y === e.y && e.x >= h.x0 && e.x < h.x1); held = hit && (hit.act === "seek" || hit.act === "volume") ? { hit, x: e.x, before: savedVolume(v.volume).level } : null; if (hit) act(hit.act, { ...hit, ...held, part: partOf(hit, e.x) }); }
     else if (e.drag && held && e.x !== held.x) {
       held.x = e.x;
       const part = partOf(held.hit, e.x);
       if (held.hit.act === "volume") act("volume", { part, before: held.before }); else { held.to = part * (v.shown?.duration ?? 0); draw(); } // it jumps there when let go
-    } else if (e.drop && held) { const { to } = held; held = null; if (to !== undefined) seek(to); }
+    } else if (e.drop && held) { const { to } = held; held = null; if (to !== undefined) seek(to); letGo(); }
     else if (e.key === "space") act(v.item?.kind === "sound" ? "play" : v.item?.kind === "video" ? "open" : "none");
     else if (e.key === "pagedown" || e.key === "pageup") act("scroll", { by: e.key === "pageup" ? -half() : half() });
     else if (Object.hasOwn(KEYS, e.key)) act(KEYS[e.key]);
@@ -384,7 +395,8 @@ async function view(folder) {
   setInterval(() => { draw(); }, 30000); // the ages
   setInterval(() => {
     if (!v.playing) return;
-    if (position() >= v.shown.duration) { Object.assign(sound, { from: 0, pid: null }); v.playing = false; settle(); } else draw();
+    v.volume = savedVolume(v.volume); // another pane may have changed it
+    if (held?.to === undefined && position() >= v.shown.duration) { Object.assign(sound, { from: 0, pid: null }); v.playing = false; settle(); } else draw();
   }, 250);
 }
 

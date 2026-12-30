@@ -25,6 +25,7 @@ function start(project, state, more) {
     type(keys) { from = out.length; child.stdin.write(keys); },
     shows: (what, ms) => until(() => what.test(plain(out.slice(from))), ms).then(ok => assert.ok(ok, `${what} in ${JSON.stringify(plain(out.slice(from)).slice(-1500))}`)),
     sends: what => until(() => what.test(out.slice(from))).then(ok => assert.ok(ok, String(what))),
+    said: () => out.slice(from),
     done, child,
   };
 }
@@ -123,9 +124,27 @@ test("the bars are dragged, and the volume is kept", async t => {
   await v.shows(/▶ {2}0:01/);
   v.type("q");
   await v.done;
+  write(volume, "0.0400 20\n"); // by another pane
   const again = start(project, state);
   t.after(() => again.child.kill());
-  await again.shows(/━●─+ {2}90%/);
+  await again.shows(/ {2}20%/);
+  write(volume, "0.0900 30\n");
+  again.type("+");
+  await again.shows(/ {2}40%/);
+  again.type(" ");
+  await again.shows(/⏸ {2}0:0/);
+  again.type("\x1b[<0;70;14M\x1b[<0;70;14m"); // to the end: it stops there
+  await again.shows(/▶ {2}0:08 {2}━+● {2}0:08/);
+  await sleep(700);
+  assert.doesNotMatch(plain(again.said()), /0:00/);
+  again.type("\x1b[<0;42;14M");
+  await again.shows(/▶ {2}0:04/);
+  write(join(project, "newer.md"), "# Newer"); // it doesn't take the bar away from the pointer
+  await again.shows(/newer\.md/);
+  await sleep(700);
+  assert.doesNotMatch(plain(again.said()), /# Newer/);
+  again.type("\x1b[<16;42;14m"); // let go with Ctrl held
+  await again.shows(/# Newer/);
 });
 
 test("open starts one pane per tab, and then goes back to it", { skip: WINDOWS }, () => {

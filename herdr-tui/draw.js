@@ -227,7 +227,7 @@ export function read(data) {
   while (data) {
     let m;
     if ((m = /^\x1b\[<(\d+);(\d+);(\d+)([Mm])/.exec(data))) {
-      const b = Number(m[1]);
+      const b = Number(m[1]) & ~28; // without Shift, Alt and Ctrl
       if (b === 64 || b === 65) events.push({ wheel: b === 64 ? -1 : 1, x: m[2] - 1, y: m[3] - 1 });
       else if (b === 0) events.push({ [m[4] === "M" ? "click" : "drop"]: true, x: m[2] - 1, y: m[3] - 1 });
       else if (b === 32) events.push({ drag: true, x: m[2] - 1, y: m[3] - 1 });

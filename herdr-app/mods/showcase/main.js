@@ -15,7 +15,7 @@ const HEADER = 40, DETAILS = 44, ROW = 48, PAGER = 32;
 const PLAYER_START = 250; // ms from asking for a player until it is heard
 
 let words = WORDS.en;
-let volume = volumeFrom(""); // one for all sounds, in all tabs
+let volume = volumeFrom(""), known = false; // one for all sounds, in all tabs; known once it is read or set
 let fresh = true; // no copy of this version of the mod has started yet
 
 const hash = text => { let h = 5381; for (const c of text) h = ((h * 33) ^ c.codePointAt(0)) >>> 0; return h.toString(36); };
@@ -86,10 +86,12 @@ export default class Showcase extends View {
     this.held = null;     // where the seek bar is while it is dragged, in seconds
     this.seekBar = SliderState.new({ min: 0, max: 1, step: 0.001 });
     this.seekBar.on("change", (part, cx) => { this.held = part * (this.shown?.duration ?? 0); cx.notify(); });
-    this.seekBar.on("release", (part, cx) => { this.held = null; this.seek(part * (this.shown?.duration ?? 0), cx); cx.notify(); });
+    this.seekBar.on("release", (part, cx) => { this.held = null; this.seek(part * (this.shown?.duration ?? 0), cx); this.letGo(cx); });
     this.volumeBar = SliderState.new({ min: 0, max: 100, step: 1, value: 100 });
     this.volumeBar.on("change", (to, cx) => { this.before ??= volume.level; this.setVolume(volumeAt(to, this.before), cx); cx.notify(); });
-    this.volumeBar.on("release", () => { this.before = null; });
+    this.volumeBar.on("release", (_to, cx) => { this.before = null; this.letGo(cx); });
+    this.before = null;   // the volume before it was dragged
+    this.late = false;    // a new file waits until the bar is let go
     this.closed = `${own()}/${CACHE}/${hash(`${Date.now()} ${Math.random()}`)}.closed`; // see close()
     this.status = "loading";
     this.worded = checking(); // nothing is drawn before the language is known
@@ -98,7 +100,8 @@ export default class Showcase extends View {
     fresh = false;
     cx.spawn(async cx => {
       words = WORDS[(await media("language").catch(() => "en")).trim()] ?? WORDS.en;
-      if (reloaded) volume = volumeFrom(await media("volume", volumeFile()).catch(() => ""));
+      const kept = known ? null : await media("volume", volumeFile()).catch(() => null);
+      if (kept !== null && !known) { volume = volumeFrom(kept); known = true; }
       this.worded = true;
       cx.notify();
     });
@@ -159,6 +162,7 @@ export default class Showcase extends View {
     this.items = [];
     this.status = status;
     this.watch?.cancel();
+    this.held = this.before = null; // a bar that is no longer drawn isn't let go
     if (!this.current()) this.stop(cx);
   }
 
@@ -206,7 +210,8 @@ export default class Showcase extends View {
   settle(cx) {
     const now = this.current(), top = this.latest();
     if (!now && !top) this.stop(cx); // its file is gone, and there is nothing else
-    if (top && (!now || (!this.sound.playing && (!this.passes(now) || (this.follow && now.path !== top.path))))) this.select(top, cx, false);
+    this.late = !this.sound.playing && (this.held !== null || this.before !== null); // the bars stay under the pointer
+    if (top && (!now || (!this.sound.playing && !this.late && (!this.passes(now) || (this.follow && now.path !== top.path))))) this.select(top, cx, false);
     else if (now && this.shown?.key !== keyOf(now)) this.show(now, cx); // rewritten on disk
   }
 
@@ -381,7 +386,7 @@ export default class Showcase extends View {
     if (this.shown?.key === key) return;
     this.stop(cx);
     this.sound.from = 0;
-    this.held = null;
+    this.held = this.before = null;
     const shown = this.shown = { key, status: "loading" };
     cx.spawn(async cx => {
       try {
@@ -483,18 +488,27 @@ export default class Showcase extends View {
 
   seek(to, cx) {
     to = clamp(to, 0, this.shown?.duration ?? 0);
-    if (this.sound.playing) this.play(cx, to);
-    else this.sound.from = to;
+    const ended = to >= (this.shown?.duration ?? 0) - 0.05; // play() would start over
+    if (this.sound.playing && !ended) { this.play(cx, to); return; }
+    if (this.sound.playing) this.stop(cx);
+    this.sound.from = to;
+  }
+
+  /** After a bar was let go: shows what came up meanwhile. */
+  letGo(cx) {
+    if (this.late) this.settle(cx);
+    cx.notify();
   }
 
   setVolume(to, cx) {
     volume = to;
-    cx.spawn(async () => { await saveVolume(); });
+    known = true;
+    cx.spawn(async () => { await saveVolume(); }, { owner: null }); // also if this pane is closed meanwhile
   }
 
   tick(cx) {
     if (!this.sound.playing) return;
-    if (this.position() >= this.shown.duration) {
+    if (this.held === null && this.position() >= this.shown.duration) { // while it is dragged, that decides how it goes on
       Object.assign(this.sound, { playing: false, pid: null, from: 0 });
       this.settle(cx);
       cx.notify();
@@ -640,7 +654,7 @@ export default class Showcase extends View {
           .child(div().id("mute").size(24).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer().hover(s => s.bg(t.hover))
             .on_click((_e, cx) => { this.setVolume({ ...volume, muted: !volume.muted }, cx); cx.notify(); })
             .child(svg(`mods/showcase/${volume.muted ? "muted" : "volume"}.svg`).size(16).text_color(t.muted)))
-          .when(side >= 90, el => el.child(div().w(Math.min(88, side - 32)).flex_none().child(this.slider(this.volumeBar, volume.muted ? 0 : volume.level, Boolean(this.before), t))))));
+          .when(side >= 90, el => el.child(div().w(Math.min(88, side - 32)).flex_none().child(this.slider(this.volumeBar, volume.muted ? 0 : volume.level, this.before !== null, t))))));
   }
 
   preview(item, box, t) {
