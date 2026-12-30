@@ -4,13 +4,13 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { stripVTControlCharacters as plain } from "node:util";
-import { WORDS } from "../herdr-app/mods/showcase/common.js";
-import { blocks, clean, cut, frame, kitty, read as parse, waveform, width, wrap } from "../herdr-tui/draw.js";
+import { WORDS, volumeAt, volumeFrom, volumeStep, volumeText } from "../herdr-app/mods/showcase/common.js";
+import { blocks, clean, cut, frame, kitty, read as parse, slider, waveform, width, wrap } from "../herdr-tui/draw.js";
 import { REPO, WINDOWS, folder, read, sh, write } from "./helpers.js";
 
 const now = Math.floor(Date.now() / 1000);
 const item = (path, kind, more) => ({ path: `/p/${path}`, kind, mtime: now - 7200, size: 2048, ...more });
-const view = more => ({ lang: "en", words: WORDS.en, all: [], list: [], filter: "all", follow: true, status: "ready", root: "/p", item: null, shown: null, from: 0, scroll: 0, position: 0, playing: false, message: null, blocks: null, lines: () => [], ...more });
+const view = more => ({ lang: "en", words: WORDS.en, all: [], list: [], filter: "all", follow: true, status: "ready", root: "/p", item: null, shown: null, from: 0, scroll: 0, position: 0, playing: false, volume: { level: 100, muted: false }, message: null, blocks: null, lines: () => [], ...more });
 const only = (one, shown) => view({ all: [one], list: [one], item: one, shown: { status: "ready", ...shown } });
 
 test("a pane is exactly as large as it is told, whatever is in it", () => {
@@ -39,10 +39,16 @@ test("the list keeps the chosen file in sight, and says where it is", () => {
 
 test("a click on the waveform or a tab does what is drawn there", () => {
   const sound = frame(only(item("a.wav", "sound"), { duration: 65, peaks: Array(72).fill(50) }), 90, 30);
-  const wave = sound.hits.filter(h => h.act === "seek"), play = sound.hits.find(h => h.act === "play");
+  const wave = sound.hits.filter(h => h.act === "seek" && !h.bar), play = sound.hits.find(h => h.act === "play");
   assert.equal(wave.length, 8);
   assert.equal(wave[0].x1 - wave[0].x0, 72);
-  assert.match(plain(sound.rows[play.y]), /▶ {2}0:00 \/ 1:05/);
+  assert.match(plain(sound.rows[play.y]), /▶ {2}0:00 {2}●─+ {2}1:05/);
+  for (const [act, end] of [["seek", 0], ["volume", 1]]) { // the knob is where a click on it goes
+    const bar = sound.hits.find(h => h.act === act && h.bar), row = plain(sound.rows[bar.y]);
+    assert.equal(row.slice(bar.x0, bar.x1).indexOf("●"), end * (bar.x1 - bar.x0 - 1));
+    assert.match(row.slice(bar.x0, bar.x1), /^[━●─]+$/);
+  }
+  assert.ok(sound.hits.some(h => h.act === "mute"));
   for (const hit of sound.hits.filter(h => h.y === 0)) assert.equal(plain(sound.rows[0]).slice(hit.x0, hit.x1).trim(), hit.act === "follow" ? "Latest" : WORDS.en[hit.id]);
 });
 
@@ -63,6 +69,15 @@ test("text is measured and wrapped by cells", () => {
   assert.equal(cut("abc", 3), "abc");
   assert.deepEqual(wrap("日本語です\n\nhello big world", 9), ["日本語で", "す", "", "hello big", "world"]);
   assert.equal(wrap("x".repeat(25), 10).length, 3);
+});
+
+test("the volume says when it is muted, and stays in sight in a small pane", () => {
+  const sound = more => ({ ...only(item("a.wav", "sound"), { duration: 65, peaks: Array(72).fill(50) }), ...more });
+  const text = (v, w, h) => frame(v, w, h).rows.map(plain).join("\n");
+  assert.match(text(sound({ volume: { level: 60, muted: false } }), 60, 24), /Volume +━+●─+ {2}60%/);
+  assert.match(text(sound({ volume: { level: 60, muted: true } }), 60, 24), /Volume +●─+ {2}muted/);
+  assert.match(text(sound({ lang: "ja", words: WORDS.ja, volume: { level: 60, muted: true } }), 24, 9), /音量 +●─+ {2}消音/);
+  assert.deepEqual([0, 0.5, 1, 7].map(part => plain(slider(5, part))), ["●────", "━━●──", "━━━━●", "━━━━●"]);
 });
 
 test("the waveform is colored up to the playhead", () => {
@@ -90,7 +105,8 @@ test("pictures: in pieces for Kitty graphics, or two pixels per cell", () => {
 test("keys, clicks and answers are told apart, even in pieces", () => {
   const events = s => parse(s).events;
   assert.deepEqual(events("\x1b[A\x1bOBj \x1b[6~\x03"), ["up", "down", "j", "space", "pagedown", "q"].map(key => ({ key })));
-  assert.deepEqual(events("\x1b[<0;5;3M\x1b[<0;5;3m\x1b[<65;1;2M"), [{ click: true, x: 4, y: 2 }, { wheel: 1, x: 0, y: 1 }]);
+  assert.deepEqual(events("\x1b[<0;5;3M\x1b[<0;5;3m\x1b[<65;1;2M"), [{ click: true, x: 4, y: 2 }, { drop: true, x: 4, y: 2 }, { wheel: 1, x: 0, y: 1 }]);
+  assert.deepEqual(events("\x1b[<32;6;3M\x1b[<35;7;3M\x1b[<2;5;3M"), [{ drag: true, x: 5, y: 2 }]);
   assert.deepEqual(events("\x1b[6;44;20t\x1b_Gi=1;OK\x1b\\\x1b[?62;22c"), [{ cell: { w: 20, h: 44 } }, { graphics: true }, { asked: true }]);
   assert.deepEqual(events("\x1b_Gi=1;ENOTSUPPORTED:no\x1b\\"), [{ graphics: false }]);
   assert.deepEqual(events("\x1b[1;5C\x1b[I"), []); // not ours
@@ -115,4 +131,17 @@ test("run.sh passes over a Node.js that is too old or doesn't start", { skip: WI
   // Homebrew's own comes first where there is one: then it is that which starts, and finds no Herdr.
   if (!existsSync("/opt/homebrew/bin/node") && !existsSync("/usr/local/bin/node")) assert.equal(r.out, "started open\n");
   else assert.doesNotMatch(r.err, /needs Node/);
+});
+
+test("the volume comes back as it was, also after muting", () => {
+  for (const volume of [{ level: 100, muted: false }, { level: 1, muted: false }, { level: 60, muted: true }]) assert.deepEqual(volumeFrom(volumeText(volume)), volume);
+  assert.equal(volumeText({ level: 50, muted: false }), "0.2500 50");
+  assert.equal(volumeText({ level: 50, muted: true }), "0 50");
+  for (const text of ["", "loud", "0.5", "0.5 900", "-1 -1"]) assert.deepEqual(volumeFrom(text), { level: 100, muted: false }, text);
+  assert.deepEqual(volumeAt(0, 70), { level: 70, muted: true });
+  assert.deepEqual(volumeAt(33.4, 70), { level: 33, muted: false });
+  assert.deepEqual(volumeStep({ level: 95, muted: false }, 10), { level: 100, muted: false });
+  assert.deepEqual(volumeStep({ level: 10, muted: false }, -10), { level: 10, muted: true });
+  assert.deepEqual(volumeStep({ level: 10, muted: true }, 10), { level: 10, muted: false });
+  assert.deepEqual(volumeStep({ level: 10, muted: true }, -10), { level: 10, muted: true });
 });

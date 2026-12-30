@@ -4,9 +4,9 @@
 // image() only reads files inside Herdr's own folder and doesn't follow links, so what is shown is
 // copied to data/showcase/cache first. Mods have no sound element: programs outside play them.
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, ScrollHandle, TextView } from "gpui-base";
+import { v_flex, h_flex, ScrollHandle, Slider, SliderIndicator, SliderState, SliderThumb, SliderTrack, TextView } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, nextCommand, notify, panes, props, run, settings, spaces, theme, watchFolder, window } from "herdr";
-import { HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, clamp, clock, copied, drawnAs, kindOf, missingFrom, opens, since, slashes, stamp, windowsMedia } from "./common.js";
+import { HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, clamp, clock, copied, drawnAs, kindOf, missingFrom, opens, since, slashes, stamp, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia } from "./common.js";
 
 const CACHE = "data/showcase/cache";
 const OPEN = "data/showcase/open"; // see inboxLoop
@@ -15,6 +15,7 @@ const HEADER = 40, DETAILS = 44, ROW = 48, PAGER = 32;
 const PLAYER_START = 250; // ms from asking for a player until it is heard
 
 let words = WORDS.en;
+let volume = volumeFrom(""); // one for all sounds, in all tabs
 let fresh = true; // no copy of this version of the mod has started yet
 
 const hash = text => { let h = 5381; for (const c of text) h = ((h * 33) ^ c.codePointAt(0)) >>> 0; return h.toString(36); };
@@ -46,6 +47,15 @@ const files = out => out.split("\n").filter(Boolean).map(line => {
   return { path, mtime: Number(mtime), size: Number(size), kind: kindOf(path) };
 });
 
+const volumeFile = () => `${own()}/data/showcase/volume`;
+let saving = null, unsaved = false;
+/** Players hear of it through the file, while they play. A slider moves faster than it is written: the last one counts. */
+async function saveVolume() {
+  unsaved = true;
+  saving ??= (async () => { while (unsaved) { unsaved = false; await media("volume", volumeFile(), volumeText(volume)).catch(() => null); } })().finally(() => { saving = null; });
+  await saving;
+}
+
 // The folder of the focused terminal. While the keyboard is in a pane without one (this mod, right
 // after it opens), the terminal used last in this tab, else the tab's first.
 function place(last) {
@@ -73,17 +83,25 @@ export default class Showcase extends View {
     this.shown = null;    // what the preview holds: { key, status, ... }
     this.actual = false;  // picture at 100% instead of fitted
     this.sound = { pid: null, from: 0, startedAt: 0, playing: false, turn: 0 };
+    this.held = null;     // where the seek bar is while it is dragged, in seconds
+    this.seekBar = SliderState.new({ min: 0, max: 1, step: 0.001 });
+    this.seekBar.on("change", (part, cx) => { this.held = part * (this.shown?.duration ?? 0); cx.notify(); });
+    this.seekBar.on("release", (part, cx) => { this.held = null; this.seek(part * (this.shown?.duration ?? 0), cx); cx.notify(); });
+    this.volumeBar = SliderState.new({ min: 0, max: 100, step: 1, value: 100 });
+    this.volumeBar.on("change", (to, cx) => { this.before ??= volume.level; this.setVolume(volumeAt(to, this.before), cx); cx.notify(); });
+    this.volumeBar.on("release", () => { this.before = null; });
     this.closed = `${own()}/${CACHE}/${hash(`${Date.now()} ${Math.random()}`)}.closed`; // see close()
     this.status = "loading";
     this.worded = checking(); // nothing is drawn before the language is known
     if (checking()) return;
+    const reloaded = fresh;
+    fresh = false;
     cx.spawn(async cx => {
       words = WORDS[(await media("language").catch(() => "en")).trim()] ?? WORDS.en;
+      if (reloaded) volume = volumeFrom(await media("volume", volumeFile()).catch(() => ""));
       this.worded = true;
       cx.notify();
     });
-    const reloaded = fresh;
-    fresh = false;
     cx.spawn(async cx => {
       if (reloaded) await media("hush").catch(() => null); // a reload doesn't call close()
       await media("sweep", `${own()}/${CACHE}`, `${own()}/${OPEN}`).catch(() => null);
@@ -363,6 +381,7 @@ export default class Showcase extends View {
     if (this.shown?.key === key) return;
     this.stop(cx);
     this.sound.from = 0;
+    this.held = null;
     const shown = this.shown = { key, status: "loading" };
     cx.spawn(async cx => {
       try {
@@ -440,7 +459,7 @@ export default class Showcase extends View {
     Object.assign(s, { from, playing: true, startedAt: Date.now() + PLAYER_START });
     cx.spawn(async cx => {
       try {
-        const pid = (await media("play", file, from, this.closed)).trim();
+        const pid = (await media("play", file, from, this.closed, volumeFile())).trim();
         if (s.turn !== turn) { await media("stop", pid); return; } // stopped or moved meanwhile
         s.pid = pid;
       } catch (error) {
@@ -468,6 +487,11 @@ export default class Showcase extends View {
     else this.sound.from = to;
   }
 
+  setVolume(to, cx) {
+    volume = to;
+    cx.spawn(async () => { await saveVolume(); });
+  }
+
   tick(cx) {
     if (!this.sound.playing) return;
     if (this.position() >= this.shown.duration) {
@@ -490,11 +514,15 @@ export default class Showcase extends View {
 
   key(e, cx) {
     const item = this.current(), sound = item?.kind === "sound", pages = this.shown?.pages > 1;
+    const { control, alt, platform } = e.modifiers ?? {}, plain = !control && !alt && !platform, typed = e.key_char ?? e.keystroke; // + is elsewhere on every keyboard
     if (e.keystroke === "down" || e.keystroke === "j") this.step(1, cx);
     else if (e.keystroke === "up" || e.keystroke === "k") this.step(-1, cx);
     else if (e.keystroke === "space") { if (sound) this.toggle(cx); else if (item?.kind === "video") this.external("open", item.path, cx); else this.actual = !this.actual; }
     else if (sound && e.keystroke === "left") this.seek(this.position() - 5, cx);
     else if (sound && e.keystroke === "right") this.seek(this.position() + 5, cx);
+    else if (sound && e.keystroke === "m") this.setVolume({ ...volume, muted: !volume.muted }, cx);
+    else if (sound && plain && (typed === "+" || typed === "=")) this.setVolume(volumeStep(volume, 10), cx);
+    else if (sound && plain && typed === "-") this.setVolume(volumeStep(volume, -10), cx);
     else if (pages && e.keystroke === "left") this.turnPage(-1, cx);
     else if (pages && e.keystroke === "right") this.turnPage(1, cx);
     else return;
@@ -578,25 +606,41 @@ export default class Showcase extends View {
         .child(this.button("page-next", "›", t, cx => this.turnPage(1, cx))));
   }
 
+  /** A bar with a knob. The state knows where that is, also while it is dragged; `at` is where it belongs else. */
+  slider(state, at, held, t) {
+    if (!held && Math.abs(state.value() - at) > state.step_value() / 2) state.set_value(at);
+    return Slider.new(state).child(SliderTrack.new(state).flex().items_center().h(20).w_full().cursor_pointer()
+      .child(SliderIndicator.new(state).relative().w_full().h(4).rounded(2).bg(t.border).range_style(fill => fill.rounded(2).bg(t.accent))
+        .child(SliderThumb.new(state).size(12).rounded(6).bg(t.accent).ml(-6).top(-4))));
+  }
+
   player(shown, box, t) {
-    const at = this.position(), part = shown.duration ? at / shown.duration : 0;
-    const width = Math.max(80, Math.min(560, box.width - 24)), tall = clamp(box.height - 90, 32, 120);
+    const at = this.held ?? this.position(), part = shown.duration ? at / shown.duration : 0;
+    const width = Math.max(80, Math.min(560, box.width - 24)), tall = clamp(box.height - 110, 24, 120), side = (width - 40) / 2;
     const peaks = shown.peaks.length ? shown.peaks : Array(BARS).fill(8);
-    return v_flex().size_full().items_center().justify_center().gap(14)
-      .child(h_flex().id("wave").w(width).h(tall).items_center().justify_between().cursor_pointer()
+    return v_flex().size_full().items_center().justify_center().gap(12)
+      .when(box.height >= 110, el => el.child(h_flex().id("wave").w(width).h(tall).items_center().justify_between().cursor_pointer()
         .on_mouse_down("left", (e, cx) => {
           if (!e.local_position || !e.bounds) return;
           this.seek(e.local_position.x / e.bounds.width * shown.duration, cx);
           cx.notify();
         })
         .children(peaks.map((peak, i) => div().flex_none().rounded(1).w(Math.max(1, width / peaks.length - 2))
-          .h(Math.max(2, peak / 100 * tall)).bg((i + 0.5) / peaks.length <= part ? t.accent : t.border))))
-      .child(h_flex().gap(12).items_center()
-        .child(div().w(44).text_size(12).text_color(t.muted).text_right().child(clock(at)))
-        .child(div().id("play").size(40).flex().items_center().justify_center().rounded(20).bg(t.solid).cursor_pointer()
+          .h(Math.max(2, peak / 100 * tall)).bg((i + 0.5) / peaks.length <= part ? t.accent : t.border)))))
+      .child(h_flex().w(width).flex_none().gap(10).items_center()
+        .child(div().flex_none().text_size(12).text_color(t.muted).child(clock(at)))
+        .child(div().flex_1().min_w(0).child(this.slider(this.seekBar, part, this.held !== null, t)))
+        .child(div().flex_none().text_size(12).text_color(t.dim).child(clock(shown.duration))))
+      .child(h_flex().w(width).flex_none().items_center()
+        .child(div().w(side).flex_none())
+        .child(div().id("play").size(40).flex_none().flex().items_center().justify_center().rounded(20).bg(t.solid).cursor_pointer()
           .hover(s => s.opacity(0.85)).on_click((_e, cx) => { this.toggle(cx); cx.notify(); })
           .child(svg(`mods/showcase/${this.sound.playing ? "pause" : "play"}.svg`).size(18).text_color(t.solid_foreground)))
-        .child(div().w(44).text_size(12).text_color(t.dim).child(clock(shown.duration))));
+        .child(h_flex().w(side).flex_none().items_center().justify_end().gap(4)
+          .child(div().id("mute").size(24).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer().hover(s => s.bg(t.hover))
+            .on_click((_e, cx) => { this.setVolume({ ...volume, muted: !volume.muted }, cx); cx.notify(); })
+            .child(svg(`mods/showcase/${volume.muted ? "muted" : "volume"}.svg`).size(16).text_color(t.muted)))
+          .when(side >= 90, el => el.child(div().w(Math.min(88, side - 32)).flex_none().child(this.slider(this.volumeBar, volume.muted ? 0 : volume.level, Boolean(this.before), t))))));
   }
 
   preview(item, box, t) {

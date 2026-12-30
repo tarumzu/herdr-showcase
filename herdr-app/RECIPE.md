@@ -17,8 +17,10 @@ One column, all colors from `theme()`, 13px text. From top to bottom:
    Latest. In a dialog, also Close.
 2. **Preview**, the space that is left, with 12px padding:
    - *Picture:* fitted and centered, never enlarged.
-   - *Sound:* 72 bars, up to 560px wide and 32–120px tall, `accent` up to the playhead and `border`
-     after it. Below them the position, a 40px round play/pause button in `solid`, and the length.
+   - *Sound:* 72 bars, up to 560px wide and 24–120px tall, `accent` up to the playhead and `border`
+     after it. Below them, just as wide, the position, a seek bar and the length. Below that a 40px round
+     play/pause button in `solid` in the middle, and on the right a speaker that mutes and an 88px volume bar.
+     Both bars are 4px high, `accent` up to a 12px knob and `border` after it.
    - *Video:* a still with a 48px round play button in the middle.
    - *PDF:* one page on white with a 1px border. With more than one page, a 32px row below it with
      ‹, `2 / 5` and ›.
@@ -55,9 +57,13 @@ be previewed, and a program that has to be installed first.
   hand turns following off.
 - **Changed files:** a file rewritten on disk is loaded again. A deleted one leaves the list.
 - **Clicks:** a row shows that file. A picture or page switches between fitted and actual size, and
-  scrolls when larger than its space. A video opens in the default app. The waveform seeks.
+  scrolls when larger than its space. A video opens in the default app. The waveform seeks. The
+  seek bar moves the position when it is let go, the volume bar is heard at once. Dragged to nothing it mutes, and
+  the speaker brings back the volume from before.
 - **Keys:** up/down or k/j step through the list. Space plays or pauses a sound, opens a video, or
   switches between fitted and actual size. Left/right move 5 seconds in a sound or one page in a PDF.
+  Minus and plus change the volume by 10, and M mutes.
+- **Volume:** one for all sounds, kept for the next time.
 - **Filters:** choosing one moves the preview to a file of that kind, unless a sound is playing.
 - **Dragging:** a file dropped from another app is shown. Rows can be dragged out as file paths.
 - **Closing** the pane or quitting Herdr stops the sound, even right after play was pressed.
@@ -74,7 +80,7 @@ One mod, `mods/showcase/`. No layout and no shipped mods.
 - `common.js`: the kinds of files, the wording, and how sizes and times are written.
 - `main.js`: the view. From `herdr`: `focused`, `panes`, `spaces`, `props`, `exec`, `watchFolder`,
   `nextCommand`, `notify`, `run`, `settings`, `theme`, `window`, `home`, `appHome`, `checking`,
-  `closeOverlay`. From `gpui-base`: `ScrollHandle` and `TextView`.
+  `closeOverlay`. From `gpui-base`: `ScrollHandle`, `Slider` and `TextView`.
 - Its `props`: `file` (show this one and don't follow), `from` (the terminal an agent opened it
   beside, which gets the keyboard back), `overlay` (set by Herdr in a dialog).
 - Its commands: `showcase.next`, `.prev`, `.play`, `.focus`, `.open:<path>`, and `.wake`, which does
@@ -103,7 +109,7 @@ One mod, `mods/showcase/`. No layout and no shipped mods.
   `show.sh`. It takes the JSON of Claude Code (`Read`), Codex (`view_image`), Gemini CLI
   (`read_file`), Cursor (`Read`) and Copilot CLI (`view`), and returns at once without printing.
 - `opencode.js`: the same for OpenCode, as a plugin that calls `on-read.sh`.
-- Art: seven small SVG icons, for the five kinds of file plus play and pause.
+- Art: nine small SVG icons, for the five kinds of file plus play, pause, volume and muted.
 
 ## Watch out
 
@@ -115,6 +121,11 @@ One mod, `mods/showcase/`. No layout and no shipped mods.
   container without an error: play ogg and opus from a WAV copy made by `afconvert`.
 - A player takes about 250ms to be heard, and its pid arrives after that. A pane closed in between
   would leave it playing, so give each view a marker file that its players watch.
+- The volume changes while a player runs: write it to `data/showcase/volume`, which players read 20 times a second.
+  `ffplay` can't be told, so `player.sh` starts it again where the sound is by then.
+- Ears need more than half for half as loud: play at the square of what the bar shows.
+- A `Slider` moves its own knob. Set its value from the position only while nobody drags it. Its knob starts at the top
+  of the bar, so lift it by half the difference.
 - Saving a mod's file reloads it without calling `close()`, so the first copy of a new version stops
   the players that the old one left.
 - Text can be selected only if no `on_mouse_down` above it stops the event. It then has the keyboard,
@@ -172,6 +183,7 @@ One mod, `mods/showcase/`. No layout and no shipped mods.
 - A picture saved into the project appears in the preview by itself.
 - A picture saved while a sound plays doesn't interrupt it.
 - `herdr-app do showcase.play` plays the chosen sound and the bars fill up; running it again pauses.
+- The seek bar and the volume can be dragged while a sound plays, and there is only ever one player.
 - An `.ogg` file can be heard.
 - After the pane is closed during a sound, no player process is left.
 - `show.sh a.png` in a terminal without the pane opens one and the keyboard stays in the terminal.

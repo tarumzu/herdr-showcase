@@ -6,7 +6,7 @@ import { mkdirSync, readFileSync, statSync, watch, writeFileSync } from "node:fs
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { HTML, KINDS, MARKDOWN, SKIPPED, SVG, WORDS, clamp, copied, drawnAs, kindOf, missingFrom, opens, slashes, windowsMedia } from "../herdr-app/mods/showcase/common.js";
+import { HTML, KINDS, MARKDOWN, SKIPPED, SVG, WORDS, clamp, copied, drawnAs, kindOf, missingFrom, opens, slashes, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia } from "../herdr-app/mods/showcase/common.js";
 import { FILTERS, blocks, bold, dim, frame, kitty, read, rekitty, unkitty, wrap } from "./draw.js";
 
 const WINDOWS = process.platform === "win32", join = WINDOWS ? (...parts) => slashes(path.join(...parts)) : path.join;
@@ -15,6 +15,7 @@ const STATE = process.env.HERDR_PLUGIN_STATE_DIR || join(homedir(), ".local/stat
 const CACHE = join(STATE, "cache"), CLOSED = join(CACHE, `closed-${process.pid}`);
 const HERDR = process.env.HERDR_BIN_PATH || "herdr", TAB = process.env.HERDR_TAB_ID, ME = process.env.HERDR_PANE_ID;
 const PLAYER_START = 250; // ms from asking for a player until it is heard
+const VOLUME = join(STATE, "volume"); // the players look at it while they play
 const paneFile = join(STATE, "panes", (TAB ?? "none").replace(/[^\w-]/g, "_"));
 
 const run = (command, args) => new Promise((done, fail) => {
@@ -29,6 +30,7 @@ async function media(...args) {
   if (r.code) throw new Error(r.stderr.trim() || "failed");
   return r.stdout;
 }
+const savedVolume = () => { try { return volumeFrom(readFileSync(VOLUME, "utf8")); } catch { return volumeFrom(""); } };
 const panes = async () => JSON.parse(await run(HERDR, ["pane", "list"])).result.panes;
 
 if (process.argv[2] === "open") await open(); else await view(process.argv[3]);
@@ -42,11 +44,11 @@ async function open() {
 async function view(folder) {
   const put = s => process.stdout.write(s);
   const lang = await media("language").then(out => out.trim() === "ja", () => false) ? "ja" : "en", words = WORDS[lang], mac = process.platform === "darwin";
-  const v = { lang, words, mac, all: [], list: [], filter: "all", follow: true, status: "loading", root: null, item: null, shown: null, from: 0, scroll: 0, position: 0, playing: false, message: null, blocks: null };
+  const v = { lang, words, mac, all: [], list: [], filter: "all", follow: true, status: "loading", root: null, item: null, shown: null, from: 0, scroll: 0, position: 0, playing: false, volume: savedVolume(), message: null, blocks: null };
   const sound = { from: 0, startedAt: 0, pid: null, turn: 0 };
   const style = join(STATE, "pictures"); // "blocks" if chosen with b
   let cell = null, graphics = null, coarse = (() => { try { return readFileSync(style, "utf8") === "blocks"; } catch { return false; } })();
-  let drawn = [], last = { hits: [] }, mode = "deep", watcher = null, source = null, scanning = false, again = false, restUntil = 0, queued = false, quiet = null;
+  let drawn = [], last = { hits: [] }, mode = "deep", watcher = null, source = null, held = null, scanning = false, again = false, restUntil = 0, queued = false, quiet = null;
   let picture = null; // what is on the screen: its key, and whether it was sent to the terminal
   const id = 1 + process.pid % 1000000;
 
@@ -74,7 +76,7 @@ async function view(folder) {
 
   function paint() {
     const W = process.stdout.columns || 80, H = process.stdout.rows || 24;
-    v.position = position();
+    v.position = held?.to ?? position();
     last = frame(v, W, H);
     v.scroll = clamp(v.scroll, 0, last.most ?? 0);
     let out = "";
@@ -199,6 +201,7 @@ async function view(folder) {
     if (v.shown?.key !== key) {
       stop();
       sound.from = 0;
+      held = null;
       v.scroll = 0;
       const shown = v.shown = item && { key, status: "loading" };
       if (item) load(item, key).then(got => Object.assign(shown, got, { status: "ready" }), error => { Object.assign(shown, { status: "error", needs: missingFrom(error) }); }).then(draw);
@@ -264,9 +267,10 @@ async function view(folder) {
     if (from >= v.shown.duration - 0.05) from = 0;
     Object.assign(sound, { from, startedAt: Date.now() + PLAYER_START });
     v.playing = true;
+    v.volume = savedVolume(); // another pane may have changed it
     draw();
     try {
-      const pid = (await media("play", v.shown.play, from, CLOSED)).trim();
+      const pid = (await media("play", v.shown.play, from, CLOSED, VOLUME)).trim();
       if (sound.turn === now) sound.pid = pid; else await media("stop", pid); // stopped or moved meanwhile
     } catch (error) { if (sound.turn === now) v.playing = false; say(missingFrom(error) ? words.needs(missingFrom(error)) : words.cantPlay); }
   }
@@ -284,6 +288,11 @@ async function view(folder) {
     if (v.playing) play(to); else { sound.from = to; draw(); }
   }
 
+  function setVolume(to) {
+    v.volume = to;
+    try { writeFileSync(VOLUME, `${volumeText(to)}\n`); } catch (error) { say(String(error.message)); }
+  }
+
   // ---- input
 
   const external = (what, file) => media(what, file).catch(error => say(missingFrom(error) ? words.needs(missingFrom(error)) : words.cantOpen));
@@ -296,6 +305,9 @@ async function view(folder) {
     else if (what === "select") { v.follow = false; show(v.list.find(i => i.path === more.path) ?? v.item); }
     else if (what === "play" && isSound) { if (v.playing) stop(); else play(); }
     else if (what === "seek" && isSound) seek(more.part * shown.duration);
+    else if (what === "mute" && isSound) setVolume({ ...v.volume, muted: !v.volume.muted });
+    else if (what === "volume" && isSound) setVolume(volumeAt(more.part * 100, more.before));
+    else if ((what === "louder" || what === "quieter") && isSound) setVolume(volumeStep(v.volume, what === "louder" ? 10 : -10));
     else if (what === "back" || what === "forth") { const by = what === "back" ? -1 : 1; if (isSound) seek(position() + by * 5); else if (shown?.pages > 1) turn(by); }
     else if (what === "page") turn(more.by);
     else if (what === "scroll") v.scroll += more.by;
@@ -314,12 +326,19 @@ async function view(folder) {
   }
 
   const half = () => Math.max(1, Math.floor((last.box?.rows ?? (process.stdout.rows || 24) / 2) / 2));
-  const KEYS = { down: "next", j: "next", up: "prev", k: "prev", left: "back", h: "back", right: "forth", o: "open", enter: "open", r: "reveal", c: "copy", y: "copy", f: "filter", tab: "filter", l: "follow", b: "blocks", q: "quit" };
+  const KEYS = { down: "next", j: "next", up: "prev", k: "prev", left: "back", h: "back", right: "forth", o: "open", enter: "open", r: "reveal", c: "copy", y: "copy", f: "filter", tab: "filter", l: "follow", b: "blocks", m: "mute", "+": "louder", "=": "louder", "-": "quieter", q: "quit" };
+  // On a bar its first and last cell are its ends. The bars of a waveform have a width.
+  const partOf = (hit, x) => clamp(hit.bar ? (x - hit.x0) / (hit.x1 - hit.x0 - 1) : (x - hit.x0 + 0.5) / (hit.x1 - hit.x0), 0, 1);
   function on(e) {
     if (e.cell) { if (e.cell.w > 0 && e.cell.h > 0) cell = e.cell; } else if (e.graphics !== undefined) graphics = e.graphics;
     else if (e.asked) { graphics ??= false; ready(); } // it answers this last, so it doesn't know the others
     else if (e.wheel) { if (v.shown?.text !== undefined && e.y < 2 + (v.lines ? (process.stdout.rows || 24) * 0.6 : 0)) act("scroll", { by: e.wheel * 3 }); else act(e.wheel > 0 ? "next" : "prev"); }
-    else if (e.click) { const hit = last.hits.find(h => h.y === e.y && e.x >= h.x0 && e.x < h.x1); if (hit) act(hit.act, { ...hit, part: (e.x - hit.x0 + 0.5) / (hit.x1 - hit.x0) }); }
+    else if (e.click) { const hit = last.hits.find(h => h.y === e.y && e.x >= h.x0 && e.x < h.x1); held = hit && (hit.act === "seek" || hit.act === "volume") ? { hit, x: e.x, before: v.volume.level } : null; if (hit) act(hit.act, { ...hit, ...held, part: partOf(hit, e.x) }); }
+    else if (e.drag && held && e.x !== held.x) {
+      held.x = e.x;
+      const part = partOf(held.hit, e.x);
+      if (held.hit.act === "volume") act("volume", { part, before: held.before }); else { held.to = part * (v.shown?.duration ?? 0); draw(); } // it jumps there when let go
+    } else if (e.drop && held) { const { to } = held; held = null; if (to !== undefined) seek(to); }
     else if (e.key === "space") act(v.item?.kind === "sound" ? "play" : v.item?.kind === "video" ? "open" : "none");
     else if (e.key === "pagedown" || e.key === "pageup") act("scroll", { by: e.key === "pageup" ? -half() : half() });
     else if (Object.hasOwn(KEYS, e.key)) act(KEYS[e.key]);
@@ -332,7 +351,7 @@ async function view(folder) {
     watcher?.close();
     // The marker stops a player that is only just starting, too. Not in the background: this process ends now.
     try { if (WINDOWS) spawnSync(join(STATE, "bin/showcase.exe"), ["stop", sound.pid ?? "0", CLOSED], { windowsHide: true }); else spawnSync("sh", [MEDIA, "stop", sound.pid ?? "0", CLOSED]); } catch { /* nothing plays */ }
-    try { put(`${unkitty(id)}\x1b[?1000l\x1b[?1006l\x1b[?25h\x1b[?1049l`); process.stdin.setRawMode?.(false); } catch { /* the pane is gone */ }
+    try { put(`${unkitty(id)}\x1b[?1002l\x1b[?1000l\x1b[?1006l\x1b[?25h\x1b[?1049l`); process.stdin.setRawMode?.(false); } catch { /* the pane is gone */ }
     process.exit();
   }
   for (const signal of ["SIGTERM", "SIGHUP", "SIGINT"]) process.on(signal, quit);
@@ -352,7 +371,7 @@ async function view(folder) {
     got.events.forEach(on);
   });
   process.stdin.setRawMode?.(true);
-  put("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[2J\x1b[16t\x1b_Gi=1,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c");
+  put("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[2J\x1b[16t\x1b_Gi=1,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c");
   await Promise.race([asked, new Promise(done => { setTimeout(done, 1000); })]);
   process.stdout.on("resize", () => { drawn = []; if (picture?.sent) put(unkitty(id)); picture = null; v.blocks = null; put("\x1b[2J\x1b[16t"); draw(); });
   draw();

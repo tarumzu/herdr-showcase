@@ -1,10 +1,11 @@
 // media.sh with the tools of the system the tests run on: macOS, or Linux with what README.md lists.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { MOD, WRITTEN, aiff, caf, folder, pdf, png, read, sh, size, until, wav, write } from "./helpers.js";
+import { setTimeout as sleep } from "node:timers/promises";
+import { MOD, WRITTEN, aiff, caf, env, folder, pdf, png, read, sh, size, until, wav, write } from "./helpers.js";
 
 const media = (...args) => sh(join(MOD, "media.sh"), args.map(String));
 const good = (...args) => { const r = media(...args); assert.equal(r.code, 0, r.err); return r.out; };
@@ -326,6 +327,30 @@ test("on Linux a player that is stopped at once doesn't go on", async () => {
   sh("-c", [script, "sh", join(MOD, "platform/linux/player.sh")], { env: { PATH: `${dir}:/usr/bin:/bin` } });
   const alive = () => read(pids).trim().split("\n").filter(Boolean).filter(p => { try { process.kill(Number(p), 0); return true; } catch { return false; } });
   assert.ok(await until(() => !alive().length, 2000), `still there: ${alive()}`);
+});
+
+test("on Linux a new volume is heard from where the sound is by now", async t => {
+  const dir = folder(), log = join(dir, "log"), volume = write(join(dir, "volume"), "0.2500 50\n"), said = () => existsSync(log) ? read(log).trim().split("\n") : [];
+  write(join(dir, "ffplay"), `#!/bin/sh\necho "$*" >> '${log}'\nexec sleep 30\n`, 0o755);
+  const player = spawn("sh", [join(MOD, "platform/linux/player.sh"), "/a b.wav", "3", "", volume], { env: env({ PATH: `${dir}:/usr/bin:/bin` }) });
+  t.after(() => player.kill());
+  assert.ok(await until(() => said()[0]));
+  assert.match(said()[0], /-af volume=0\.2500 -ss 3 file:\/a b\.wav$/);
+  for (const text of ["", "0.", "loud", "2 9"]) { write(volume, text); await sleep(250); } // half written, or not by us
+  assert.equal(said().length, 1);
+  write(volume, "0 50\n");
+  assert.ok(await until(() => said()[1]));
+  assert.match(said()[1], /-af volume=0 -ss [3-6](\.\d+)? /);
+  if (process.platform === "linux") assert.ok(Number(/-ss (\S+)/.exec(said()[1])[1]) > 3.8, said()[1]);
+  await sleep(400);
+  assert.equal(said().length, 2);
+});
+
+test("the volume is kept in a file", () => {
+  const file = join(folder(), "new/volume");
+  assert.equal(good("volume", file), "");
+  assert.equal(good("volume", file, "0.3600 60"), "0.3600 60\n");
+  assert.equal(good("volume", file), "0.3600 60\n");
 });
 
 test("anything else is a mistake", () => assert.equal(media("nope").code, 2));

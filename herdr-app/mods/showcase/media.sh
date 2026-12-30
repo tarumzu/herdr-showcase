@@ -17,9 +17,11 @@
 #   media.sh text  <src>                      "all" or "cut", then the text as UTF-8
 #   media.sh wave  <src> <bars> [copy.wav]    duration in seconds, then peaks from 0 to 100;
 #                                             also decodes the sound to copy.wav if asked
-#   media.sh play  <src> <from-seconds> <marker>  starts playing, prints the pid
+#   media.sh play  <src> <from-seconds> <marker> [volume file]  starts playing, prints the pid
 #   media.sh stop  <pid> [marker]             stops a player started by "play"; creating the marker
 #                                             stops every player that was given it, even a later one
+#   media.sh volume <file> [text]             writes the volume file, which players look at all the time: how
+#                                             loud, 0 to 1, then what the view notes; prints what is in it
 #   media.sh open|reveal <file>               in the default app, or in the file manager
 #   media.sh copy  <text>                     to the clipboard
 #   media.sh language                         "ja" or "en"
@@ -214,13 +216,18 @@ wave)
   ;;
 play)
   can_play
-  player "$2" "${3:-0}" "$4" </dev/null >/dev/null 2>&1 &
+  player "$2" "${3:-0}" "$4" "$5" </dev/null >/dev/null 2>&1 &
   echo $!
   ;;
 stop)
   if [ -n "$3" ]; then mkdir -p "$(dirname "$3")"; : >"$3"; fi
   # Only ever kill our own player, even if the pid was reused.
   case "$(ps -o command= -p "$2" 2>/dev/null)" in *"$PLAYER"*) kill "$2" ;; esac
+  exit 0
+  ;;
+volume)
+  if [ -n "$3" ]; then mkdir -p "$(dirname "$2")" && printf '%s\n' "$3" >"$2" || exit 1; fi
+  cat "$2" 2>/dev/null
   exit 0
   ;;
 hush)
@@ -242,5 +249,5 @@ sweep)
   mkdir -p "$@" && find "$@" -type f -mtime +2 -delete 2>/dev/null
   exit 0
   ;;
-*) echo "usage: media.sh root|scan|facts|locate|folder|thumb|bitmap|full|look|page|text|wave|play|stop|hush|open|reveal|copy|language|inbox|sweep" >&2; exit 2 ;;
+*) echo "usage: media.sh root|scan|facts|locate|folder|thumb|bitmap|full|look|page|text|wave|play|stop|volume|hush|open|reveal|copy|language|inbox|sweep" >&2; exit 2 ;;
 esac
