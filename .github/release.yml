@@ -1,0 +1,4 @@
+# What the notes of a release leave out.
+changelog:
+  exclude:
+    labels: [dependencies]
