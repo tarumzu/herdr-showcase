@@ -71,6 +71,7 @@ One mod, `mods/showcase/`. No layout and no shipped mods.
 
 - `mod.json`: `"place": "none"`, focusable, a dialog of 760px by 85% height, two palette entries
   (`pane.split` to the right with this mod, and `mod.open`), and a link rule for file paths.
+- `common.js`: the kinds of files, the wording, and how sizes and times are written.
 - `main.js`: the view. From `herdr`: `focused`, `panes`, `spaces`, `props`, `exec`, `watchFolder`,
   `nextCommand`, `notify`, `run`, `settings`, `theme`, `window`, `home`, `appHome`, `checking`,
   `closeOverlay`. From `gpui-base`: `ScrollHandle` and `TextView`.

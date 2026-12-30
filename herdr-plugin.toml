@@ -1,0 +1,19 @@
+# Showcase for Herdr's TUI. The mod for the desktop app is in herdr-app/, and this uses its scripts.
+id = "tarumzu.showcase"
+name = "Showcase"
+version = "0.1.0"
+min_herdr_version = "0.9.5"
+description = "See and hear what your agents make: pictures, sounds, videos and documents, beside the terminal."
+platforms = ["macos"]
+
+[[actions]]
+id = "open"
+title = "Showcase: open beside"
+contexts = ["pane", "tab", "workspace"]
+command = ["sh", "herdr-tui/run.sh", "open"]
+
+[[panes]]
+id = "view"
+title = "Showcase"
+placement = "split"
+command = ["sh", "herdr-tui/run.sh", "view"]

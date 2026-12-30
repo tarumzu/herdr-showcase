@@ -6,63 +6,17 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, TextView } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, nextCommand, notify, panes, props, run, settings, spaces, theme, watchFolder, window } from "herdr";
+import { APP, KINDS, MARKDOWN, OGG, WORDS, baseName, bytes, clamp, clock, drawnAs, isJapanese, kindOf, since, stamp } from "./common.js";
 
-// What is listed. Source code and settings are left out: every edit would come up as the newest.
-const KINDS = [
-  { id: "image", types: "png jpg jpeg gif webp svg bmp tif tiff heic avif" },
-  { id: "sound", types: "mp3 wav m4a aac aif aiff flac caf ogg opus" },
-  { id: "video", types: "mp4 mov m4v webm" },
-  { id: "doc", types: "pdf md markdown txt csv tsv html htm docx xlsx pptx rtf" },
-  { id: "other", types: "apk aab ipa zip dmg" }, // and any other file that is opened by hand
-];
-const OGG = /\.(ogg|opus)$/i, MARKDOWN = /\.(md|markdown)$/i, PLAIN = /\.(txt|csv|tsv)$/i, PDF = /\.pdf$/i;
-const APP = /\.(apk|aab|ipa)$/i; // for a phone: nothing on a Mac opens them
 const CACHE = "data/showcase/cache";
 const OPEN = "data/showcase/open"; // see inboxLoop
 const BARS = 72;
 const HEADER = 40, DETAILS = 44, ROW = 48, PAGER = 32;
 const PLAYER_START = 250; // ms from asking for a player until it is heard
 
-// Japanese if it is the first of the preferred languages in macOS, else English. Set in init.
-const WORDS = {
-  en: {
-    all: "All", image: "Images", sound: "Audio", video: "Video", doc: "Docs", other: "Other", follow: "Latest", followShort: "Latest", close: "Close",
-    copy: "Copy path", open: "Open", copied: "Path copied", firstOnly: "start only",
-    now: "just now", minutes: n => `${n} min ago`, hours: n => `${n} h ago`, days: n => `${n} d ago`,
-    looking: "Looking for files…", loading: "Loading…",
-    none: "Nothing here yet", noneHint: "Images, audio, video, documents and packages made in this folder show up here",
-    remote: "Folders on another machine aren't supported", unreadable: "Couldn't read the folder",
-    broken: "Couldn't preview this file", brokenHint: "It may be damaged, or in a format that isn't supported",
-    cut: "Only the start is shown. Open the file to see the rest.",
-    missing: path => `File not found: ${path}`, cantPlay: "Couldn't play this file", cantOpen: "Couldn't open this file",
-  },
-  ja: {
-    all: "すべて", image: "画像", sound: "音声", video: "動画", doc: "文書", other: "その他", follow: "最新を追う", followShort: "最新", close: "閉じる",
-    copy: "パスをコピー", open: "開く", copied: "パスをコピーしました", firstOnly: "先頭だけ表示",
-    now: "たった今", minutes: n => `${n}分前`, hours: n => `${n}時間前`, days: n => `${n}日前`,
-    looking: "探しています…", loading: "読み込み中…",
-    none: "まだ何もありません", noneHint: "画像・音声・動画・文書・アプリのファイルがこのフォルダに作られると、ここに出ます",
-    remote: "別のマシンのフォルダには未対応です", unreadable: "フォルダを読めませんでした",
-    broken: "プレビューできませんでした", brokenHint: "ファイルが壊れているか、対応していない形式です",
-    cut: "長いので途中まで表示しています。全体は「開く」で見られます",
-    missing: path => `ファイルが見つかりません: ${path}`, cantPlay: "再生できませんでした", cantOpen: "開けませんでした",
-  },
-};
 let words = WORDS.en;
 let fresh = true; // no copy of this version of the mod has started yet
 
-const typeOf = path => /\.([^./]+)$/.exec(path)?.[1].toLowerCase() ?? "";
-const kindOf = path => KINDS.find(k => k.types.split(" ").includes(typeOf(path)))?.id ?? null;
-// How a document is drawn: its text, its pages, or the one picture Quick Look makes of it.
-const drawnAs = path => PDF.test(path) ? "pages" : MARKDOWN.test(path) || PLAIN.test(path) || !kindOf(path) ? "text" : "look";
-const baseName = path => path.split("/").pop();
-const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
-const clock = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
-const bytes = n => n < 1024 ? `${n} B` : n < 1048576 ? `${Math.round(n / 1024)} KB` : `${(n / 1048576).toFixed(1)} MB`;
-const stamp = mtime => {
-  const d = new Date(mtime * 1000), two = n => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
-};
 const hash = text => { let h = 5381; for (const c of text) h = ((h * 33) ^ c.codePointAt(0)) >>> 0; return h.toString(36); };
 const keyOf = item => `${hash(item.path)}-${item.mtime}-${item.size}`;
 // Plain text as a Markdown code block, with a fence longer than any in the text.
@@ -71,13 +25,7 @@ const fenced = text => {
   return `${fence}\n${text}\n${fence}`;
 };
 
-function ago(mtime) {
-  const s = Math.max(0, Date.now() / 1000 - mtime);
-  if (s < 60) return words.now;
-  if (s < 3600) return words.minutes(Math.floor(s / 60));
-  if (s < 86400) return words.hours(Math.floor(s / 3600));
-  return words.days(Math.floor(s / 86400));
-}
+const ago = mtime => since(mtime, words);
 
 async function media(...args) {
   const r = await exec("sh", [`${appHome()}/mods/showcase/media.sh`, ...args.map(String)], { timeout: 60000 });
@@ -118,7 +66,7 @@ export default class Showcase extends View {
     if (checking()) return;
     cx.spawn(async cx => {
       const r = await exec("defaults", ["read", "-g", "AppleLanguages"]).catch(() => null);
-      words = /^\(\s*"?ja\b/.test(r?.stdout ?? "") ? WORDS.ja : WORDS.en;
+      words = isJapanese(r?.stdout) ? WORDS.ja : WORDS.en;
       this.worded = true;
       cx.notify();
     });
