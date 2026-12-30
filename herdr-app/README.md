@@ -1,5 +1,9 @@
 # Showcase for Herdr's desktop app
 
+### → [Go to the main page](https://github.com/tarumzu/herdr-showcase#readme)
+
+The setup for macOS, Linux and Windows, the keys and everything else are there. This is the short version.
+
 See and hear what your agents make, right beside the terminal. Showcase lists the files that were made in
 your project, newest first, and previews each new one by itself: pictures, sounds, videos, PDFs, documents
 and app packages. It runs on macOS, Linux and Windows.
