@@ -1,2 +1,4 @@
 # Also on Windows, where Git may write CRLF otherwise.
 * text=auto eol=lf
+# Made from herdr-app/src by `npm run build`.
+herdr-app/mods/showcase/*.js linguist-generated

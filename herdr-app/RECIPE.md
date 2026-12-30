@@ -75,6 +75,10 @@ be previewed, and a program that has to be installed first.
 
 One mod, `mods/showcase/`. No layout and no shipped mods.
 
+The four `.js` files at its top are made from the TypeScript in `herdr-app/src` of the repository by
+`npm run build`, which only takes the types out: Herdr runs JavaScript, and installs a mod as it is.
+Change the TypeScript, not them.
+
 - `mod.json`: `"place": "none"`, focusable, a dialog of 760px by 85% height, two palette entries
   (`pane.split` to the right with this mod, and `mod.open`), and a link rule for file paths.
 - `common.js`: the kinds of files, the wording, and how sizes and times are written.

@@ -37,7 +37,7 @@ cp -R herdr-showcase/herdr-app/mods/showcase ~/.config/herdr-app/mods/
 herdr-app check ~/.config/herdr-app/mods/showcase
 ```
 
-**TUI.** It needs Herdr 0.9.5 and Node.js 20, or newer.
+**TUI.** It needs Herdr 0.9.5 and Node.js 22.18, or newer.
 
 ```sh
 herdr plugin install tarumzu/herdr-showcase
@@ -94,7 +94,7 @@ cp -R herdr-showcase/herdr-app/mods/showcase ~/.config/herdr-app/mods/
 herdr-app check ~/.config/herdr-app/mods/showcase
 ```
 
-**TUI.** It needs Herdr 0.9.5 and Node.js 20, or newer.
+**TUI.** It needs Herdr 0.9.5 and Node.js 22.18, or newer.
 
 ```sh
 herdr plugin install tarumzu/herdr-showcase
@@ -135,7 +135,7 @@ Copy-Item -Recurse herdr-showcase\herdr-app\mods\showcase "$HOME\.config\herdr-a
 herdr-app check "$HOME\.config\herdr-app\mods\showcase"
 ```
 
-**TUI.** It needs Herdr 0.9.5 and Node.js 20, or newer.
+**TUI.** It needs Herdr 0.9.5 and Node.js 22.18, or newer.
 
 ```powershell
 herdr plugin install tarumzu/herdr-showcase
@@ -388,6 +388,15 @@ are kept in `~/.config/herdr-app/data/showcase`, or for the TUI in the plugin's 
 what you added to other files: the key, the `PATH` line and the part for your agent.
 
 [RECIPE.md](herdr-app/RECIPE.md) describes the mod closely enough for an agent to build its own version.
+
+## Working on it
+
+It is written in TypeScript. The TUI runs that as it is; for the app, `npm run build` makes the JavaScript in
+`herdr-app/mods/showcase` from `herdr-app/src`. After `npm ci`:
+
+```sh
+npm run build && npm run lint && npm run typecheck && npm test
+```
 
 ## License
 

@@ -1,0 +1,814 @@
+// Pictures, sounds, videos, documents and packages in the focused terminal's project, newest first,
+// with a preview and a sound player.
+//
+// image() only reads files inside Herdr's own folder and doesn't follow links, so what is shown is
+// copied to data/showcase/cache first. Mods have no sound element: programs outside play them.
+import { View, div, svg, image } from "gpui-kit";
+import type { AsyncContext, Context, Element, FocusHandle, KeyEvent } from "gpui-kit";
+import { v_flex, h_flex, ScrollHandle, Slider, SliderIndicator, SliderState, SliderThumb, SliderTrack, TextView } from "gpui-base";
+import { appHome, checking, closeOverlay, exec, focused, home, nextCommand, notify, panes, props, run, settings, spaces, theme, watchFolder, window } from "herdr";
+import type { Item, Kind, Loaded, Shown, Volume, Words } from "./common.ts";
+import { HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, clamp, clock, copied, drawnAs, errorText, kindOf, missingFrom, opens, since, slashes, stamp, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia } from "./common.ts";
+
+type Color = `#${string}`;
+type Colors = Record<string, Color>; // see theme()
+type Place = { cwd: string; machine: string | null; pane: string | null };
+type Box = { width: number; height: number };
+type Status = "loading" | "ready" | "error" | "remote" | "wsl";
+type Filter = "all" | Kind;
+type Button = ReturnType<Showcase["button"]>;
+
+const CACHE = "data/showcase/cache";
+const OPEN = "data/showcase/open"; // see inboxLoop
+const BARS = 72;
+const HEADER = 40, DETAILS = 44, ROW = 48, PAGER = 32;
+const PLAYER_START = 250; // ms from asking for a player until it is heard
+
+let words: Words = WORDS.en;
+let volume = volumeFrom(""), known = false; // one for all sounds, in all tabs; known once it is read or set
+let fresh = true; // no copy of this version of the mod has started yet
+
+const hash = (text: string) => { let h = 5381; for (const c of text) h = ((h * 33) ^ c.codePointAt(0)!) >>> 0; return h.toString(36); };
+const keyOf = (item: Item) => `${hash(item.path)}-${item.mtime}-${item.size}`;
+// Plain text as a Markdown code block, with a fence longer than any in the text.
+const fenced = (text: string) => {
+  const fence = "`".repeat(Math.max(3, ...(text.match(/`+/g) ?? []).map(run => run.length + 1)));
+  return `${fence}\n${text}\n${fence}`;
+};
+
+const ago = (mtime: number) => since(mtime, words);
+
+const windows = () => /^[a-z]:[\\/]/i.test(appHome());
+const own = () => windows() ? slashes(appHome()) : appHome();
+const native = (path: string) => windows() ? backslashes(path) : path;
+
+let onWindows: ReturnType<typeof windowsMedia> | null = null;
+async function media(...given: (string | number)[]): Promise<string> {
+  const args = given.map(String);
+  if (windows() && settings().wsl) throw new Error(words.wsl); // exec() runs everything in there
+  if (windows()) onWindows ??= windowsMedia(`${own()}/mods/showcase`, `${own()}/data/showcase/bin`, (program, args, timeout) => exec(program, args, { timeout }));
+  const r = onWindows ? await onWindows(args) : await exec("sh", [`${own()}/mods/showcase/media.sh`, ...args], { timeout: 60000 });
+  if (r.code !== 0) throw new Error(r.stderr.trim() || "failed");
+  return r.stdout;
+}
+/** Files as the list has them; those that are gone are left out. */
+const files = (out: string): Item[] => out.split("\n").filter(Boolean).map(line => {
+  const [mtime, size, ...rest] = line.split("\t"), path = rest.join("\t");
+  return { path, mtime: Number(mtime), size: Number(size), kind: kindOf(path) ?? "other" };
+});
+
+const volumeFile = () => `${own()}/data/showcase/volume`;
+let saving: Promise<void> | null = null, unsaved = false;
+/** Players hear of it through the file, while they play. A slider moves faster than it is written: the last one counts. */
+async function saveVolume() {
+  unsaved = true;
+  saving ??= (async () => { while (unsaved) { unsaved = false; await media("volume", volumeFile(), volumeText(volume)).catch(() => null); } })().finally(() => { saving = null; });
+  await saving;
+}
+
+/** Says why something didn't work: a program that is missing, or else `what`. */
+function complain(error: unknown, what: string) {
+  const program = missingFrom(error);
+  notify({ title: "Showcase", body: program ? words.needs(program) : what, level: "error" });
+}
+
+// The folder of the focused terminal. While the keyboard is in a pane without one (this mod, right
+// after it opens), the terminal used last in this tab, else the tab's first.
+function place(last: string | null | undefined): Place | null {
+  const f = focused();
+  const here = panes().filter(p => p.tab === f?.tab && p.terminal && p.cwd);
+  const pane = here.find(p => p.pane === f?.pane) ?? here.find(p => p.pane === last) ?? here[0];
+  const space = spaces().find(s => s.active);
+  const cwd = (!f?.pane && f?.cwd) || pane?.cwd || space?.folder; // no pane: a layout's own terminal
+  return cwd ? { cwd, machine: space?.machine ?? null, pane: pane?.pane ?? null } : null;
+}
+
+export default class Showcase extends View {
+  // They get their values in init(). `declare` leaves nothing in the JavaScript.
+  declare handle: FocusHandle;
+  declare listScroll: ScrollHandle;
+  declare items: Item[];
+  declare extra: Item[];
+  declare given: { path: string; at: number } | null;
+  declare thumbs: Record<string, string | false>;
+  declare filter: Filter;
+  declare follow: boolean;
+  declare from: string | null | undefined;
+  declare selected: string | null;
+  declare shown: Shown | null;
+  declare actual: boolean;
+  declare sound: { pid: string | null; from: number; startedAt: number; playing: boolean; turn: number };
+  declare held: number | null;
+  declare before: number | null;
+  declare late: boolean;
+  declare seekBar: SliderState;
+  declare volumeBar: SliderState;
+  declare closed: string;
+  declare status: Status;
+  declare error: string;
+  declare worded: boolean;
+  // Which folder is shown, and the search for its files.
+  declare where: Place | undefined;
+  declare source: string | null | undefined; // the terminal that was used last
+  declare root: string | null;
+  declare mode: string;
+  declare watch: ReturnType<typeof watchFolder> | undefined;
+  declare boxWatch: ReturnType<typeof watchFolder> | undefined;
+  declare scanning: Promise<void> | null;
+  declare scanAgain: boolean;
+  declare restUntil: number;
+  declare drawing: boolean;
+  declare drawAgain: boolean;
+  declare box: string | undefined; // see inboxLoop
+  declare pane: string | undefined;
+  declare size: Box | undefined;
+  declare inText: boolean; // whether the keyboard is in the text of a preview
+  declare pressed: "text" | null;
+
+  init(_props: unknown, cx: AsyncContext) {
+    const p = props() ?? {};
+    this.handle = cx.focus_handle();
+    this.listScroll = ScrollHandle.new();
+    this.items = [];      // { path, mtime, size, kind }
+    this.extra = [];      // from outside the list: links, drops, commands, agents
+    this.given = null;    // what an agent asked to show: { path, at }, the latest until a newer file
+    this.thumbs = {};     // key -> cached file, or false when it can't be drawn
+    this.filter = "all";
+    this.follow = !p.file; // show whatever was made last
+    this.from = p.from;    // the terminal pane an agent opened this beside
+    this.selected = null;
+    this.shown = null;    // what the preview holds: { key, status, ... }
+    this.actual = false;  // picture at 100% instead of fitted
+    this.sound = { pid: null, from: 0, startedAt: 0, playing: false, turn: 0 };
+    this.held = null;     // where the seek bar is while it is dragged, in seconds
+    this.seekBar = SliderState.new({ min: 0, max: 1, step: 0.001 });
+    this.seekBar.on("change", (part, cx) => { this.held = Number(part) * (this.shown?.duration ?? 0); cx.notify(); });
+    this.seekBar.on("release", (part, cx) => { this.held = null; this.seek(Number(part) * (this.shown?.duration ?? 0), cx); this.letGo(cx); });
+    this.volumeBar = SliderState.new({ min: 0, max: 100, step: 1, value: 100 });
+    this.volumeBar.on("change", (to, cx) => { this.before ??= volume.level; this.setVolume(volumeAt(Number(to), this.before), cx); cx.notify(); });
+    this.volumeBar.on("release", (_to, cx) => { this.before = null; this.letGo(cx); });
+    this.before = null;   // the volume before it was dragged
+    this.late = false;    // a new file waits until the bar is let go
+    this.closed = `${own()}/${CACHE}/${hash(`${Date.now()} ${Math.random()}`)}.closed`; // see close()
+    this.status = "loading";
+    this.worded = checking(); // nothing is drawn before the language is known
+    if (checking()) return;
+    const reloaded = fresh;
+    fresh = false;
+    cx.spawn(async cx => {
+      words = (await media("language").catch(() => "en")).trim() === "ja" ? WORDS.ja : WORDS.en;
+      const kept = known ? null : await media("volume", volumeFile()).catch(() => null);
+      if (kept !== null && !known) { volume = volumeFrom(kept); known = true; }
+      this.worded = true;
+      cx.notify();
+    });
+    cx.spawn(async cx => {
+      if (reloaded) await media("hush").catch(() => null); // a reload doesn't call close()
+      await media("sweep", `${own()}/${CACHE}`, `${own()}/${OPEN}`).catch(() => null);
+      this.inboxLoop(cx, Boolean(p.overlay));
+    });
+    cx.spawn(async cx => {
+      for (;;) { this.command(await nextCommand(), cx); cx.notify(); }
+    });
+    if (p.file) cx.spawn(async cx => { await this.open(p.file, cx); });
+    if (p.overlay) this.handle.focus();
+    this.watchLoop(cx);
+    // Only the clock and playhead need this; it does nothing while no sound plays.
+    cx.timer.every(250, cx => this.tick(cx));
+    // On Linux Herdr doesn't watch folders that Git ignores, and that is where builds go.
+    cx.timer.every(5000, cx => {
+      const w = window();
+      if (w?.platform === "linux" && w.visible && this.root && this.mode !== "shallow" && !this.scanning && Date.now() > this.restUntil) cx.spawn(async cx => { await this.scan(cx).catch(() => null); });
+    });
+  }
+
+  async close() {
+    this.watch?.cancel();
+    this.boxWatch?.cancel();
+    // The marker also stops a player that was asked for but hasn't said its pid yet.
+    if (this.sound.turn) await media("stop", this.sound.pid ?? 0, this.closed).catch(() => null);
+  }
+
+  // ---- finding files
+
+  moveTo(where: Place, cx: Context) {
+    this.where = where;
+    if (where.machine) { this.leave("remote", cx); return; }
+    if (windows() && settings().wsl) { this.leave("wsl", cx); return; }
+    cx.spawn(async cx => {
+      let moved = false;
+      try {
+        const [root, mode] = (await media("root", where.cwd)).split("\n");
+        if (this.where !== where || root === this.root) return; // another folder of the same project
+        this.leave("loading", cx);
+        this.root = root!;
+        this.mode = mode!;
+        moved = true;
+        await this.scan(cx);
+      } catch (error) {
+        if (this.where !== where) return;
+        this.leave("error", cx, moved ? this.root : null);
+        this.error = errorText(error);
+        cx.notify();
+      }
+    });
+  }
+
+  /** The list goes away, and with it what stops a sound. */
+  leave(status: Status, cx: Context, root: string | null = null) {
+    this.root = root;
+    this.items = [];
+    this.status = status;
+    this.watch?.cancel();
+    this.held = this.before = null; // a bar that is no longer drawn isn't let go
+    if (!this.current()) this.stop(cx);
+  }
+
+  // One at a time, or an older result could come in last. What changes meanwhile is looked at right after it.
+  async scan(cx: Context) {
+    if (this.scanning) { this.scanAgain = true; return this.scanning; }
+    const start = Date.now();
+    this.scanning = (async () => { do {
+      this.scanAgain = false;
+      try { await this.scanOnce(cx); } catch (error) { if (!this.scanAgain) throw error; } // it may be of the folder before
+    } while (this.scanAgain); })();
+    try { await this.scanning; } finally {
+      this.scanning = null;
+      this.restUntil = Date.now() + 3 * (Date.now() - start); // a big project isn't searched all the time
+    }
+  }
+
+  async scanOnce(cx: Context) {
+    const root = this.root;
+    if (!root) return;
+    const out = await media("scan", root, this.mode, `${own()}/data`, ...KINDS.map(k => k.types.replaceAll(" ", ",")));
+    await this.recheck();
+    if (this.root !== root) return;
+    const first = !this.items.length;
+    this.items = files(out);
+    this.status = "ready";
+    this.settle(cx);
+    if (first) this.reveal();
+    this.drawThumbs(cx);
+    cx.notify();
+  }
+
+  // Files from outside the list aren't watched: see which still exist, and as what.
+  async recheck() {
+    const asked = this.extra.map(e => e.path);
+    if (!asked.length) return;
+    const out = await media("facts", ...asked).catch(() => null);
+    if (out === null) return;
+    const found = new Map(files(out).map(f => [f.path, f]));
+    // Others may have come in meanwhile: they stay.
+    this.extra = this.extra.filter(e => found.has(e.path) || !asked.includes(e.path)).map(e => { const f = found.get(e.path); return f ? { ...e, mtime: f.mtime, size: f.size } : e; });
+  }
+
+  // Shows what should be shown now. Never takes a sound away while it plays.
+  settle(cx: Context) {
+    const now = this.current(), top = this.latest();
+    if (!now && !top) this.stop(cx); // its file is gone, and there is nothing else
+    this.late = !this.sound.playing && (this.held !== null || this.before !== null); // the bars stay under the pointer
+    if (top && (!now || (!this.sound.playing && !this.late && (!this.passes(now) || (this.follow && now.path !== top.path))))) this.select(top, cx, false);
+    else if (now && this.shown?.key !== keyOf(now)) this.show(now, cx); // rewritten on disk
+  }
+
+  watchLoop(cx: Context) {
+    cx.spawn(async cx => {
+      let due = false;
+      for (;;) {
+        if (!this.root) { await cx.sleep(300); continue; }
+        if (this.mode === "shallow") { // a home folder or disk is too big to watch
+          await cx.sleep(windows() ? 15000 : 5000); // there every program that starts holds up typing for a moment
+          if (window()?.visible) await this.scan(cx).catch(() => null);
+          continue;
+        }
+        const root = this.root, cache = `${own()}/data/`;
+        try {
+          const watch = this.watch = watchFolder(root); // before the scan, so nothing falls between
+          if (due) {
+            await cx.sleep(300); // let the file finish
+            await this.scan(cx);
+          }
+          const paths = windows() ? (await watch).map(slashes) : await watch;
+          due = this.root === root && await this.matters(root, paths.filter(p => !p.startsWith(cache)));
+        } catch {
+          await cx.sleep(5000);
+          await this.scan(cx).catch(() => null);
+        }
+      }
+    });
+  }
+
+  // Of a folder that is moved in or out only its own path is reported, not the files in it.
+  async matters(root: string, paths: string[]) {
+    if (paths.some(p => p === root || (kindOf(p) && !SKIPPED.test(p)))) return true;
+    let rest = paths.filter(p => !kindOf(p) && !SKIPPED.test(p));
+    if (rest.some(p => this.items.some(i => i.path.startsWith(`${p}/`)))) return true;
+    if (windows()) { // a look at them takes as long as a scan
+      if (rest.some(p => !baseName(p).includes("."))) return true;
+      rest = rest.filter(p => !SOURCE.test(p));
+    }
+    return rest.length > 0 && media("folder", ...rest.slice(0, 100)).then(() => true, () => false);
+  }
+
+  // The other end of show.sh, for agents: it writes the files to show to data/showcase/open/<tab>.
+  // <tab>.pane next to it says which pane shows them, so show.sh doesn't open another.
+  inboxLoop(cx: Context, overlay: boolean) {
+    cx.spawn(async cx => {
+      let last: string | null = null;
+      for (;;) {
+        if (!this.box) { await cx.sleep(300); continue; }
+        const { box, pane } = this;
+        try {
+          const watch = this.boxWatch = watchFolder(`${own()}/${OPEN}`);
+          const [at, ...paths] = (await media("inbox", box, pane ?? "")).split("\n").filter(Boolean);
+          const note = [box, at, ...paths].join("\n");
+          // A dialog was opened for something else: only what comes in after that is for it.
+          if (paths.length && note !== last && !(overlay && last === null)) await this.give(paths, Number(at), cx);
+          last = note;
+          if (this.box === box && this.pane === pane) await Promise.race([watch, cx.sleep(30000)]);
+          watch.cancel();
+        } catch { await cx.sleep(3000); }
+      }
+    });
+  }
+
+  async give(paths: string[], at: number, cx: Context) {
+    this.extra = [...paths.map((path): Item => ({ path, mtime: 0, size: 0, kind: kindOf(path) ?? "other" })), ...this.extra.filter(e => !paths.includes(e.path))].slice(0, 20);
+    await this.recheck();
+    const first = paths.find(path => this.extra.some(e => e.path === path));
+    if (!first) return;
+    this.given = { path: first, at };
+    this.follow = true;
+    this.filter = "all";
+    this.settle(cx);
+    this.reveal();
+    this.drawThumbs(cx);
+    cx.notify();
+  }
+
+  drawThumbs(cx: Context) {
+    if (this.drawing) { this.drawAgain = true; return; }
+    this.drawing = true;
+    cx.spawn(async cx => {
+      try {
+        do {
+          this.drawAgain = false;
+          // Pictures first: the others take longer. One that takes too long doesn't hold up the rest.
+          const limit = window()?.platform === "macos" ? 8 : 20; // LibreOffice is slow to start
+          const todo = this.all().sort((a, b) => Number(a.kind !== "image") - Number(b.kind !== "image"))
+            .filter(i => i.kind !== "sound" && i.kind !== "other" && !(i.kind === "doc" && drawnAs(i.path) === "text"));
+          if (windows()) await this.drawTogether(todo, cx);
+          for (const item of todo) {
+            const key = keyOf(item);
+            if (this.thumbs[key] !== undefined) continue;
+            const file = `${CACHE}/${key}.thumb.png`;
+            this.thumbs[key] = await media(item.kind === "image" ? "thumb" : "look", item.path, `${own()}/${file}`, 160, limit).then(() => file, () => false as const);
+            cx.notify();
+          }
+        } while (this.drawAgain);
+      } finally { this.drawing = false; }
+    });
+  }
+
+  // Windows is slow to start programs, so there one draws several pictures. It can't draw SVG, but Herdr can.
+  async drawTogether(todo: Item[], cx: Context) {
+    const pictures = todo.filter(i => i.kind === "image" && this.thumbs[keyOf(i)] === undefined);
+    for (const item of pictures.filter(i => SVG.test(i.path))) {
+      const file = `${CACHE}/${keyOf(item)}.thumb`;
+      this.thumbs[keyOf(item)] = await media("full", item.path, `${own()}/${file}`).then(() => `${file}.svg`, () => false as const);
+      cx.notify();
+    }
+    for (const rest = pictures.filter(i => !SVG.test(i.path)); rest.length;) {
+      const some = rest.splice(0, 10), file = (i: Item) => `${CACHE}/${keyOf(i)}.thumb.png`;
+      const drawn = await media("thumbs", 160, ...some.flatMap(i => [i.path, `${own()}/${file(i)}`])).then(out => out.split("\n"), () => null);
+      if (!drawn) continue; // one of them takes too long: they are drawn one by one after this
+      some.forEach((item, n) => { this.thumbs[keyOf(item)] = drawn[n] === "1" && file(item); });
+      cx.notify();
+    }
+  }
+
+  // Opens one file from anywhere: a clicked link, a drop, `herdr-app do showcase.open:<path>`.
+  async open(path: string, cx: Context) {
+    if (path.startsWith("~/") || (windows() && path.startsWith("~\\"))) path = `${home()}${path.slice(1)}`;
+    const [found] = files(await media("locate", path).catch(() => ""));
+    if (!found) { notify({ title: "Showcase", body: words.missing(path), level: "error" }); return; }
+    this.extra = [found, ...this.extra.filter(e => e.path !== found.path)].slice(0, 20);
+    this.filter = "all";
+    this.select(found, cx);
+    this.reveal();
+    this.drawThumbs(cx);
+    cx.notify();
+  }
+
+  // ---- choosing
+
+  all() {
+    const listed = new Set(this.items.map(i => i.path));
+    return [...this.extra.filter(e => !listed.has(e.path)), ...this.items];
+  }
+  passes(item: Item) { return this.filter === "all" || item.kind === this.filter; }
+  visible() { return this.all().filter(i => this.passes(i)); }
+  reveal() { const at = this.visible().findIndex(i => i.path === this.selected); if (at >= 0) this.listScroll.scroll_to_item(at); }
+  latest() {
+    const top = this.items.find(i => this.passes(i));
+    const { given } = this, asked = given && (!top || top.mtime <= given.at) ? this.visible().find(i => i.path === given.path) : null;
+    return asked ?? top ?? null;
+  }
+  current() { return this.all().find(i => i.path === this.selected) ?? null; }
+
+  select(item: Item, cx: Context, byHand = true) {
+    if (byHand) this.follow = false;
+    if (this.selected !== item.path) this.actual = false;
+    if (this.inText && this.selected !== item.path) { // the text goes away, and the keyboard with it
+      this.inText = false;
+      if (props()?.overlay || focused()?.pane === this.pane) this.handle.focus();
+    }
+    this.selected = item.path;
+    this.show(item, cx);
+  }
+
+  step(by: number, cx: Context) {
+    const list = this.visible();
+    if (!list.length) return;
+    const at = list.findIndex(i => i.path === this.selected);
+    const next = clamp(at < 0 ? 0 : at + by, 0, list.length - 1);
+    this.select(list[next]!, cx);
+    this.listScroll.scroll_to_item(next);
+  }
+
+  show(item: Item, cx: Context) {
+    const key = keyOf(item);
+    if (this.shown?.key === key) return;
+    this.stop(cx);
+    this.sound.from = 0;
+    this.held = this.before = null;
+    const shown: Shown = this.shown = { key, status: "loading" };
+    cx.spawn(async cx => {
+      try {
+        Object.assign(shown, await this.load(item, key), { status: "ready" });
+      } catch (error) { Object.assign(shown, { status: "error", needs: missingFrom(error) }); }
+      cx.notify();
+    });
+  }
+
+  async load(item: Item, key: string): Promise<Loaded> {
+    const out = `${CACHE}/${key}`;
+    if (item.kind === "image") {
+      const [, file, w, h] = (await media("full", item.path, `${own()}/${out}`)).trim().match(/^(.*) (\d+) (\d+)$/)!;
+      return { file: `${CACHE}/${file}`, w: Number(w), h: Number(h) };
+    }
+    if (item.kind === "sound") {
+      // macOS decodes Ogg but its player won't play it, so that plays from a WAV copy.
+      const copy = copied(item.path, windows()) ? `${own()}/${out}.wav` : null;
+      const [seconds, peaks = ""] = (await media("wave", item.path, BARS, copy ?? "")).split("\n");
+      return { play: copy ?? item.path, duration: Number(seconds), peaks: peaks.trim().split(" ").filter(Boolean).map(Number) };
+    }
+    const look = async (limit = 30) => {
+      const [w, h, seconds, ownW, ownH] = (await media("look", item.path, `${own()}/${out}.png`, 1600, limit)).trim().split(" ").map(Number);
+      return { file: `${out}.png`, w, h, duration: seconds, own: ownW && ownH ? [ownW, ownH] : null };
+    };
+    if (item.kind === "video") return look();
+    if (item.kind === "other" && kindOf(item.path)) return {}; // see card()
+    const how = drawnAs(item.path);
+    if (how === "pages") return this.loadPage(item, key, 1);
+    if (how === "look") try {
+      return { ...await look(), paper: true, firstOnly: !HTML.test(item.path) };
+    } catch (error) { if (!HTML.test(item.path)) throw error; } // nothing on Linux and Windows draws a page: its text, then
+    try {
+      const text = await media("text", item.path);
+      const at = text.indexOf("\n"), body = text.slice(at + 1).trimEnd();
+      return { text: MARKDOWN.test(item.path) ? body : fenced(body), cut: text.slice(0, at) === "cut" };
+    } catch (error) {
+      if (item.kind !== "other") throw error;
+      return look(3).catch(() => ({}));
+    }
+  }
+
+  async loadPage(item: Item, key: string, n: number): Promise<Loaded> {
+    const file = `${CACHE}/${key}.p${n}.png`;
+    const [w, h, page, pages] = (await media("page", item.path, `${own()}/${file}`, n)).trim().split(" ").map(Number);
+    return { file, w, h, page, pages, paper: true };
+  }
+
+  turnPage(by: number, cx: Context) {
+    const shown = this.shown, item = this.current(), now = shown?.want ?? shown?.page;
+    if (!shown || !item || !now) return;
+    const n = clamp(now + by, 1, shown.pages ?? 1);
+    if (n === now) return;
+    shown.want = n;
+    cx.spawn(async cx => {
+      const next = await this.loadPage(item, shown.key, n).catch(() => null);
+      if (shown.want !== n) return; // turned again meanwhile
+      if (next) Object.assign(shown, next);
+      cx.notify();
+    });
+  }
+
+  // ---- sound
+
+  position() {
+    const s = this.sound, end = this.shown?.duration ?? 0;
+    return clamp(s.playing ? s.from + Math.max(0, Date.now() - s.startedAt) / 1000 : s.from, 0, end);
+  }
+
+  play(cx: Context, from = this.position()) {
+    const item = this.current(), file = this.shown?.play, duration = this.shown?.duration ?? 0;
+    if (item?.kind !== "sound" || this.shown?.status !== "ready" || !file) return;
+    this.stop(cx);
+    const s = this.sound, turn = ++s.turn;
+    if (from >= duration - 0.05) from = 0;
+    Object.assign(s, { from, playing: true, startedAt: Date.now() + PLAYER_START });
+    cx.spawn(async cx => {
+      try {
+        const pid = (await media("play", file, from, this.closed, volumeFile())).trim();
+        if (s.turn !== turn) { await media("stop", pid); return; } // stopped or moved meanwhile
+        s.pid = pid;
+      } catch (error) {
+        if (s.turn === turn) s.playing = false;
+        complain(error, words.cantPlay);
+        cx.notify();
+      }
+    });
+  }
+
+  stop(cx: Context) {
+    const s = this.sound, pid = s.pid;
+    s.from = this.position();
+    s.playing = false;
+    s.pid = null;
+    s.turn++;
+    if (pid) cx.spawn(async () => { await media("stop", pid).catch(() => null); });
+  }
+
+  toggle(cx: Context) { if (this.sound.playing) this.stop(cx); else this.play(cx); }
+
+  seek(to: number, cx: Context) {
+    to = clamp(to, 0, this.shown?.duration ?? 0);
+    const ended = to >= (this.shown?.duration ?? 0) - 0.05; // play() would start over
+    if (this.sound.playing && !ended) { this.play(cx, to); return; }
+    if (this.sound.playing) this.stop(cx);
+    this.sound.from = to;
+  }
+
+  /** After a bar was let go: shows what came up meanwhile. */
+  letGo(cx: Context) {
+    if (this.late) this.settle(cx);
+    cx.notify();
+  }
+
+  setVolume(to: Volume, cx: Context) {
+    volume = to;
+    known = true;
+    cx.spawn(async () => { await saveVolume(); }, { owner: null }); // also if this pane is closed meanwhile
+  }
+
+  tick(cx: Context) {
+    if (!this.sound.playing) return;
+    if (this.held === null && this.position() >= (this.shown?.duration ?? 0)) { // while it is dragged, that decides how it goes on
+      Object.assign(this.sound, { playing: false, pid: null, from: 0 });
+      this.settle(cx);
+      cx.notify();
+    } else if (window()?.visible) cx.notify();
+  }
+
+  // ---- input
+
+  command(c: string, cx: Context) {
+    if (c === "focus") this.handle.focus();
+    else if (c === "wake") return; // show.sh asks whether a copy is on screen
+    else if (c === "next") this.step(1, cx);
+    else if (c === "prev") this.step(-1, cx);
+    else if (c === "play") this.toggle(cx);
+    else if (c.startsWith("open:")) cx.spawn(async cx => { await this.open(c.slice(5), cx); });
+  }
+
+  key(e: KeyEvent, cx: Context) {
+    const item = this.current(), sound = item?.kind === "sound", pages = (this.shown?.pages ?? 0) > 1;
+    const { control, alt, platform }: Partial<KeyEvent["modifiers"]> = e.modifiers ?? {}, plain = !control && !alt && !platform, typed = e.key_char ?? e.keystroke; // + is elsewhere on every keyboard
+    if (e.keystroke === "down" || e.keystroke === "j") this.step(1, cx);
+    else if (e.keystroke === "up" || e.keystroke === "k") this.step(-1, cx);
+    else if (e.keystroke === "space") { if (sound) this.toggle(cx); else if (item?.kind === "video") this.external("open", item.path, cx); else this.actual = !this.actual; }
+    else if (sound && e.keystroke === "left") this.seek(this.position() - 5, cx);
+    else if (sound && e.keystroke === "right") this.seek(this.position() + 5, cx);
+    else if (sound && e.keystroke === "m") this.setVolume({ ...volume, muted: !volume.muted }, cx);
+    else if (sound && plain && (typed === "+" || typed === "=")) this.setVolume(volumeStep(volume, 10), cx);
+    else if (sound && plain && typed === "-") this.setVolume(volumeStep(volume, -10), cx);
+    else if (pages && e.keystroke === "left") this.turnPage(-1, cx);
+    else if (pages && e.keystroke === "right") this.turnPage(1, cx);
+    else return;
+    cx.stop_propagation();
+    cx.notify();
+  }
+
+  /** "open" or "reveal", with the system's own apps. */
+  external(what: "open" | "reveal", path: string, cx: Context) {
+    cx.spawn(async () => {
+      await media(what, path).catch(error => complain(error, words.cantOpen));
+    });
+  }
+
+  // ---- drawing
+
+  button(id: string, label: string, t: Colors, onClick: (cx: Context) => void, on = false, pad = 8) {
+    return div().id(id).h(24).px(pad).flex().flex_none().items_center().rounded(6).text_size(12).cursor_pointer()
+      .text_color(on ? t.foreground : t.muted).when(on, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
+      .on_click((_e, cx) => { onClick(cx); cx.notify(); }).child(label);
+  }
+
+  note(title: string, hint: string | null, t: Colors) {
+    return v_flex().size_full().items_center().justify_center().gap(6).p(20)
+      .child(div().text_color(t.muted).child(title))
+      .when(Boolean(hint), el => el.child(div().text_size(12).text_color(t.dim).text_center().child(hint ?? "")));
+  }
+
+  picture(shown: Loaded, box: Box, t: Colors) {
+    const { w: width, h: height } = shown, unknown = !width || !height; // SVG: let it fill the box
+    const fit = unknown ? 1 : Math.min(1, box.width / width, box.height / height);
+    const scale = this.actual ? 1 : fit;
+    const w = unknown ? box.width : Math.round(width * scale), h = unknown ? box.height : Math.round(height * scale);
+    const pic = image(shown.file!).flex_none().w(w).h(h)
+      .when(Boolean(shown.paper), el => el.bg("#ffffff").border(1).border_color(t.border)); // a page may have no background
+    const area = div().id("preview-picture").size_full().cursor_pointer().on_click((_e, cx) => { this.actual = !this.actual; cx.notify(); });
+    return this.actual && fit < 1 ? area.overflow_scroll().child(pic)
+      : area.flex().items_center().justify_center().overflow_hidden().child(pic);
+  }
+
+  video(item: Item, shown: Loaded, box: Box, t: Colors) {
+    const { w: width = 1, h: height = 1 } = shown, scale = Math.min(1, box.width / width, box.height / height), w = Math.round(width * scale), h = Math.round(height * scale);
+    return div().size_full().flex().items_center().justify_center().overflow_hidden()
+      .child(div().id("preview-video").relative().flex_none().w(w).h(h).cursor_pointer().on_click((_e, cx) => this.external("open", item.path, cx))
+        .child(image(shown.file!).w(w).h(h))
+        .child(div().absolute().top(0).left(0).w(w).h(h).flex().items_center().justify_center()
+          .child(div().size(48).flex().items_center().justify_center().rounded(24).bg(t.solid).opacity(0.9)
+            .child(svg("mods/showcase/play.svg").size(20).text_color(t.solid_foreground)))));
+  }
+
+  text(shown: Shown, t: Colors) {
+    return v_flex().size_full().min_h(0)
+      .child(div().id("preview-text").flex_1().min_h(0).overflow_hidden()
+        .on_mouse_down("left", () => { this.pressed = "text"; }) // comes before the one in render()
+        .child(TextView.markdown(`text-${shown.key}`, shown.text ?? "").raw_html(false).selectable(true).scrollable(true)))
+      .when(shown.cut, el => el.child(div().flex_none().pt(6).text_size(11).text_color(t.dim).child(words.cut)));
+  }
+
+  // What can't be previewed: what it is, and ways to get at it.
+  card(item: Item, t: Colors) {
+    return v_flex().size_full().items_center().justify_center().gap(6).p(12).overflow_hidden()
+      .child(svg("mods/showcase/other.svg").size(44).text_color(t.dim))
+      .child(div().max_w_full().pt(6).text_center().child(baseName(item.path)))
+      .child(div().text_size(12).text_color(t.muted).child(`${bytes(item.size)} · ${stamp(item.mtime)}`))
+      .child(h_flex().pt(6).gap(8).children(this.pathButtons(item, t, el => el.border(1).border_color(t.border))));
+  }
+
+  pathButtons(item: Item, t: Colors, also: (el: Button) => Button = el => el) {
+    return [
+      this.button("copy", words.copy, t, cx => { cx.write_to_clipboard(native(item.path)); notify({ title: "Showcase", body: words.copied, level: "success", timeout: 2000 }); }),
+      this.button("reveal", window()?.platform === "macos" ? "Finder" : words.folder, t, cx => this.external("reveal", item.path, cx)),
+    ].map(also);
+  }
+
+  pages(shown: Loaded, box: Box, t: Colors) {
+    return v_flex().size_full().min_h(0)
+      .child(div().flex_1().min_h(0).child(this.picture(shown, { width: box.width, height: box.height - PAGER }, t)))
+      .child(h_flex().h(PAGER).flex_none().items_center().justify_center().gap(8)
+        .child(this.button("page-prev", "‹", t, cx => this.turnPage(-1, cx)))
+        .child(div().text_size(12).text_color(t.muted).child(`${shown.page} / ${shown.pages}`))
+        .child(this.button("page-next", "›", t, cx => this.turnPage(1, cx))));
+  }
+
+  /** A bar with a knob. The state knows where that is, also while it is dragged; `at` is where it belongs else. */
+  slider(state: SliderState, at: number, held: boolean, t: Colors) {
+    if (!held && Math.abs(Number(state.value()) - at) > state.step_value() / 2) state.set_value(at);
+    return Slider.new(state).child(SliderTrack.new(state).flex().items_center().h(20).w_full().cursor_pointer()
+      .child(SliderIndicator.new(state).relative().w_full().h(4).rounded(2).bg(t.border).range_style(fill => fill.rounded(2).bg(t.accent))
+        .child(SliderThumb.new(state).size(12).rounded(6).bg(t.accent).ml(-6).top(-4))));
+  }
+
+  player(shown: Loaded, box: Box, t: Colors) {
+    const { duration = 0 } = shown, at = this.held ?? this.position(), part = duration ? at / duration : 0;
+    const width = Math.max(80, Math.min(560, box.width - 24)), tall = clamp(box.height - 110, 24, 120), side = (width - 40) / 2;
+    const peaks: number[] = shown.peaks?.length ? shown.peaks : Array(BARS).fill(8);
+    return v_flex().size_full().items_center().justify_center().gap(12)
+      .when(box.height >= 110, el => el.child(h_flex().id("wave").w(width).h(tall).items_center().justify_between().cursor_pointer()
+        .on_mouse_down("left", (e, cx) => {
+          if (!e.local_position || !e.bounds) return;
+          this.seek(e.local_position.x / e.bounds.width * duration, cx);
+          cx.notify();
+        })
+        .children(peaks.map((peak, i) => div().flex_none().rounded(1).w(Math.max(1, width / peaks.length - 2))
+          .h(Math.max(2, peak / 100 * tall)).bg((i + 0.5) / peaks.length <= part ? t.accent : t.border)))))
+      .child(h_flex().w(width).flex_none().gap(10).items_center()
+        .child(div().flex_none().text_size(12).text_color(t.muted).child(clock(at)))
+        .child(div().flex_1().min_w(0).child(this.slider(this.seekBar, part, this.held !== null, t)))
+        .child(div().flex_none().text_size(12).text_color(t.dim).child(clock(duration))))
+      .child(h_flex().w(width).flex_none().items_center()
+        .child(div().w(side).flex_none())
+        .child(div().id("play").size(40).flex_none().flex().items_center().justify_center().rounded(20).bg(t.solid).cursor_pointer()
+          .hover(s => s.opacity(0.85)).on_click((_e, cx) => { this.toggle(cx); cx.notify(); })
+          .child(svg(`mods/showcase/${this.sound.playing ? "pause" : "play"}.svg`).size(18).text_color(t.solid_foreground)))
+        .child(h_flex().w(side).flex_none().items_center().justify_end().gap(4)
+          .child(div().id("mute").size(24).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer().hover(s => s.bg(t.hover))
+            .on_click((_e, cx) => { this.setVolume({ ...volume, muted: !volume.muted }, cx); cx.notify(); })
+            .child(svg(`mods/showcase/${volume.muted ? "muted" : "volume"}.svg`).size(16).text_color(t.muted)))
+          .when(side >= 90, el => el.child(div().w(Math.min(88, side - 32)).flex_none().child(this.slider(this.volumeBar, volume.muted ? 0 : volume.level, this.before !== null, t))))));
+  }
+
+  preview(item: Item | null, box: Box, t: Colors): Element {
+    if (!item) return this.empty(t);
+    const shown = this.shown;
+    if (!shown || shown.status === "loading") return this.note(words.loading, null, t);
+    if (shown.status === "error") return this.note(words.broken, shown.needs ? words.needs(shown.needs) : words.brokenHint, t);
+    if (item.kind === "sound") return this.player(shown, box, t);
+    if (item.kind === "video") return this.video(item, shown, box, t);
+    if (shown.text !== undefined) return this.text(shown, t);
+    if (!shown.file) return this.card(item, t);
+    return (shown.pages ?? 0) > 1 ? this.pages(shown, box, t) : this.picture(shown, box, t);
+  }
+
+  empty(t: Colors) {
+    if (this.status === "remote" || this.status === "wsl") return this.note(words[this.status], null, t);
+    if (this.status === "error") return this.note(words.unreadable, this.error, t);
+    if (this.status === "loading") return this.note(words.looking, null, t);
+    return this.note(words.none, words.noneHint, t);
+  }
+
+  details(item: Item, narrow: boolean, t: Colors) {
+    const shown = this.shown, carded = item.kind === "other" && shown?.status === "ready" && !shown.file && shown.text === undefined;
+    const size = shown?.w && (item.kind === "image" || item.kind === "video") ? (shown.own ?? [shown.w, shown.h]).join("×") : null;
+    const facts = [size, shown?.firstOnly ? words.firstOnly : null, shown?.duration ? clock(shown.duration) : null, bytes(item.size), ago(item.mtime)];
+    return h_flex().h(DETAILS).flex_none().px(12).gap(4).items_center().border_t(1).border_color(t.border)
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().truncate().child(baseName(item.path)))
+        .child(div().truncate().text_size(11).text_color(t.dim).child(facts.filter(Boolean).join(" · "))))
+      .when(!narrow && !carded, el => el.children(this.pathButtons(item, t)))
+      .when(opens(item.path), el => el.child(this.button("app", words.open, t, cx => this.external("open", item.path, cx))));
+  }
+
+  row(item: Item, t: Colors) {
+    const on = item.path === this.selected, thumb = this.thumbs[keyOf(item)];
+    const folder = this.root && item.path.startsWith(`${this.root}/`) ? item.path.slice(this.root.length + 1) : item.path;
+    const under = folder.includes("/") ? folder.slice(0, folder.lastIndexOf("/")) : "";
+    return h_flex().id(`row-${item.path}`).h(ROW).flex_none().px(8).gap(10).items_center().rounded(6).cursor_pointer()
+      .when(on, el => el.bg(t.selected)).when(!on, el => el.hover(s => s.bg(t.hover)))
+      .drag_paths([native(item.path)])
+      .on_click((_e, cx) => { this.select(item, cx); cx.notify(); })
+      .child(div().size(36).flex_none().flex().items_center().justify_center().rounded(4).overflow_hidden().bg(t.raised)
+        .child(thumb ? image(thumb).size(36).when(item.kind === "doc", el => el.bg("#ffffff")) : svg(`mods/showcase/${item.kind}.svg`).size(16).text_color(t.dim)))
+      .child(v_flex().flex_1().min_w(0)
+        .child(div().truncate().child(baseName(item.path)))
+        .when(Boolean(under), el => el.child(div().truncate().text_size(11).text_color(t.dim).child(under))))
+      .child(div().flex_none().text_size(11).text_color(t.dim).child(ago(item.mtime)));
+  }
+
+  render(cx: Context) {
+    const where = place(this.source);
+    if (where) this.source = where.pane;
+    const tab = focused()?.tab;
+    if (!checking() && tab) {
+      const box = `${own()}/${OPEN}/${tab.replace(/[^\w-]/g, "_")}`, pane = panes().find(p => p.mod === "showcase" && p.tab === tab)?.pane;
+      if (box !== this.box || pane !== this.pane) { Object.assign(this, { box, pane }); this.boxWatch?.cancel(); }
+      // A new pane takes the keyboard. Nobody asked for that when an agent opened it: give it back.
+      const from = this.from;
+      this.from = null;
+      if (from && pane && focused()?.pane === pane) cx.spawn(async () => { try { run("pane.focus", { pane: from }); } catch { /* closed since */ } });
+    }
+    if (!checking() && where && (where.cwd !== this.where?.cwd || where.machine !== this.where?.machine)) this.moveTo(where, cx);
+    const t = theme() as Colors, overlay = props()?.overlay;
+    const size = this.size ?? { width: 420, height: 700 };
+    const list = this.visible(), item = this.current(), have = new Set(this.all().map(i => i.kind));
+    const narrow = size.width < 340, pad = size.width >= 380 ? 8 : have.size < KINDS.length ? 5 : 3; // the header's buttons just fit at 300
+    const rows = item ? clamp(Math.round(size.height * 0.36), ROW + 12, list.length * ROW + 12) : 0;
+    const box = { width: size.width - 24, height: size.height - HEADER - DETAILS - rows - 24 };
+    return v_flex().id("showcase").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13).opacity(this.worded ? 1 : 0)
+      .track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
+      .on_mouse_down("left", () => {
+        this.inText = this.pressed === "text"; // the text keeps the keyboard, to copy from it
+        this.pressed = null;
+        if (!this.inText) this.handle.focus();
+      })
+      .on_drop((e, cx) => cx.spawn(async cx => { for (const path of e.paths) await this.open(path, cx); }))
+      .on_size_change((s, cx) => {
+        const zoom = Number(settings()?.zoom) || 1;
+        this.size = { width: s.width / zoom, height: s.height / zoom };
+        cx.notify();
+      })
+      .child(h_flex().h(HEADER).flex_none().px(narrow ? 8 : 12).gap(2).items_center().border_b(1).border_color(t.border)
+        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(narrow ? "" : this.root ? baseName(this.root) || "/" : "Showcase"))
+        .child(h_flex().id("filters").flex_initial().min_w(0).gap(2).overflow_x_scroll()
+          .children((["all", ...KINDS.map(k => k.id).filter(id => id === this.filter || have.has(id))] as Filter[])
+            .map(id => this.button(`filter-${id}`, words[id], t, cx => { this.filter = id; this.settle(cx); }, this.filter === id, pad))))
+        .child(div().w(1).h(16).mx(narrow ? 3 : 6).flex_none().bg(t.border))
+        .child(this.button("follow", narrow ? words.followShort : words.follow, t, cx => {
+          this.follow = !this.follow;
+          this.settle(cx);
+        }, this.follow, pad))
+        .when(Boolean(overlay), el => el.child(this.button("close", words.close, t, () => closeOverlay(overlay)))))
+      .child(div().flex_1().min_h(0).p(12).child(this.preview(item, box, t)))
+      .when(Boolean(item), el => el.child(this.details(item!, narrow, t))
+        .child(v_flex().id("list").h(rows).flex_none().p(6).border_t(1).border_color(t.border)
+          .overflow_y_scroll().track_scroll(this.listScroll)
+          .children(list.map(i => this.row(i, t)))));
+  }
+}

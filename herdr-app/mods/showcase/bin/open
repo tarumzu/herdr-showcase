@@ -34,7 +34,7 @@ EOF
   return 1
 }
 
-# Showcase can show all of them. The types are those in main.js, but for what has a better place to
+# Showcase can show all of them. The types are those in common.js, but for what has a better place to
 # go: HTML (a browser), and zip and dmg (unpacked or mounted).
 ours() {
   [ -n "$HC_TERMINAL_ID" ] && [ $# -gt 0 ] || return 1

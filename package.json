@@ -1,16 +1,20 @@
 {
   "name": "herdr-showcase-dev",
   "private": true,
-  "description": "Checks for the mod. The mod itself is herdr-app/mods/showcase and needs none of this.",
+  "description": "Tools for working on Showcase. Using it needs none of this.",
   "type": "module",
   "scripts": {
-    "lint": "eslint . && shellcheck -x herdr-app/mods/showcase/*.sh herdr-app/mods/showcase/bin/open herdr-app/mods/showcase/bin/linux/xdg-open herdr-app/mods/showcase/platform/*/*.sh herdr-tui/run.sh",
-    "test": "node --test 'tests/*.test.js'",
-    "test:windows": "node --test tests/windows.test.js tests/setup.test.js tests/tui-draw.test.js tests/tui-pane.test.js"
+    "build": "node --disable-warning=ExperimentalWarning scripts/build.ts",
+    "typecheck": "node scripts/types.ts && tsc -p . && tsc -p herdr-app",
+    "lint": "npm run -s build -- --check && eslint --flag unstable_native_nodejs_ts_config . && shellcheck -x herdr-app/mods/showcase/*.sh herdr-app/mods/showcase/bin/open herdr-app/mods/showcase/bin/linux/xdg-open herdr-app/mods/showcase/platform/*/*.sh herdr-tui/run.sh",
+    "test": "node --test 'tests/*.test.ts'",
+    "test:windows": "node --test tests/windows.test.ts tests/setup.test.ts tests/tui-draw.test.ts tests/tui-pane.test.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@types/node": "^22.20.8",
     "eslint": "^10.17.0",
-    "globals": "^17.15.1"
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.79.0"
   }
 }

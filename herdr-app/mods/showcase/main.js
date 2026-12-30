@@ -1,3 +1,4 @@
+// Made from herdr-app/src/main.ts in github.com/tarumzu/herdr-showcase by `npm run build`.
 // Pictures, sounds, videos, documents and packages in the focused terminal's project, newest first,
 // with a preview and a sound player.
 //
@@ -6,7 +7,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, Slider, SliderIndicator, SliderState, SliderThumb, SliderTrack, TextView } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, nextCommand, notify, panes, props, run, settings, spaces, theme, watchFolder, window } from "herdr";
-import { HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, clamp, clock, copied, drawnAs, kindOf, missingFrom, opens, since, slashes, stamp, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia } from "./common.js";
+import { HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, clamp, clock, copied, drawnAs, errorText, kindOf, missingFrom, opens, since, slashes, stamp, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia } from "./common.js";
 
 const CACHE = "data/showcase/cache";
 const OPEN = "data/showcase/open"; // see inboxLoop
@@ -18,23 +19,23 @@ let words = WORDS.en;
 let volume = volumeFrom(""), known = false; // one for all sounds, in all tabs; known once it is read or set
 let fresh = true; // no copy of this version of the mod has started yet
 
-const hash = text => { let h = 5381; for (const c of text) h = ((h * 33) ^ c.codePointAt(0)) >>> 0; return h.toString(36); };
-const keyOf = item => `${hash(item.path)}-${item.mtime}-${item.size}`;
+const hash = (text) => { let h = 5381; for (const c of text) h = ((h * 33) ^ c.codePointAt(0)) >>> 0; return h.toString(36); };
+const keyOf = (item) => `${hash(item.path)}-${item.mtime}-${item.size}`;
 // Plain text as a Markdown code block, with a fence longer than any in the text.
-const fenced = text => {
+const fenced = (text) => {
   const fence = "`".repeat(Math.max(3, ...(text.match(/`+/g) ?? []).map(run => run.length + 1)));
   return `${fence}\n${text}\n${fence}`;
 };
 
-const ago = mtime => since(mtime, words);
+const ago = (mtime) => since(mtime, words);
 
 const windows = () => /^[a-z]:[\\/]/i.test(appHome());
 const own = () => windows() ? slashes(appHome()) : appHome();
-const native = path => windows() ? backslashes(path) : path;
+const native = (path) => windows() ? backslashes(path) : path;
 
 let onWindows = null;
-async function media(...args) {
-  args = args.map(String);
+async function media(...given) {
+  const args = given.map(String);
   if (windows() && settings().wsl) throw new Error(words.wsl); // exec() runs everything in there
   if (windows()) onWindows ??= windowsMedia(`${own()}/mods/showcase`, `${own()}/data/showcase/bin`, (program, args, timeout) => exec(program, args, { timeout }));
   const r = onWindows ? await onWindows(args) : await exec("sh", [`${own()}/mods/showcase/media.sh`, ...args], { timeout: 60000 });
@@ -42,9 +43,9 @@ async function media(...args) {
   return r.stdout;
 }
 /** Files as the list has them; those that are gone are left out. */
-const files = out => out.split("\n").filter(Boolean).map(line => {
+const files = (out) => out.split("\n").filter(Boolean).map(line => {
   const [mtime, size, ...rest] = line.split("\t"), path = rest.join("\t");
-  return { path, mtime: Number(mtime), size: Number(size), kind: kindOf(path) };
+  return { path, mtime: Number(mtime), size: Number(size), kind: kindOf(path) ?? "other" };
 });
 
 const volumeFile = () => `${own()}/data/showcase/volume`;
@@ -54,6 +55,12 @@ async function saveVolume() {
   unsaved = true;
   saving ??= (async () => { while (unsaved) { unsaved = false; await media("volume", volumeFile(), volumeText(volume)).catch(() => null); } })().finally(() => { saving = null; });
   await saving;
+}
+
+/** Says why something didn't work: a program that is missing, or else `what`. */
+function complain(error, what) {
+  const program = missingFrom(error);
+  notify({ title: "Showcase", body: program ? words.needs(program) : what, level: "error" });
 }
 
 // The folder of the focused terminal. While the keyboard is in a pane without one (this mod, right
@@ -85,10 +92,10 @@ export default class Showcase extends View {
     this.sound = { pid: null, from: 0, startedAt: 0, playing: false, turn: 0 };
     this.held = null;     // where the seek bar is while it is dragged, in seconds
     this.seekBar = SliderState.new({ min: 0, max: 1, step: 0.001 });
-    this.seekBar.on("change", (part, cx) => { this.held = part * (this.shown?.duration ?? 0); cx.notify(); });
-    this.seekBar.on("release", (part, cx) => { this.held = null; this.seek(part * (this.shown?.duration ?? 0), cx); this.letGo(cx); });
+    this.seekBar.on("change", (part, cx) => { this.held = Number(part) * (this.shown?.duration ?? 0); cx.notify(); });
+    this.seekBar.on("release", (part, cx) => { this.held = null; this.seek(Number(part) * (this.shown?.duration ?? 0), cx); this.letGo(cx); });
     this.volumeBar = SliderState.new({ min: 0, max: 100, step: 1, value: 100 });
-    this.volumeBar.on("change", (to, cx) => { this.before ??= volume.level; this.setVolume(volumeAt(to, this.before), cx); cx.notify(); });
+    this.volumeBar.on("change", (to, cx) => { this.before ??= volume.level; this.setVolume(volumeAt(Number(to), this.before), cx); cx.notify(); });
     this.volumeBar.on("release", (_to, cx) => { this.before = null; this.letGo(cx); });
     this.before = null;   // the volume before it was dragged
     this.late = false;    // a new file waits until the bar is let go
@@ -99,7 +106,7 @@ export default class Showcase extends View {
     const reloaded = fresh;
     fresh = false;
     cx.spawn(async cx => {
-      words = WORDS[(await media("language").catch(() => "en")).trim()] ?? WORDS.en;
+      words = (await media("language").catch(() => "en")).trim() === "ja" ? WORDS.ja : WORDS.en;
       const kept = known ? null : await media("volume", volumeFile()).catch(() => null);
       if (kept !== null && !known) { volume = volumeFrom(kept); known = true; }
       this.worded = true;
@@ -120,7 +127,8 @@ export default class Showcase extends View {
     cx.timer.every(250, cx => this.tick(cx));
     // On Linux Herdr doesn't watch folders that Git ignores, and that is where builds go.
     cx.timer.every(5000, cx => {
-      if (window()?.platform === "linux" && window().visible && this.root && this.mode !== "shallow" && !this.scanning && Date.now() > this.restUntil) cx.spawn(async cx => { await this.scan(cx).catch(() => null); });
+      const w = window();
+      if (w?.platform === "linux" && w.visible && this.root && this.mode !== "shallow" && !this.scanning && Date.now() > this.restUntil) cx.spawn(async cx => { await this.scan(cx).catch(() => null); });
     });
   }
 
@@ -150,7 +158,7 @@ export default class Showcase extends View {
       } catch (error) {
         if (this.where !== where) return;
         this.leave("error", cx, moved ? this.root : null);
-        this.error = String(error?.stderr || error?.message || error).trim();
+        this.error = errorText(error);
         cx.notify();
       }
     });
@@ -277,7 +285,7 @@ export default class Showcase extends View {
   }
 
   async give(paths, at, cx) {
-    this.extra = [...paths.map(path => ({ path, kind: kindOf(path) ?? "other" })), ...this.extra.filter(e => !paths.includes(e.path))].slice(0, 20);
+    this.extra = [...paths.map((path) => ({ path, mtime: 0, size: 0, kind: kindOf(path) ?? "other" })), ...this.extra.filter(e => !paths.includes(e.path))].slice(0, 20);
     await this.recheck();
     const first = paths.find(path => this.extra.some(e => e.path === path));
     if (!first) return;
@@ -299,7 +307,7 @@ export default class Showcase extends View {
           this.drawAgain = false;
           // Pictures first: the others take longer. One that takes too long doesn't hold up the rest.
           const limit = window()?.platform === "macos" ? 8 : 20; // LibreOffice is slow to start
-          const todo = this.all().sort((a, b) => (a.kind !== "image") - (b.kind !== "image"))
+          const todo = this.all().sort((a, b) => Number(a.kind !== "image") - Number(b.kind !== "image"))
             .filter(i => i.kind !== "sound" && i.kind !== "other" && !(i.kind === "doc" && drawnAs(i.path) === "text"));
           if (windows()) await this.drawTogether(todo, cx);
           for (const item of todo) {
@@ -323,7 +331,7 @@ export default class Showcase extends View {
       cx.notify();
     }
     for (const rest = pictures.filter(i => !SVG.test(i.path)); rest.length;) {
-      const some = rest.splice(0, 10), file = i => `${CACHE}/${keyOf(i)}.thumb.png`;
+      const some = rest.splice(0, 10), file = (i) => `${CACHE}/${keyOf(i)}.thumb.png`;
       const drawn = await media("thumbs", 160, ...some.flatMap(i => [i.path, `${own()}/${file(i)}`])).then(out => out.split("\n"), () => null);
       if (!drawn) continue; // one of them takes too long: they are drawn one by one after this
       some.forEach((item, n) => { this.thumbs[keyOf(item)] = drawn[n] === "1" && file(item); });
@@ -336,10 +344,9 @@ export default class Showcase extends View {
     if (path.startsWith("~/") || (windows() && path.startsWith("~\\"))) path = `${home()}${path.slice(1)}`;
     const [found] = files(await media("locate", path).catch(() => ""));
     if (!found) { notify({ title: "Showcase", body: words.missing(path), level: "error" }); return; }
-    const item = { ...found, kind: found.kind ?? "other" };
-    this.extra = [item, ...this.extra.filter(e => e.path !== item.path)].slice(0, 20);
+    this.extra = [found, ...this.extra.filter(e => e.path !== found.path)].slice(0, 20);
     this.filter = "all";
-    this.select(item, cx);
+    this.select(found, cx);
     this.reveal();
     this.drawThumbs(cx);
     cx.notify();
@@ -356,8 +363,8 @@ export default class Showcase extends View {
   reveal() { const at = this.visible().findIndex(i => i.path === this.selected); if (at >= 0) this.listScroll.scroll_to_item(at); }
   latest() {
     const top = this.items.find(i => this.passes(i));
-    const given = this.given && (!top || top.mtime <= this.given.at) ? this.visible().find(i => i.path === this.given.path) : null;
-    return given ?? top ?? null;
+    const { given } = this, asked = given && (!top || top.mtime <= given.at) ? this.visible().find(i => i.path === given.path) : null;
+    return asked ?? top ?? null;
   }
   current() { return this.all().find(i => i.path === this.selected) ?? null; }
 
@@ -408,9 +415,9 @@ export default class Showcase extends View {
       const [seconds, peaks = ""] = (await media("wave", item.path, BARS, copy ?? "")).split("\n");
       return { play: copy ?? item.path, duration: Number(seconds), peaks: peaks.trim().split(" ").filter(Boolean).map(Number) };
     }
-    const look = async limit => {
-      const [w, h, seconds, ownW, ownH] = (await media("look", item.path, `${own()}/${out}.png`, 1600, limit ?? 30)).trim().split(" ").map(Number);
-      return { file: `${out}.png`, w, h, duration: seconds, own: ownW ? [ownW, ownH] : null };
+    const look = async (limit = 30) => {
+      const [w, h, seconds, ownW, ownH] = (await media("look", item.path, `${own()}/${out}.png`, 1600, limit)).trim().split(" ").map(Number);
+      return { file: `${out}.png`, w, h, duration: seconds, own: ownW && ownH ? [ownW, ownH] : null };
     };
     if (item.kind === "video") return look();
     if (item.kind === "other" && kindOf(item.path)) return {}; // see card()
@@ -436,9 +443,10 @@ export default class Showcase extends View {
   }
 
   turnPage(by, cx) {
-    const shown = this.shown, item = this.current();
-    const n = clamp((shown.want ?? shown.page) + by, 1, shown.pages);
-    if (n === (shown.want ?? shown.page)) return;
+    const shown = this.shown, item = this.current(), now = shown?.want ?? shown?.page;
+    if (!shown || !item || !now) return;
+    const n = clamp(now + by, 1, shown.pages ?? 1);
+    if (n === now) return;
     shown.want = n;
     cx.spawn(async cx => {
       const next = await this.loadPage(item, shown.key, n).catch(() => null);
@@ -456,11 +464,11 @@ export default class Showcase extends View {
   }
 
   play(cx, from = this.position()) {
-    const item = this.current();
-    if (item?.kind !== "sound" || this.shown?.status !== "ready") return;
+    const item = this.current(), file = this.shown?.play, duration = this.shown?.duration ?? 0;
+    if (item?.kind !== "sound" || this.shown?.status !== "ready" || !file) return;
     this.stop(cx);
-    const s = this.sound, turn = ++s.turn, file = this.shown.play;
-    if (from >= this.shown.duration - 0.05) from = 0;
+    const s = this.sound, turn = ++s.turn;
+    if (from >= duration - 0.05) from = 0;
     Object.assign(s, { from, playing: true, startedAt: Date.now() + PLAYER_START });
     cx.spawn(async cx => {
       try {
@@ -469,7 +477,7 @@ export default class Showcase extends View {
         s.pid = pid;
       } catch (error) {
         if (s.turn === turn) s.playing = false;
-        notify({ title: "Showcase", body: missingFrom(error) ? words.needs(missingFrom(error)) : words.cantPlay, level: "error" });
+        complain(error, words.cantPlay);
         cx.notify();
       }
     });
@@ -508,7 +516,7 @@ export default class Showcase extends View {
 
   tick(cx) {
     if (!this.sound.playing) return;
-    if (this.held === null && this.position() >= this.shown.duration) { // while it is dragged, that decides how it goes on
+    if (this.held === null && this.position() >= (this.shown?.duration ?? 0)) { // while it is dragged, that decides how it goes on
       Object.assign(this.sound, { playing: false, pid: null, from: 0 });
       this.settle(cx);
       cx.notify();
@@ -527,7 +535,7 @@ export default class Showcase extends View {
   }
 
   key(e, cx) {
-    const item = this.current(), sound = item?.kind === "sound", pages = this.shown?.pages > 1;
+    const item = this.current(), sound = item?.kind === "sound", pages = (this.shown?.pages ?? 0) > 1;
     const { control, alt, platform } = e.modifiers ?? {}, plain = !control && !alt && !platform, typed = e.key_char ?? e.keystroke; // + is elsewhere on every keyboard
     if (e.keystroke === "down" || e.keystroke === "j") this.step(1, cx);
     else if (e.keystroke === "up" || e.keystroke === "k") this.step(-1, cx);
@@ -547,7 +555,7 @@ export default class Showcase extends View {
   /** "open" or "reveal", with the system's own apps. */
   external(what, path, cx) {
     cx.spawn(async () => {
-      await media(what, path).catch(error => notify({ title: "Showcase", body: missingFrom(error) ? words.needs(missingFrom(error)) : words.cantOpen, level: "error" }));
+      await media(what, path).catch(error => complain(error, words.cantOpen));
     });
   }
 
@@ -562,14 +570,14 @@ export default class Showcase extends View {
   note(title, hint, t) {
     return v_flex().size_full().items_center().justify_center().gap(6).p(20)
       .child(div().text_color(t.muted).child(title))
-      .when(Boolean(hint), el => el.child(div().text_size(12).text_color(t.dim).text_center().child(hint)));
+      .when(Boolean(hint), el => el.child(div().text_size(12).text_color(t.dim).text_center().child(hint ?? "")));
   }
 
   picture(shown, box, t) {
-    const unknown = !shown.w; // SVG: let it fill the box
-    const fit = unknown ? 1 : Math.min(1, box.width / shown.w, box.height / shown.h);
+    const { w: width, h: height } = shown, unknown = !width || !height; // SVG: let it fill the box
+    const fit = unknown ? 1 : Math.min(1, box.width / width, box.height / height);
     const scale = this.actual ? 1 : fit;
-    const w = unknown ? box.width : Math.round(shown.w * scale), h = unknown ? box.height : Math.round(shown.h * scale);
+    const w = unknown ? box.width : Math.round(width * scale), h = unknown ? box.height : Math.round(height * scale);
     const pic = image(shown.file).flex_none().w(w).h(h)
       .when(Boolean(shown.paper), el => el.bg("#ffffff").border(1).border_color(t.border)); // a page may have no background
     const area = div().id("preview-picture").size_full().cursor_pointer().on_click((_e, cx) => { this.actual = !this.actual; cx.notify(); });
@@ -578,7 +586,7 @@ export default class Showcase extends View {
   }
 
   video(item, shown, box, t) {
-    const scale = Math.min(1, box.width / shown.w, box.height / shown.h), w = Math.round(shown.w * scale), h = Math.round(shown.h * scale);
+    const { w: width = 1, h: height = 1 } = shown, scale = Math.min(1, box.width / width, box.height / height), w = Math.round(width * scale), h = Math.round(height * scale);
     return div().size_full().flex().items_center().justify_center().overflow_hidden()
       .child(div().id("preview-video").relative().flex_none().w(w).h(h).cursor_pointer().on_click((_e, cx) => this.external("open", item.path, cx))
         .child(image(shown.file).w(w).h(h))
@@ -591,7 +599,7 @@ export default class Showcase extends View {
     return v_flex().size_full().min_h(0)
       .child(div().id("preview-text").flex_1().min_h(0).overflow_hidden()
         .on_mouse_down("left", () => { this.pressed = "text"; }) // comes before the one in render()
-        .child(TextView.markdown(`text-${shown.key}`, shown.text).raw_html(false).selectable(true).scrollable(true)))
+        .child(TextView.markdown(`text-${shown.key}`, shown.text ?? "").raw_html(false).selectable(true).scrollable(true)))
       .when(shown.cut, el => el.child(div().flex_none().pt(6).text_size(11).text_color(t.dim).child(words.cut)));
   }
 
@@ -622,21 +630,21 @@ export default class Showcase extends View {
 
   /** A bar with a knob. The state knows where that is, also while it is dragged; `at` is where it belongs else. */
   slider(state, at, held, t) {
-    if (!held && Math.abs(state.value() - at) > state.step_value() / 2) state.set_value(at);
+    if (!held && Math.abs(Number(state.value()) - at) > state.step_value() / 2) state.set_value(at);
     return Slider.new(state).child(SliderTrack.new(state).flex().items_center().h(20).w_full().cursor_pointer()
       .child(SliderIndicator.new(state).relative().w_full().h(4).rounded(2).bg(t.border).range_style(fill => fill.rounded(2).bg(t.accent))
         .child(SliderThumb.new(state).size(12).rounded(6).bg(t.accent).ml(-6).top(-4))));
   }
 
   player(shown, box, t) {
-    const at = this.held ?? this.position(), part = shown.duration ? at / shown.duration : 0;
+    const { duration = 0 } = shown, at = this.held ?? this.position(), part = duration ? at / duration : 0;
     const width = Math.max(80, Math.min(560, box.width - 24)), tall = clamp(box.height - 110, 24, 120), side = (width - 40) / 2;
-    const peaks = shown.peaks.length ? shown.peaks : Array(BARS).fill(8);
+    const peaks = shown.peaks?.length ? shown.peaks : Array(BARS).fill(8);
     return v_flex().size_full().items_center().justify_center().gap(12)
       .when(box.height >= 110, el => el.child(h_flex().id("wave").w(width).h(tall).items_center().justify_between().cursor_pointer()
         .on_mouse_down("left", (e, cx) => {
           if (!e.local_position || !e.bounds) return;
-          this.seek(e.local_position.x / e.bounds.width * shown.duration, cx);
+          this.seek(e.local_position.x / e.bounds.width * duration, cx);
           cx.notify();
         })
         .children(peaks.map((peak, i) => div().flex_none().rounded(1).w(Math.max(1, width / peaks.length - 2))
@@ -644,7 +652,7 @@ export default class Showcase extends View {
       .child(h_flex().w(width).flex_none().gap(10).items_center()
         .child(div().flex_none().text_size(12).text_color(t.muted).child(clock(at)))
         .child(div().flex_1().min_w(0).child(this.slider(this.seekBar, part, this.held !== null, t)))
-        .child(div().flex_none().text_size(12).text_color(t.dim).child(clock(shown.duration))))
+        .child(div().flex_none().text_size(12).text_color(t.dim).child(clock(duration))))
       .child(h_flex().w(width).flex_none().items_center()
         .child(div().w(side).flex_none())
         .child(div().id("play").size(40).flex_none().flex().items_center().justify_center().rounded(20).bg(t.solid).cursor_pointer()
@@ -666,7 +674,7 @@ export default class Showcase extends View {
     if (item.kind === "video") return this.video(item, shown, box, t);
     if (shown.text !== undefined) return this.text(shown, t);
     if (!shown.file) return this.card(item, t);
-    return shown.pages > 1 ? this.pages(shown, box, t) : this.picture(shown, box, t);
+    return (shown.pages ?? 0) > 1 ? this.pages(shown, box, t) : this.picture(shown, box, t);
   }
 
   empty(t) {
@@ -714,7 +722,7 @@ export default class Showcase extends View {
       // A new pane takes the keyboard. Nobody asked for that when an agent opened it: give it back.
       const from = this.from;
       this.from = null;
-      if (from && pane && focused().pane === pane) cx.spawn(async () => { try { run("pane.focus", { pane: from }); } catch { /* closed since */ } });
+      if (from && pane && focused()?.pane === pane) cx.spawn(async () => { try { run("pane.focus", { pane: from }); } catch { /* closed since */ } });
     }
     if (!checking() && where && (where.cwd !== this.where?.cwd || where.machine !== this.where?.machine)) this.moveTo(where, cx);
     const t = theme(), overlay = props()?.overlay;
@@ -739,8 +747,8 @@ export default class Showcase extends View {
       .child(h_flex().h(HEADER).flex_none().px(narrow ? 8 : 12).gap(2).items_center().border_b(1).border_color(t.border)
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(narrow ? "" : this.root ? baseName(this.root) || "/" : "Showcase"))
         .child(h_flex().id("filters").flex_initial().min_w(0).gap(2).overflow_x_scroll()
-          .children([{ id: "all" }, ...KINDS.filter(k => k.id === this.filter || have.has(k.id))]
-            .map(({ id }) => this.button(`filter-${id}`, words[id], t, cx => { this.filter = id; this.settle(cx); }, this.filter === id, pad))))
+          .children((["all", ...KINDS.map(k => k.id).filter(id => id === this.filter || have.has(id))])
+            .map(id => this.button(`filter-${id}`, words[id], t, cx => { this.filter = id; this.settle(cx); }, this.filter === id, pad))))
         .child(div().w(1).h(16).mx(narrow ? 3 : 6).flex_none().bg(t.border))
         .child(this.button("follow", narrow ? words.followShort : words.follow, t, cx => {
           this.follow = !this.follow;
