@@ -258,7 +258,7 @@ test("folder tells a folder from a file", () => {
   bad("folder", file, join(dir, "gone"));
 });
 
-test("a damaged video or document doesn't take long", { skip: !mac }, () => {
+test("a damaged video or document doesn't take long", () => {
   const dir = folder(), start = Date.now();
   for (const name of ["a.mp4", "a.webm", "a.docx", "a.rtf"]) bad("look", write(join(dir, name), "x".repeat(5000)), join(dir, `out/${name}.png`), 160);
   assert.ok(Date.now() - start < 6000);

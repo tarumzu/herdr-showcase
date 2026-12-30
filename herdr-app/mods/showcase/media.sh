@@ -39,6 +39,14 @@ lower_ext() { printf '%s' "${1##*.}" | tr '[:upper:]' '[:lower:]'; }
 # A picture takes its place only when it is finished: what is there is never drawn again.
 part() { part=${1%.png}.$$.png; }
 place() { if [ -s "$part" ]; then mv "$part" "$1"; else rm -f "$part"; return 1; fi; }
+# One that is damaged or half written keeps Quick Look and LibreOffice busy for nothing.
+real_document() {
+  start=$(LC_ALL=C od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' ')
+  case "$(lower_ext "$1")" in
+  docx | xlsx | pptx) [ "$start" = 504b0304 ] ;;
+  rtf) [ "$start" = 7b5c7274 ] ;;
+  esac
+}
 # A copy that can be replaced, also if the file itself is read-only.
 keep() { if cp "$1" "$2.$$" && chmod u+w "$2.$$"; then mv -f "$2.$$" "$2"; else rm -f "$2.$$"; return 1; fi; }
 png_size() { LC_ALL=C od -An -tu1 -j16 -N8 "$1" | awk 'NF { print ($1 * 256 + $2) * 65536 + $3 * 256 + $4, ($5 * 256 + $6) * 65536 + $7 * 256 + $8 }'; }
@@ -119,7 +127,7 @@ EOF
   big=0
   if [ "$w" -gt "$MAX_EDGE" ] || [ "$h" -gt "$MAX_EDGE" ]; then big=1; fi
   case "$ext" in png | jpg | jpeg | gif | webp | bmp) native=1 ;; *) native=0 ;; esac
-  if [ "$native" = 1 ] && [ "$big" = 0 ] && [ "$turned" = 0 ]; then
+  if [ "$native" = 1 ] && [ "$big" = 0 ] && [ "${turned:-0}" = 0 ]; then
     out=$3.$ext
     keep "$2" "$out" || exit 1
   else
@@ -139,7 +147,7 @@ look)
     tmp=$(mktemp -d) || exit 1
     trap 'rm -rf "$tmp"' EXIT
     part "$3"
-    look "$2" "$part" "$4" "${5:-30}" || rm -f "$part"
+    { real_document "$2" && look "$2" "$part" "$4" "${5:-30}"; } || rm -f "$part"
     place "$3" || { echo "can't draw this" >&2; exit 1; }
   fi
   case "$(lower_ext "$2")" in mp4 | mov | m4v | webm) facts=$(video_facts "$2") ;; *) facts= ;; esac

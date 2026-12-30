@@ -29,18 +29,12 @@ picture() {
   else osascript -l JavaScript "$here/platform/macos/picture.js" "$1" "$2" "$3"; fi >/dev/null 2>&1
 }
 bitmap() { sips -s format bmp -z "$4" "$3" "$1" --out "$2" >/dev/null 2>&1; }
-# Quick Look never ends for a file it has no picture for: a zip, or one that is damaged or half written.
-whole() {
-  start=$(LC_ALL=C od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' ')
-  case "$(lower_ext "$1")" in
-  mp4 | mov | m4v) [ -n "$(video_facts "$1")" ] ;;
-  webm) [ "$start" = 1a45dfa3 ] ;;
-  docx | xlsx | pptx) [ "$start" = 504b0304 ] ;;
-  rtf) [ "$start" = 7b5c7274 ] ;;
-  esac
-}
+# Quick Look never ends for a file it has no picture for: a zip, or a video that is damaged.
 look() {
-  whole "$1" || return 1
+  case "$(lower_ext "$1")" in
+  mp4 | mov | m4v) [ -n "$(video_facts "$1")" ] || return 1 ;;
+  webm) [ "$(LC_ALL=C od -An -tx1 -N4 "$1" | tr -d ' ')" = 1a45dfa3 ] || return 1 ;;
+  esac
   qlmanage -t -s "$3" -o "$tmp" "$1" >/dev/null 2>&1 &
   left=$(($4 * 10))
   while kill -0 $! 2>/dev/null; do
