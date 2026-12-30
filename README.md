@@ -29,7 +29,7 @@ Open the part for your system. **Everything after these three is the same on all
 <details>
 <summary><b>macOS</b></summary>
 
-**Desktop app.** It needs nothing else.
+**Desktop app.** It needs `git`, which macOS offers to install if it is missing. Open Herdr once first, so that its folder is there. Then, in a terminal in Herdr:
 
 ```sh
 git clone https://github.com/tarumzu/herdr-showcase.git
@@ -37,11 +37,20 @@ cp -R herdr-showcase/herdr-app/mods/showcase ~/.config/herdr-app/mods/
 herdr-app check ~/.config/herdr-app/mods/showcase
 ```
 
+The last line only checks that the mod loads. To update it later, run this in the same folder:
+
+```sh
+git -C herdr-showcase pull
+cp -R herdr-showcase/herdr-app/mods/showcase ~/.config/herdr-app/mods/
+```
+
 **TUI.** It needs Herdr 0.9.5 and Node.js 22.18, or newer.
 
 ```sh
 herdr plugin install tarumzu/herdr-showcase
 ```
+
+To update it later, run `herdr plugin update tarumzu.showcase`.
 
 To open it with a key, add this to `~/.config/herdr/config.toml` and run `herdr server reload-config`:
 
@@ -73,11 +82,12 @@ pages, zip and dmg files, and calls with options. Codex asks for your permission
 **First,** a few programs that do what macOS and Windows have built in. On Debian and Ubuntu:
 
 ```sh
-sudo apt install ffmpeg jq poppler-utils librsvg2-bin
+sudo apt install git ffmpeg jq poppler-utils librsvg2-bin
 ```
 
 | Program | For |
 |---|---|
+| `git` | Getting Showcase, and its updates |
 | `ffmpeg` | Pictures, sounds and videos |
 | `poppler-utils` | PDF |
 | `librsvg2-bin` | Thumbnails of SVG files |
@@ -86,7 +96,7 @@ sudo apt install ffmpeg jq poppler-utils librsvg2-bin
 | ImageMagick, if you want it | Pictures that `ffmpeg` can't read, such as some HEIC and moving WebP files |
 | `wl-clipboard` or `xclip`, if you want it | Copying a path in the TUI |
 
-**Desktop app**
+**Desktop app.** Open Herdr once first, so that its folder is there. Then, in a terminal in Herdr:
 
 ```sh
 git clone https://github.com/tarumzu/herdr-showcase.git
@@ -94,11 +104,20 @@ cp -R herdr-showcase/herdr-app/mods/showcase ~/.config/herdr-app/mods/
 herdr-app check ~/.config/herdr-app/mods/showcase
 ```
 
+The last line only checks that the mod loads. To update it later, run this in the same folder:
+
+```sh
+git -C herdr-showcase pull
+cp -R herdr-showcase/herdr-app/mods/showcase ~/.config/herdr-app/mods/
+```
+
 **TUI.** It needs Herdr 0.9.5 and Node.js 22.18, or newer.
 
 ```sh
 herdr plugin install tarumzu/herdr-showcase
 ```
+
+To update it later, run `herdr plugin update tarumzu.showcase`.
 
 To open it with a key, add this to `~/.config/herdr/config.toml` and run `herdr server reload-config`:
 
@@ -127,7 +146,7 @@ pages, zip and dmg files, and calls with options. Codex asks for your permission
 <details>
 <summary><b>Windows 10 or 11</b></summary>
 
-**Desktop app.** It needs nothing else. In PowerShell:
+**Desktop app.** It needs [Git](https://git-scm.com). Open Herdr once first, so that its folder is there. Then, in a terminal in Herdr, with PowerShell:
 
 ```powershell
 git clone https://github.com/tarumzu/herdr-showcase.git
@@ -135,11 +154,20 @@ Copy-Item -Recurse herdr-showcase\herdr-app\mods\showcase "$HOME\.config\herdr-a
 herdr-app check "$HOME\.config\herdr-app\mods\showcase"
 ```
 
+The last line only checks that the mod loads. To update it later, run this in the same folder:
+
+```powershell
+git -C herdr-showcase pull
+Copy-Item -Recurse -Force herdr-showcase\herdr-app\mods\showcase\* "$HOME\.config\herdr-app\mods\showcase"
+```
+
 **TUI.** It needs Herdr 0.9.5 and Node.js 22.18, or newer.
 
 ```powershell
 herdr plugin install tarumzu/herdr-showcase
 ```
+
+To update it later, run `herdr plugin update tarumzu.showcase`.
 
 To open it with a key, add this to `%APPDATA%\herdr\config.toml` and run `herdr server reload-config`:
 
@@ -214,6 +242,9 @@ Choosing a file yourself turns it off.
 
 *If you like, and for the desktop app only.* Files that an agent saves in the project come up without this. With
 it, so do pictures that an agent only looks at, such as screenshots it takes to check its own work.
+
+<details>
+<summary><b>Set it up</b> for Claude Code, Codex, OpenCode, Gemini CLI, Cursor, GitHub Copilot CLI or another agent</summary>
 
 Open the part for your agent. If the file exists already, add the new part to what is there.
 
@@ -350,6 +381,8 @@ On Windows: `C:/Users/you/.config/herdr-app/data/showcase/bin/showcase-cli.exe s
 
 Claude Code, Codex 0.180 and OpenCode 1.15 were tried on macOS. The parts for the others follow their
 documentation but haven't been tried yet, and none has been tried on Windows.
+
+</details>
 
 ## Good to know
 

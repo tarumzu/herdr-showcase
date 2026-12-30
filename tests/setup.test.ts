@@ -1,11 +1,12 @@
 // What people copy from the README, the plugin for OpenCode, and the wording in both languages.
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { KINDS, opens, windowsMedia } from "../herdr-app/src/common.ts";
-import { MOD, REPO, WINDOWS, copy, folder, read, until, write } from "./helpers.ts";
+import { MOD, REPO, WINDOWS, copy, env, folder, read, until, write } from "./helpers.ts";
 
 const readme = read(join(REPO, "README.md")), INSTALLED = "~/.config/herdr-app/mods/showcase/";
 const part = (agent: string) => {
@@ -97,6 +98,38 @@ test("README: each system has its own part, with what is right there", () => {
     assert.ok(text.includes("herdr plugin install tarumzu/herdr-showcase"), name);
   }
   assert.ok(systems.macOS.includes("/mods/showcase/bin:$PATH") && systems.Linux.includes("/mods/showcase/bin/linux:$PATH"));
+});
+
+test("README: the steps for this system install the mod, and update it", () => {
+  const system = ({ darwin: "macOS", linux: "Linux", win32: "Windows 10 or 11" } as Record<string, string>)[process.platform]!;
+  const [, text] = readme.match(new RegExp(`<summary><b>${system}</b></summary>([^]*?)</details>`))!;
+  const steps = (what: string) => [...text.matchAll(/```(?:sh|powershell)\n([^]*?)```/g)].map(m => m[1]).find(s => s.includes(what))!;
+  const home = folder(), origin = join(home, "origin"), work = join(home, "work"), mods = join(home, ".config/herdr-app/mods"), bin = join(home, "bin");
+  // The real address leads to a repository made here, and herdr-app only has to be there.
+  const vars = env({ HOME: home, USERPROFILE: home, HOMEDRIVE: home.slice(0, 2), HOMEPATH: home.slice(2), GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: `url.${origin.replaceAll("\\", "/")}.insteadOf`, GIT_CONFIG_VALUE_0: "https://github.com/tarumzu/herdr-showcase.git" });
+  const path = Object.keys(vars).find(name => name.toUpperCase() === "PATH")!;
+  vars[path] = `${bin}${WINDOWS ? ";" : ":"}${vars[path]}`;
+  const run = (program: string, args: string[], cwd: string) => {
+    const r = spawnSync(program, args, { cwd, env: vars, encoding: "utf8", timeout: 60000 });
+    assert.equal(r.status, 0, `${program} ${args.join(" ")}\n${r.stdout}${r.stderr}${r.error ?? ""}`);
+  };
+  const follow = (script: string) => WINDOWS ? run("powershell.exe", ["-NoProfile", "-Command", `$ErrorActionPreference = "Stop"\n${script}`], work) : run("/bin/sh", ["-ec", script], work);
+  const publish = (files: Record<string, string>) => {
+    for (const [name, content] of Object.entries(files)) write(join(origin, "herdr-app/mods/showcase", name), content);
+    run("git", ["add", "-A"], origin);
+    run("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"], origin);
+  };
+  for (const dir of [origin, work, mods]) mkdirSync(dir, { recursive: true });
+  write(join(bin, WINDOWS ? "herdr-app.cmd" : "herdr-app"), WINDOWS ? "@exit /b 0\r\n" : "#!/bin/sh\n", 0o755);
+  run("git", ["init", "-q", "-b", "main"], origin);
+  publish({ "main.js": "one", "platform/a.sh": "one" });
+  follow(steps("git clone"));
+  assert.equal(read(join(mods, "showcase/main.js")), "one");
+  publish({ "main.js": "two", "platform/a.sh": "two", "platform/new/b.sh": "two" });
+  follow(steps(" pull"));
+  for (const name of ["main.js", "platform/a.sh", "platform/new/b.sh"]) assert.equal(read(join(mods, "showcase", name)), "two", name);
+  assert.ok(!existsSync(join(mods, "showcase/showcase")));
 });
 
 test("only what is harmless is opened with another program", () => {
