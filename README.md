@@ -32,11 +32,11 @@ Showcase needs macOS. It was made and tested with Herdr 0.1.21 on macOS 27.3.
 
 ```sh
 git clone https://github.com/tarumzu/herdr-showcase.git
-cp -R herdr-showcase/mods/showcase ~/.config/herdr-app/mods/
+cp -R herdr-showcase/herdr-app/mods/showcase ~/.config/herdr-app/mods/
 herdr-app check ~/.config/herdr-app/mods/showcase
 ```
 
-Or ask an agent in Herdr: *Add the mod at github.com/tarumzu/herdr-showcase to my Herdr.*
+Or ask an agent in Herdr: *Add the mod in github.com/tarumzu/herdr-showcase/tree/main/herdr-app to my Herdr.*
 
 To remove it, delete `~/.config/herdr-app/mods/showcase` and `~/.config/herdr-app/data/showcase`,
 and undo what you did under [Set up your agents](#set-up-your-agents).
@@ -222,7 +222,7 @@ it lists, plus any you or an agent open in it, and keeps copies for display in
 - Cmd+click on a file path in a terminal opens it in Showcase only in a layout of your own (one
   you duplicated), not in the one that ships with Herdr.
 
-[RECIPE.md](RECIPE.md) describes the mod closely enough for an agent to build its own version.
+[RECIPE.md](herdr-app/RECIPE.md) describes the mod closely enough for an agent to build its own version.
 
 ## License
 

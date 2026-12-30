@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
 
 export const REPO = dirname(dirname(fileURLToPath(import.meta.url)));
-export const MOD = join(REPO, "mods/showcase");
+export const MOD = join(REPO, "herdr-app/mods/showcase");
 
 /** A folder of its own, gone after the tests of the file. */
 export function folder() {

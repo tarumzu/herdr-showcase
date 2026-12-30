@@ -1,10 +1,10 @@
 {
   "name": "herdr-showcase-dev",
   "private": true,
-  "description": "Checks for the mod. The mod itself is mods/showcase and needs none of this.",
+  "description": "Checks for the mod. The mod itself is herdr-app/mods/showcase and needs none of this.",
   "type": "module",
   "scripts": {
-    "lint": "eslint . && shellcheck mods/showcase/*.sh mods/showcase/bin/open",
+    "lint": "eslint . && shellcheck herdr-app/mods/showcase/*.sh herdr-app/mods/showcase/bin/open",
     "test": "node --test 'tests/**/*.test.js'",
     "test:portable": "node --test 'tests/*.test.js'"
   },
