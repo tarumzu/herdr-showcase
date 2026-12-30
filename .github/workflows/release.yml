@@ -1,0 +1,25 @@
+name: Release
+
+# A new `version` in herdr-plugin.toml becomes a release once it is on main. The notes list the pull requests since the last one.
+on:
+  push:
+    branches: [main]
+    paths: [herdr-plugin.toml]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version=$(gh api -H "Accept: application/vnd.github.raw" "repos/$GH_REPO/contents/herdr-plugin.toml?ref=$GITHUB_SHA" | sed -n 's/^version = "\([0-9.]*\)"$/\1/p')
+          [ -n "$version" ] || { echo "no version in herdr-plugin.toml"; exit 1; }
+          if gh release view "v$version" >/dev/null 2>&1; then echo "v$version has been released"; exit 0; fi
+          gh release create "v$version" --target "$GITHUB_SHA" --title "v$version" --generate-notes
