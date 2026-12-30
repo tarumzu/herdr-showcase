@@ -143,7 +143,7 @@ done
 On Linux this is about `xdg-open`, and the folder is `bin/linux`:
 
 ```sh
-for f in ~/.bashrc ~/.profile; do # with zsh, ~/.zshrc and ~/.zprofile
+for f in ~/.bashrc ~/.profile; do # or ~/.bash_profile if you have it; with zsh, ~/.zshrc and ~/.zprofile
   echo '[ -n "$HC_TERMINAL_ID" ] && PATH="$HOME/.config/herdr-app/mods/showcase/bin/linux:$PATH"' >> $f
 done
 ```

@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { HTML, KINDS, MARKDOWN, OGG, WORDS, clamp, drawnAs, kindOf, missingFrom } from "../herdr-app/mods/showcase/common.js";
-import { FILTERS, blocks, bold, dim, frame, kitty, read, unkitty, wrap } from "./draw.js";
+import { FILTERS, blocks, bold, dim, frame, kitty, read, rekitty, unkitty, wrap } from "./draw.js";
 
 const MEDIA = join(dirname(fileURLToPath(import.meta.url)), "../herdr-app/mods/showcase/media.sh");
 const STATE = process.env.HERDR_PLUGIN_STATE_DIR || join(homedir(), ".local/state/herdr/plugins/tarumzu.showcase");
@@ -39,8 +39,7 @@ async function view(folder) {
   let cell = null, graphics = null, coarse = (() => { try { return readFileSync(style, "utf8") === "blocks"; } catch { return false; } })();
   let drawn = [], last = { hits: [] }, mode = "deep", watcher = null, source = null, scanning = false, again = false, queued = false, quiet = null;
   let picture = null; // what is on the screen: its key, and whether it was sent to the terminal
-  // Each picture gets a new number. If the next one has the same size and number, Herdr may leave the place empty.
-  let id = (1 + process.pid % 1000000) * 1000;
+  const id = 1 + process.pid % 1000000;
 
   mkdirSync(dirname(paneFile), { recursive: true });
   if (ME) writeFileSync(paneFile, ME);
@@ -71,7 +70,7 @@ async function view(folder) {
     v.scroll = clamp(v.scroll, 0, last.most ?? 0);
     let out = "";
     const want = last.box && v.shown?.file ? `${v.shown.key} ${v.shown.page ?? ""} ${last.box.cols}x${last.box.rows}${coarse ? " blocks" : ""}` : null;
-    if (picture && picture.key !== want) { if (picture.sent) out += unkitty(id++); picture = null; if (v.blocks) { v.blocks = null; last = frame(v, W, H); } }
+    if (picture && picture.key !== want) { if (picture.sent) out += unkitty(id); picture = null; if (v.blocks) { v.blocks = null; last = frame(v, W, H); } }
     last.rows.forEach((row, y) => { if (row !== drawn[y]) out += `\x1b[${y + 1};1H\x1b[K${row}\x1b[0m`; });
     drawn = last.rows;
     if (out) put(`\x1b[?2026h${out}\x1b[?2026l`);
@@ -95,7 +94,10 @@ async function view(folder) {
     const cols = Math.ceil(w / c.w), rows = Math.ceil(h / c.h);
     picture.sent = true;
     // Without the size of a cell it can't be exact, so the terminal is told how many to fill.
-    put(`\x1b[${box.y + 1 + Math.floor((box.rows - rows) / 2)};${box.x + 1 + Math.floor((box.cols - cols) / 2)}H${kitty(readFileSync(`${file}.png`), id, cell ? "" : `c=${cols},r=${rows},`)}`);
+    const at = `\x1b[${box.y + 1 + Math.floor((box.rows - rows) / 2)};${box.x + 1 + Math.floor((box.cols - cols) / 2)}H`, size = cell ? "" : `c=${cols},r=${rows},`;
+    put(at + kitty(readFileSync(`${file}.png`), id, size));
+    // On Linux kitty often leaves the place empty until something else is drawn, so it is put there again.
+    for (const ms of [150, 800]) setTimeout(() => { if (picture?.key === key) put(at + rekitty(id, size)); }, ms);
   }
 
   function say(message) {
@@ -325,7 +327,7 @@ async function view(folder) {
   process.stdin.setRawMode?.(true);
   put("\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[2J\x1b[16t\x1b_Gi=1,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c");
   await Promise.race([asked, new Promise(done => { setTimeout(done, 1000); })]);
-  process.stdout.on("resize", () => { drawn = []; if (picture?.sent) put(unkitty(id++)); picture = null; v.blocks = null; put("\x1b[2J\x1b[16t"); draw(); });
+  process.stdout.on("resize", () => { drawn = []; if (picture?.sent) put(unkitty(id)); picture = null; v.blocks = null; put("\x1b[2J\x1b[16t"); draw(); });
   draw();
 
   const context = (() => { try { return JSON.parse(process.env.HERDR_PLUGIN_CONTEXT_JSON); } catch { return {}; } })();

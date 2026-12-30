@@ -176,6 +176,8 @@ export function kitty(png, id, size) {
     out += `\x1b_G${i ? "" : `a=T,f=100,t=d,i=${id},p=1,${size}C=1,q=2,`}m=${i + step < data.length ? 1 : 0};${data.slice(i, i + step)}\x1b\\`;
   return out;
 }
+/** The same picture in the same place, without sending it again. */
+export const rekitty = (id, size) => `\x1b_Ga=p,i=${id},p=1,${size}C=1,q=2\x1b\\`;
 export const unkitty = id => `\x1b_Ga=d,d=I,i=${id},q=2\x1b\\`;
 
 /** For the others: two pixels per cell, from an uncompressed BMP. */

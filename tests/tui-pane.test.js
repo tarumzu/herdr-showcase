@@ -19,7 +19,6 @@ function start(project, state, more) {
     type(keys) { from = out.length; child.stdin.write(keys); },
     shows: (what, ms) => until(() => what.test(plain(out.slice(from))), ms).then(ok => assert.ok(ok, `${what} in ${JSON.stringify(plain(out.slice(from)).slice(-1500))}`)),
     sends: what => until(() => what.test(out.slice(from))).then(ok => assert.ok(ok, String(what))),
-    numbers: () => [...out.matchAll(/\x1b_Ga=T,f=100,t=d,i=(\d+)/g)].map(m => m[1]), // eslint-disable-line no-control-regex
     done, child,
   };
 }
@@ -32,6 +31,7 @@ test("a pane shows the newest file, follows new ones, and turns pages", async t 
   v.type("\x1b[6;40;20t\x1b_Gi=1;OK\x1b\\\x1b[?62c");
   await v.shows(/one\.png[\s\S]*40×20/);
   await v.sends(/\x1b_Ga=T,f=100/); // eslint-disable-line no-control-regex
+  await v.sends(/\x1b_Ga=p,i=\d+,p=1,C=1/); // eslint-disable-line no-control-regex
   v.type("");
   write(join(project, "sub/two.pdf"), pdf(3));
   await v.shows(/two\.pdf[\s\S]*1 \/ 3/);
@@ -41,16 +41,6 @@ test("a pane shows the newest file, follows new ones, and turns pages", async t 
   await v.shows(/40×20/);
   v.type("q");
   assert.equal(await v.done, 0);
-});
-
-test("two pictures of the same size aren't mistaken for each other", async t => {
-  const dir = folder(), project = join(dir, "project"), v = (["one.png", "two.png"].map(name => write(join(project, name), png(40, 20))), start(project, join(dir, "state")));
-  t.after(() => v.child.kill());
-  v.type("\x1b[6;40;20t\x1b_Gi=1;OK\x1b\\\x1b[?62c");
-  await v.sends(/\x1b_Ga=T,f=100/); // eslint-disable-line no-control-regex
-  v.type("j");
-  await v.sends(/\x1b_Ga=T,f=100/); // eslint-disable-line no-control-regex
-  assert.equal(new Set(v.numbers()).size, 2);
 });
 
 test("without Kitty graphics a picture is made of blocks", async t => {
