@@ -1,7 +1,7 @@
 import js from "@eslint/js";
 import globals from "globals";
 
-const mod = "mods/showcase";
+const mod = "herdr-app/mods/showcase";
 export default [
   { ignores: ["**/*.d.ts"] },
   js.configs.recommended,

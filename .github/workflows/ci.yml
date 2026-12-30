@@ -64,4 +64,4 @@ jobs:
         with:
           persist-credentials: false
       - run: curl -fsSL https://releases.herdr.dev/app/install.sh | sh
-      - run: ~/.local/bin/herdr-app check mods/showcase
+      - run: ~/.local/bin/herdr-app check herdr-app/mods/showcase
