@@ -6,8 +6,8 @@ import { mkdirSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { KINDS, MARKDOWN, OGG, WORDS, clamp, drawnAs, isJapanese, kindOf } from "../herdr-app/mods/showcase/common.js";
-import { FILTERS, blocks, bold, dim, frame, kitty, read, unkitty, wrap } from "./draw.js";
+import { HTML, KINDS, MARKDOWN, OGG, WORDS, clamp, drawnAs, kindOf, missingFrom } from "../herdr-app/mods/showcase/common.js";
+import { FILTERS, blocks, bold, dim, frame, kitty, read, rekitty, unkitty, wrap } from "./draw.js";
 
 const MEDIA = join(dirname(fileURLToPath(import.meta.url)), "../herdr-app/mods/showcase/media.sh");
 const STATE = process.env.HERDR_PLUGIN_STATE_DIR || join(homedir(), ".local/state/herdr/plugins/tarumzu.showcase");
@@ -32,12 +32,12 @@ async function open() {
 
 async function view(folder) {
   const put = s => process.stdout.write(s);
-  const lang = await run("defaults", ["read", "-g", "AppleLanguages"]).then(isJapanese, () => false) ? "ja" : "en", words = WORDS[lang];
-  const v = { lang, words, all: [], list: [], filter: "all", follow: true, status: "loading", root: null, item: null, shown: null, from: 0, scroll: 0, position: 0, playing: false, message: null, blocks: null };
+  const lang = await media("language").then(out => out.trim() === "ja", () => false) ? "ja" : "en", words = WORDS[lang], mac = process.platform === "darwin";
+  const v = { lang, words, mac, all: [], list: [], filter: "all", follow: true, status: "loading", root: null, item: null, shown: null, from: 0, scroll: 0, position: 0, playing: false, message: null, blocks: null };
   const sound = { from: 0, startedAt: 0, pid: null, turn: 0 };
   const style = join(STATE, "pictures"); // "blocks" if chosen with b
   let cell = null, graphics = null, coarse = (() => { try { return readFileSync(style, "utf8") === "blocks"; } catch { return false; } })();
-  let drawn = [], last = { hits: [] }, mode = "deep", watcher = null, source = null, scanning = false, again = false, queued = false, quiet = null;
+  let drawn = [], last = { hits: [] }, mode = "deep", watcher = null, source = null, scanning = false, again = false, restUntil = 0, queued = false, quiet = null;
   let picture = null; // what is on the screen: its key, and whether it was sent to the terminal
   const id = 1 + process.pid % 1000000;
 
@@ -84,7 +84,7 @@ async function view(folder) {
     const scale = Math.min(1, px.w / shown.w, px.h / shown.h), w = Math.max(1, Math.round(shown.w * scale)), h = Math.max(1, Math.round(shown.h * scale));
     const file = `${shown.file}.${w}x${h}`;
     if (small) {
-      await run("sips", ["-s", "format", "bmp", "-z", h, w, shown.file, "--out", `${file}.bmp`]);
+      await media("bitmap", shown.file, `${file}.bmp`, w, h);
       if (picture?.key !== key) return;
       v.blocks = blocks(readFileSync(`${file}.bmp`));
       return draw();
@@ -94,7 +94,10 @@ async function view(folder) {
     const cols = Math.ceil(w / c.w), rows = Math.ceil(h / c.h);
     picture.sent = true;
     // Without the size of a cell it can't be exact, so the terminal is told how many to fill.
-    put(`\x1b[${box.y + 1 + Math.floor((box.rows - rows) / 2)};${box.x + 1 + Math.floor((box.cols - cols) / 2)}H${kitty(readFileSync(`${file}.png`), id, cell ? "" : `c=${cols},r=${rows},`)}`);
+    const at = `\x1b[${box.y + 1 + Math.floor((box.rows - rows) / 2)};${box.x + 1 + Math.floor((box.cols - cols) / 2)}H`, size = cell ? "" : `c=${cols},r=${rows},`;
+    put(at + kitty(readFileSync(`${file}.png`), id, size));
+    // On Linux kitty often leaves the place empty until something else is drawn, so it is put there again.
+    for (const ms of [150, 800]) setTimeout(() => { if (picture?.key === key) put(at + rekitty(id, size)); }, ms);
   }
 
   function say(message) {
@@ -109,6 +112,7 @@ async function view(folder) {
   async function scan() {
     if (scanning) { again = true; return; }
     scanning = true;
+    const start = Date.now();
     try {
       do {
         again = false;
@@ -121,7 +125,10 @@ async function view(folder) {
         v.status = "ready";
         settle();
       } while (again);
-    } catch { v.status = "error"; v.all = []; settle(); } finally { scanning = false; }
+    } catch { v.status = "error"; v.all = []; settle(); } finally {
+      scanning = false;
+      restUntil = Date.now() + 3 * (Date.now() - start); // a big project isn't searched all the time
+    }
   }
 
   async function moveTo(dir) {
@@ -133,7 +140,8 @@ async function view(folder) {
     watcher?.close();
     watcher = null;
     // Before the scan, or a file made in between is missed. A home folder or a disk is only looked at now and then.
-    if (mode === "deep") try {
+    // Node.js would look at every file there is to watch a folder on Linux, node_modules too.
+    if (mode === "deep" && mac) try {
       let due = null;
       watcher = watch(root, { recursive: true }, (_event, name) => {
         if (due || (name && (!kindOf(name) || /(^|\/)(node_modules|\.git)\//.test(name)))) return;
@@ -171,7 +179,7 @@ async function view(folder) {
       sound.from = 0;
       v.scroll = 0;
       const shown = v.shown = item && { key, status: "loading" };
-      if (item) load(item, key).then(got => Object.assign(shown, got, { status: "ready" }), () => { shown.status = "error"; }).then(draw);
+      if (item) load(item, key).then(got => Object.assign(shown, got, { status: "ready" }), error => { Object.assign(shown, { status: "error", needs: missingFrom(error) }); }).then(draw);
     }
     draw();
   }
@@ -193,7 +201,9 @@ async function view(folder) {
     if (item.kind === "other") return {};
     const how = drawnAs(item.path);
     if (how === "pages") return page(item, key, 1);
-    if (how === "look") return { ...await look(), firstOnly: !/\.html?$/i.test(item.path) };
+    if (how === "look") try {
+      return { ...await look(), firstOnly: !HTML.test(item.path) };
+    } catch (error) { if (!HTML.test(item.path)) throw error; } // nothing on Linux draws a page: its text, then
     const text = await media("text", item.path), at = text.indexOf("\n");
     return { text: text.slice(at + 1).trimEnd(), cut: text.slice(0, at) === "cut" };
   }
@@ -235,7 +245,7 @@ async function view(folder) {
     try {
       const pid = (await media("play", v.shown.play, from, CLOSED)).trim();
       if (sound.turn === now) sound.pid = pid; else await media("stop", pid); // stopped or moved meanwhile
-    } catch { if (sound.turn === now) v.playing = false; say(words.cantPlay); }
+    } catch (error) { if (sound.turn === now) v.playing = false; say(missingFrom(error) ? words.needs(missingFrom(error)) : words.cantPlay); }
   }
 
   function stop() {
@@ -253,7 +263,9 @@ async function view(folder) {
 
   // ---- input
 
-  const external = (command, args, done) => run(command, args).then(() => { if (done) say(done); }, () => say(words.cantOpen));
+  const external = (what, path) => media(what, path).catch(error => say(missingFrom(error) ? words.needs(missingFrom(error)) : words.cantOpen));
+  // Without a program for it, the terminal is asked.
+  const copy = path => media("copy", path).catch(() => put(`\x1b]52;c;${Buffer.from(path).toString("base64")}\x07`)).then(() => say(words.copied));
   function act(what, more = {}) {
     const { item, shown } = v, isSound = item?.kind === "sound";
     if (what === "next") step(1);
@@ -264,9 +276,9 @@ async function view(folder) {
     else if (what === "back" || what === "forth") { const by = what === "back" ? -1 : 1; if (isSound) seek(position() + by * 5); else if (shown?.pages > 1) turn(by); }
     else if (what === "page") turn(more.by);
     else if (what === "scroll") v.scroll += more.by;
-    else if (what === "open" && item) external("/usr/bin/open", [item.path]);
-    else if (what === "reveal" && item) external("/usr/bin/open", ["-R", item.path]);
-    else if (what === "copy" && item) external("sh", ["-c", 'printf %s "$1" | LC_ALL=en_US.UTF-8 pbcopy', "copy", item.path], words.copied);
+    else if (what === "open" && item) external("open", item.path);
+    else if (what === "reveal" && item) external("reveal", item.path);
+    else if (what === "copy" && item) copy(item.path);
     else if (what === "filter") {
       const have = FILTERS.filter(f => f === "all" || v.all.some(i => i.kind === f));
       v.filter = more.id ?? have[(have.indexOf(v.filter) + 1) % have.length];
@@ -326,7 +338,7 @@ async function view(folder) {
   source = context.focused_pane_id ?? null;
   await moveTo(folder ?? context.focused_pane_cwd ?? process.cwd()).catch(() => { v.status = "error"; draw(); });
   if (TAB && !folder) setInterval(() => { whereabouts().catch(() => null); }, 2000);
-  setInterval(() => { if (!watcher && v.root) scan(); }, 5000);
+  setInterval(() => { if (!watcher && v.root && !scanning && Date.now() > restUntil) scan(); }, mac ? 5000 : 2000);
   setInterval(() => { draw(); }, 30000); // the ages
   setInterval(() => {
     if (!v.playing) return;

@@ -6,7 +6,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, TextView } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, nextCommand, notify, panes, props, run, settings, spaces, theme, watchFolder, window } from "herdr";
-import { APP, KINDS, MARKDOWN, OGG, WORDS, baseName, bytes, clamp, clock, drawnAs, isJapanese, kindOf, since, stamp } from "./common.js";
+import { APP, HTML, KINDS, MARKDOWN, OGG, WORDS, baseName, bytes, clamp, clock, drawnAs, kindOf, missingFrom, since, stamp } from "./common.js";
 
 const CACHE = "data/showcase/cache";
 const OPEN = "data/showcase/open"; // see inboxLoop
@@ -32,6 +32,11 @@ async function media(...args) {
   if (r.code !== 0) throw new Error(r.stderr.trim() || "failed");
   return r.stdout;
 }
+/** Files as the list has them; those that are gone are left out. */
+const files = out => out.split("\n").filter(Boolean).map(line => {
+  const [mtime, size, ...rest] = line.split("\t"), path = rest.join("\t");
+  return { path, mtime: Number(mtime), size: Number(size), kind: kindOf(path) };
+});
 
 // The folder of the focused terminal. While the keyboard is in a pane without one (this mod, right
 // after it opens), the terminal used last in this tab, else the tab's first.
@@ -65,8 +70,7 @@ export default class Showcase extends View {
     this.worded = checking(); // nothing is drawn before the language is known
     if (checking()) return;
     cx.spawn(async cx => {
-      const r = await exec("defaults", ["read", "-g", "AppleLanguages"]).catch(() => null);
-      words = isJapanese(r?.stdout) ? WORDS.ja : WORDS.en;
+      words = WORDS[(await media("language").catch(() => "en")).trim()] ?? WORDS.en;
       this.worded = true;
       cx.notify();
     });
@@ -85,6 +89,10 @@ export default class Showcase extends View {
     this.watchLoop(cx);
     // Only the clock and playhead need this; it does nothing while no sound plays.
     cx.timer.every(250, cx => this.tick(cx));
+    // On Linux Herdr doesn't watch folders that Git ignores, and that is where builds go.
+    cx.timer.every(5000, cx => {
+      if (window()?.platform === "linux" && window().visible && this.root && this.mode !== "shallow" && !this.scanning && Date.now() > this.restUntil) cx.spawn(async cx => { await this.scan(cx).catch(() => null); });
+    });
   }
 
   async close() {
@@ -116,17 +124,25 @@ export default class Showcase extends View {
     });
   }
 
+  // One at a time, or an older result could come in last. What changes meanwhile is looked at right after it.
   async scan(cx) {
+    if (this.scanning) { this.scanAgain = true; return this.scanning; }
+    const start = Date.now();
+    this.scanning = (async () => { do { this.scanAgain = false; await this.scanOnce(cx); } while (this.scanAgain); })();
+    try { await this.scanning; } finally {
+      this.scanning = null;
+      this.restUntil = Date.now() + 3 * (Date.now() - start); // a big project isn't searched all the time
+    }
+  }
+
+  async scanOnce(cx) {
     const root = this.root;
     if (!root) return;
     const out = await media("scan", root, this.mode, `${appHome()}/data`, ...KINDS.map(k => k.types.replaceAll(" ", ",")));
     await this.recheck();
     if (this.root !== root) return;
     const first = !this.items.length;
-    this.items = out.split("\n").filter(Boolean).map(line => {
-      const [mtime, size, ...path] = line.split("\t");
-      return { path: path.join("\t"), mtime: Number(mtime), size: Number(size), kind: kindOf(path.join("\t")) };
-    });
+    this.items = files(out);
     this.status = "ready";
     this.settle(cx);
     if (first) this.reveal();
@@ -136,14 +152,13 @@ export default class Showcase extends View {
 
   // Files from outside the list aren't watched: see which still exist, and as what.
   async recheck() {
-    if (!this.extra.length) return;
-    const r = await exec("stat", ["-f", "%m\t%z\t%N", ...this.extra.map(e => e.path)]).catch(() => null);
-    if (!r) return;
-    const found = new Map(r.stdout.split("\n").filter(Boolean).map(line => {
-      const [mtime, size, ...path] = line.split("\t");
-      return [path.join("\t"), { mtime: Number(mtime), size: Number(size) }];
-    }));
-    this.extra = this.extra.filter(e => found.has(e.path)).map(e => ({ ...e, ...found.get(e.path) }));
+    const asked = this.extra.map(e => e.path);
+    if (!asked.length) return;
+    const out = await media("facts", ...asked).catch(() => null);
+    if (out === null) return;
+    const found = new Map(files(out).map(f => [f.path, f]));
+    // Others may have come in meanwhile: they stay.
+    this.extra = this.extra.filter(e => found.has(e.path) || !asked.includes(e.path)).map(e => { const f = found.get(e.path); return f ? { ...e, mtime: f.mtime, size: f.size } : e; });
   }
 
   // Shows what should be shown now. Never takes a sound away while it plays.
@@ -238,10 +253,9 @@ export default class Showcase extends View {
   // Opens one file from anywhere: a clicked link, a drop, `herdr-app do showcase.open:<path>`.
   async open(path, cx) {
     if (path.startsWith("~/")) path = `${home()}${path.slice(1)}`;
-    const r = await exec("stat", ["-f", "%m %z", path]);
-    if (r.code !== 0) { notify({ title: "Showcase", body: words.missing(path), level: "error" }); return; }
-    const [mtime, size] = r.stdout.trim().split(" ").map(Number);
-    const item = { path, mtime, size, kind: kindOf(path) ?? "other" };
+    const [found] = files(await media("facts", path).catch(() => ""));
+    if (!found) { notify({ title: "Showcase", body: words.missing(path), level: "error" }); return; }
+    const item = { ...found, kind: found.kind ?? "other" };
     this.extra = [item, ...this.extra.filter(e => e.path !== path)].slice(0, 20);
     this.filter = "all";
     this.select(item, cx);
@@ -295,7 +309,7 @@ export default class Showcase extends View {
     cx.spawn(async cx => {
       try {
         Object.assign(shown, await this.load(item, key), { status: "ready" });
-      } catch { shown.status = "error"; }
+      } catch (error) { Object.assign(shown, { status: "error", needs: missingFrom(error) }); }
       cx.notify();
     });
   }
@@ -320,7 +334,9 @@ export default class Showcase extends View {
     if (item.kind === "other" && kindOf(item.path)) return {}; // see card()
     const how = drawnAs(item.path);
     if (how === "pages") return this.loadPage(item, key, 1);
-    if (how === "look") return { ...await look(), paper: true, firstOnly: !/\.html?$/i.test(item.path) };
+    if (how === "look") try {
+      return { ...await look(), paper: true, firstOnly: !HTML.test(item.path) };
+    } catch (error) { if (!HTML.test(item.path)) throw error; } // nothing on Linux draws a page: its text, then
     try {
       const text = await media("text", item.path);
       const at = text.indexOf("\n"), body = text.slice(at + 1).trimEnd();
@@ -369,9 +385,9 @@ export default class Showcase extends View {
         const pid = (await media("play", file, from, this.closed)).trim();
         if (s.turn !== turn) { await media("stop", pid); return; } // stopped or moved meanwhile
         s.pid = pid;
-      } catch {
+      } catch (error) {
         if (s.turn === turn) s.playing = false;
-        notify({ title: "Showcase", body: words.cantPlay, level: "error" });
+        notify({ title: "Showcase", body: missingFrom(error) ? words.needs(missingFrom(error)) : words.cantPlay, level: "error" });
         cx.notify();
       }
     });
@@ -418,7 +434,7 @@ export default class Showcase extends View {
     const item = this.current(), sound = item?.kind === "sound", pages = this.shown?.pages > 1;
     if (e.keystroke === "down" || e.keystroke === "j") this.step(1, cx);
     else if (e.keystroke === "up" || e.keystroke === "k") this.step(-1, cx);
-    else if (e.keystroke === "space") { if (sound) this.toggle(cx); else if (item?.kind === "video") this.external("/usr/bin/open", [item.path], cx); else this.actual = !this.actual; }
+    else if (e.keystroke === "space") { if (sound) this.toggle(cx); else if (item?.kind === "video") this.external("open", item.path, cx); else this.actual = !this.actual; }
     else if (sound && e.keystroke === "left") this.seek(this.position() - 5, cx);
     else if (sound && e.keystroke === "right") this.seek(this.position() + 5, cx);
     else if (pages && e.keystroke === "left") this.turnPage(-1, cx);
@@ -428,11 +444,10 @@ export default class Showcase extends View {
     cx.notify();
   }
 
-  external(command, args, cx, done) {
+  /** "open" or "reveal", with the system's own apps. */
+  external(what, path, cx) {
     cx.spawn(async () => {
-      const r = await exec(command, args).catch(() => null);
-      if (r?.code !== 0) notify({ title: "Showcase", body: words.cantOpen, level: "error" });
-      else if (done) notify({ title: "Showcase", body: done, level: "success", timeout: 2000 });
+      await media(what, path).catch(error => notify({ title: "Showcase", body: missingFrom(error) ? words.needs(missingFrom(error)) : words.cantOpen, level: "error" }));
     });
   }
 
@@ -465,7 +480,7 @@ export default class Showcase extends View {
   video(item, shown, box, t) {
     const scale = Math.min(1, box.width / shown.w, box.height / shown.h), w = Math.round(shown.w * scale), h = Math.round(shown.h * scale);
     return div().size_full().flex().items_center().justify_center().overflow_hidden()
-      .child(div().id("preview-video").relative().flex_none().w(w).h(h).cursor_pointer().on_click((_e, cx) => this.external("/usr/bin/open", [item.path], cx))
+      .child(div().id("preview-video").relative().flex_none().w(w).h(h).cursor_pointer().on_click((_e, cx) => this.external("open", item.path, cx))
         .child(image(shown.file).w(w).h(h))
         .child(div().absolute().top(0).left(0).w(w).h(h).flex().items_center().justify_center()
           .child(div().size(48).flex().items_center().justify_center().rounded(24).bg(t.solid).opacity(0.9)
@@ -491,8 +506,8 @@ export default class Showcase extends View {
 
   pathButtons(item, t, also = el => el) {
     return [
-      this.button("copy", words.copy, t, cx => this.external("sh", ["-c", 'printf %s "$1" | LC_ALL=en_US.UTF-8 pbcopy', "copy", item.path], cx, words.copied)),
-      this.button("reveal", "Finder", t, cx => this.external("open", ["-R", item.path], cx)),
+      this.button("copy", words.copy, t, cx => { cx.write_to_clipboard(item.path); notify({ title: "Showcase", body: words.copied, level: "success", timeout: 2000 }); }),
+      this.button("reveal", window()?.platform === "macos" ? "Finder" : words.folder, t, cx => this.external("reveal", item.path, cx)),
     ].map(also);
   }
 
@@ -530,7 +545,7 @@ export default class Showcase extends View {
     if (!item) return this.empty(t);
     const shown = this.shown;
     if (!shown || shown.status === "loading") return this.note(words.loading, null, t);
-    if (shown.status === "error") return this.note(words.broken, words.brokenHint, t);
+    if (shown.status === "error") return this.note(words.broken, shown.needs ? words.needs(shown.needs) : words.brokenHint, t);
     if (item.kind === "sound") return this.player(shown, box, t);
     if (item.kind === "video") return this.video(item, shown, box, t);
     if (shown.text !== undefined) return this.text(shown, t);
@@ -554,7 +569,7 @@ export default class Showcase extends View {
         .child(div().truncate().child(baseName(item.path)))
         .child(div().truncate().text_size(11).text_color(t.dim).child(facts.filter(Boolean).join(" · "))))
       .when(!narrow && !carded, el => el.children(this.pathButtons(item, t)))
-      .when(!APP.test(item.path), el => el.child(this.button("app", words.open, t, cx => this.external("/usr/bin/open", [item.path], cx))));
+      .when(!APP.test(item.path), el => el.child(this.button("app", words.open, t, cx => this.external("open", item.path, cx))));
   }
 
   row(item, t) {

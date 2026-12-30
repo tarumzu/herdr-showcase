@@ -1,0 +1,241 @@
+// media.sh with the tools of the system the tests run on: macOS, or Linux with what README.md lists.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, utimesSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { MOD, folder, pdf, png, read, sh, size, until, wav, write } from "./helpers.js";
+
+const media = (...args) => sh(join(MOD, "media.sh"), args.map(String));
+const good = (...args) => { const r = media(...args); assert.equal(r.code, 0, r.err); return r.out; };
+const bad = (...args) => { const r = media(...args); assert.notEqual(r.code, 0); return r.err; };
+const mac = process.platform === "darwin", convert = (src, to) => mac ? execFileSync("sips", ["-s", "format", to.split(".").pop(), src, "--out", to]) : execFileSync("ffmpeg", ["-v", "error", "-i", src, to]);
+const aged = (path, minutes) => { const t = Date.now() / 1000 - minutes * 60; utimesSync(path, t, t); };
+
+test("root is the repository's folder, and never a whole home folder or disk", () => {
+  const dir = folder(), inner = join(dir, "repo/src");
+  mkdirSync(inner, { recursive: true });
+  assert.equal(good("root", inner), `${inner}\ndeep\n`);
+  execFileSync("git", ["init", "-q", join(dir, "repo")]);
+  assert.equal(good("root", inner), `${join(dir, "repo")}\ndeep\n`);
+  assert.match(good("root", process.env.HOME), /\nshallow\n$/);
+  assert.equal(good("root", "/"), "/\nshallow\n");
+  bad("root", join(dir, "missing"));
+});
+
+test("scan lists the newest files of each kind", () => {
+  const dir = folder(), skip = join(dir, "cache");
+  const names = { "old.png": 30, "new one.PNG": 1, "deep/er/song.mp3": 10, "cache/copy.png": 0, "node_modules/x/logo.png": 0, ".git/x.png": 0, "code.js": 0, "empty.png": 0,
+    "app/build/intermediates/half.png": 0, "app/build/outputs/app.apk": 20 };
+  for (const [name, minutes] of Object.entries(names)) { const path = write(join(dir, name), name === "empty.png" ? "" : "abc"); aged(path, minutes); }
+  const scan = (mode, ...kinds) => good("scan", dir, mode, skip, ...kinds).split("\n").filter(Boolean).map(l => l.split("\t"));
+  const all = scan("deep", "png,jpg", "mp3");
+  assert.deepEqual(all.map(f => f[2]), ["new one.PNG", "deep/er/song.mp3", "old.png"].map(f => join(dir, f)));
+  assert.equal(all[0][1], "3");
+  assert.deepEqual(scan("deep", "apk,zip").map(f => f[2]), [join(dir, "app/build/outputs/app.apk")]);
+  assert.deepEqual(scan("shallow", "png,jpg", "mp3").map(f => f[2]), ["new one.PNG", "old.png"].map(f => join(dir, f)));
+  for (let i = 0; i < 35; i++) write(join(dir, `many/${i}.png`), "abc");
+  const many = scan("deep", "png,jpg", "mp3");
+  assert.equal(many.length, 31); // 30 pictures don't push out the one sound
+  assert.ok(many.some(f => f[2].endsWith("song.mp3")));
+});
+
+test("pictures: a thumbnail, and a copy to show", () => {
+  const dir = folder(), src = write(join(dir, "a b.png"), png(300, 200)), broken = write(join(dir, "broken.png"), "not a picture");
+  good("thumb", src, join(dir, "out/t.png"), 60);
+  assert.deepEqual(size(join(dir, "out/t.png")), [60, 40]);
+  bad("thumb", broken, join(dir, "out/broken.png"), 60);
+
+  assert.equal(good("full", src, join(dir, "out/f")), "f.png 300 200\n");
+  assert.match(bad("full", broken, join(dir, "out/b")), /not a readable image/);
+  assert.equal(good("full", write(join(dir, "v.svg"), "<svg/>"), join(dir, "out/v")), "v.svg 0 0\n");
+  assert.equal(good("full", write(join(dir, "huge.png"), png(5000, 10)), join(dir, "out/h")), "h.png 5000 10\n");
+  assert.equal(size(join(dir, "out/h.png"))[0], 4096);
+  convert(src, join(dir, "c.tiff"));
+  assert.equal(good("full", join(dir, "c.tiff"), join(dir, "out/c")), "c.png 300 200\n");
+});
+
+test("bitmap has exactly the size that is asked for", () => {
+  const dir = folder(), out = join(dir, "out/a.bmp");
+  good("bitmap", write(join(dir, "a.png"), png(300, 200)), out, 30, 8);
+  const bmp = readFileSync(out);
+  assert.equal(bmp.toString("latin1", 0, 2), "BM");
+  assert.deepEqual([bmp.readInt32LE(18), Math.abs(bmp.readInt32LE(22))], [30, 8]);
+  assert.ok(bmp.readUInt16LE(28) >= 24);
+});
+
+test("facts leaves out what is gone", () => {
+  const dir = folder(), one = write(join(dir, "a b\t.txt"), "abc");
+  aged(one, 1);
+  assert.match(good("facts", one, join(dir, "gone")), new RegExp(`^\\d+\t3\t${one}\n$`));
+  assert.equal(good("facts", join(dir, "gone")), "");
+});
+
+test("the language is the system's first", { skip: mac }, () => {
+  const speaks = env => sh(join(MOD, "media.sh"), ["language"], { env }).out;
+  assert.equal(speaks({ LANG: "ja_JP.UTF-8" }), "ja\n");
+  assert.equal(speaks({ LANG: "ja_JP.UTF-8", LC_ALL: "en_US.UTF-8" }), "en\n");
+  assert.equal(speaks({ LANG: "C" }), "en\n");
+});
+
+test("a missing program is named", { skip: mac }, () => {
+  const dir = folder(), src = write(join(dir, "a.png"), png(3, 2));
+  execFileSync("sh", ["-c", 'mkdir "$1/bin" && for t in sh dirname uname mkdir tr awk basename mktemp rm; do ln -s "$(command -v $t)" "$1/bin/$t"; done', "sh", dir]);
+  const r = sh(join(MOD, "media.sh"), ["full", src, join(dir, "out")], { env: { PATH: join(dir, "bin") } });
+  assert.deepEqual([r.code, r.err], [3, "needs: ffmpeg\n"]);
+});
+
+test("look gives up on a file that never finishes", () => {
+  const dir = folder(), pid = join(dir, "pid"), out = join(dir, "out.png");
+  write(join(dir, "bin", mac ? "qlmanage" : "soffice"), `#!/bin/sh\necho $$ > '${pid}'\nexec sleep 30\n`, 0o755);
+  const start = Date.now();
+  const r = sh(join(MOD, "media.sh"), ["look", write(join(dir, "a.docx"), "x"), out, "100", "1"], { env: { PATH: `${join(dir, "bin")}:/usr/bin:/bin:/usr/sbin:/sbin` } });
+  assert.notEqual(r.code, 0);
+  assert.match(r.err, /can't draw this/);
+  assert.ok(Date.now() - start < 8000);
+  assert.throws(() => process.kill(Number(read(pid)), 0), { code: "ESRCH" });
+  assert.ok(!existsSync(out));
+});
+
+test("look draws a web page on macOS, and leaves it to be read as text elsewhere", () => {
+  const dir = folder();
+  const page = write(join(dir, "a.html"), "<h1>Hello</h1>");
+  if (!mac) return void bad("look", page, join(dir, "out.png"), 300);
+  assert.match(good("look", page, join(dir, "out.png"), 300), /^\d+ \d+\n$/);
+  assert.ok(Math.max(...size(join(dir, "out.png"))) <= 600);
+});
+
+test("look draws a video, and says how long it is", { skip: mac }, () => {
+  const dir = folder(), src = join(dir, "a.mp4"), out = join(dir, "out/v.png");
+  execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x200:duration=3", src]);
+  assert.match(good("look", src, out, 1600), /^320 200 3\.0*\n$/);
+  assert.match(good("look", src, join(dir, "out/small.png"), 160), /^160 100 3/);
+});
+
+test("look draws an svg", () => {
+  const dir = folder(), src = write(join(dir, "a.svg"), '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="red"/></svg>');
+  const [w, h] = good("look", src, join(dir, "out.png"), 400).trim().split(" ").map(Number);
+  assert.ok(w >= 40 && Math.max(w, h) <= 800, `${w}x${h}`);
+});
+
+test("text in the encodings that turn up", () => {
+  const dir = folder(), text = (name, content) => write(join(dir, name), content);
+  assert.equal(good("text", text("a.md", "# こんにちは\n")), "all\n# こんにちは\n");
+  assert.equal(good("text", text("b.txt", Buffer.from("\ufeffA\nB\n", "utf16le"))), "all\nA\nB\n");
+  assert.equal(good("text", text("c.csv", Buffer.from([0x93, 0xfa, 0x96, 0x7b, 0x0a]))), "all\n日本\n"); // Shift_JIS
+  assert.equal(good("text", text("empty.txt", "")), "all\n");
+  assert.match(bad("text", text("d.txt", Buffer.from([65, 0, 66, 1]))), /not text/);
+  const long = good("text", text("long.txt", "あいうえお\n".repeat(9000)));
+  assert.match(long, /^cut\nあいうえお\n/);
+  assert.ok(Buffer.byteLength(long) <= 65536 + 4);
+  assert.ok(long.endsWith("あいうえお\n"));
+});
+
+test("a sound's length and outline", () => {
+  const dir = folder(), src = write(join(dir, "a.wav"), wav(2));
+  const [seconds, peaks] = good("wave", src, 10).split("\n");
+  assert.equal(Number(seconds), 2);
+  const bars = peaks.trim().split(" ").map(Number);
+  assert.equal(bars.length, 10);
+  assert.ok(bars.slice(0, 4).every(b => b < 5), peaks);
+  assert.ok(bars.slice(6).every(b => b > 90), peaks);
+  good("wave", src, 10, join(dir, "out/copy.wav"));
+  assert.ok(existsSync(join(dir, "out/copy.wav")));
+  assert.match(bad("wave", write(join(dir, "b.mp3"), "no"), 10), /not a readable sound/);
+});
+
+test("a PDF, page by page", () => {
+  const dir = folder(), src = write(join(dir, "a.pdf"), pdf(3)), out = join(dir, "out/p.png");
+  const [w, h, page, pages] = good("page", src, out, 2).trim().split(" ").map(Number);
+  assert.deepEqual([page, pages], [2, 3]);
+  assert.ok(Math.abs(w / h - 2) < 0.02, `${w}x${h}`);
+  assert.deepEqual(size(out), [w, h]);
+  assert.match(good("page", src, out, 9), / 3 3\n$/); // past the end is the last one
+  bad("page", write(join(dir, "b.pdf"), "no"), out, 1);
+});
+
+test("inbox gives what an agent left, and notes the pane", () => {
+  const dir = folder(), box = join(dir, "tab");
+  assert.equal(good("inbox", box, "p1"), "");
+  assert.equal(read(box + ".pane"), "p1");
+  write(box, "/a.png\n/b.png\n");
+  assert.match(good("inbox", box, "p2"), /^\d+\n\/a\.png\n\/b\.png\n$/);
+  assert.equal(read(box + ".pane"), "p2");
+});
+
+test("sweep makes the folders and drops copies older than two days", () => {
+  const dir = folder(), old = write(join(dir, "cache/old.png"), "x"), fresh = write(join(dir, "cache/new.png"), "x");
+  aged(old, 4 * 24 * 60);
+  good("sweep", join(dir, "cache"), join(dir, "open"));
+  assert.deepEqual([existsSync(old), existsSync(fresh), existsSync(join(dir, "open"))], [false, true, true]);
+});
+
+test("a picture's name may look like a pattern", () => {
+  const dir = folder(), src = write(join(dir, "50%done %03d.png"), png(300, 200));
+  assert.equal(good("full", src, join(dir, "out/f")), "f.png 300 200\n");
+  good("thumb", src, join(dir, "out/t.png"), 60);
+  assert.deepEqual(size(join(dir, "out/t.png")), [60, 40]);
+  good("bitmap", src, join(dir, "out/b.bmp"), 30, 8);
+});
+
+test("look draws the first page of a PDF, for the list", () => {
+  const dir = folder(), out = join(dir, "out/p.png");
+  good("look", write(join(dir, "a.pdf"), pdf(2)), out, 160);
+  assert.ok(Math.max(...size(out)) <= 320 && size(out)[0] > size(out)[1], size(out).join("x"));
+});
+
+test("a photo that was taken upright keeps one size all the way", { skip: mac }, () => {
+  const dir = folder(), flat = join(dir, "flat.jpg");
+  execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc=size=400x300", "-frames:v", "1", "-update", "1", flat]);
+  const exif = Buffer.from("ffe1002245786966000049492a0008000000010012010300010000000600000000000000", "hex"); // turned by 90 degrees
+  const jpeg = readFileSync(flat), src = write(join(dir, "up.jpg"), Buffer.concat([jpeg.subarray(0, 2), exif, jpeg.subarray(2)]));
+  assert.equal(good("full", src, join(dir, "out/f")), "f.jpg 400 300\n");
+  good("thumb", src, join(dir, "out/t.png"), 200);
+  assert.deepEqual(size(join(dir, "out/t.png")), [200, 150]);
+});
+
+test("a FLAC from a pipe has a length", { skip: mac }, () => {
+  const dir = folder(), src = join(dir, "a.flac");
+  write(src, execFileSync("ffmpeg", ["-v", "error", "-i", write(join(dir, "a.wav"), wav(2)), "-f", "flac", "-"]));
+  assert.equal(Number(good("wave", src, 10).split("\n")[0]), 2);
+});
+
+test("what is missing is named when it is needed", { skip: mac }, () => {
+  const dir = folder(), only = (name, ...programs) => {
+    execFileSync("sh", ["-c", 'mkdir "$1"; d=$1; shift; for t in sh dirname uname mkdir tr awk basename mktemp rm ln mv "$@"; do ln -s "$(command -v $t)" "$d/$t"; done', "sh", join(dir, name), ...programs]);
+    return { env: { PATH: join(dir, name) } };
+  };
+  assert.deepEqual(sh(join(MOD, "media.sh"), ["play", "a.wav", "0"], only("one")).err, "needs: ffplay\n");
+  const moving = join(dir, "moving.webp");
+  execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc=size=80x40:duration=1:rate=4", "-c:v", "libwebp_anim", moving]);
+  const r = sh(join(MOD, "media.sh"), ["full", moving, join(dir, "out")], only("two", "ffmpeg", "ffprobe", "cp"));
+  if (r.code) assert.deepEqual([r.code, r.err], [3, "needs: ImageMagick\n"]); else assert.equal(r.out, "out.webp 80 40\n"); // a newer ffmpeg reads it
+});
+
+/** One function of the Linux tools. These need nothing from Linux. */
+const linux = (args, more) => sh("-c", ['here=$1; shift; . "$here/platform/linux/tools.sh"; "$@"', "sh", MOD, ...args], more);
+
+test("on Linux a drive isn't searched as a whole, but a project on it is", () => {
+  const big = dir => linux(["too_big", dir]).code === 0;
+  for (const dir of ["/", "/home", "/mnt/c", "/media/me", "/media/me/disk", "/run/media/me/disk", "/tmp"]) assert.ok(big(dir), dir);
+  for (const dir of ["/home/me/app", "/mnt/c/app", "/media/me/disk/app", "/run/media/me/disk/work/app"]) assert.ok(!big(dir), dir);
+});
+
+test("copying on Wayland doesn't wait for what wl-copy leaves behind", () => {
+  const dir = folder(), start = Date.now();
+  write(join(dir, "wl-copy"), `#!/bin/sh\necho "$*" > '${join(dir, "copied")}'\nsleep 20 &\n`, 0o755);
+  assert.equal(linux(["copy_text", "/a b"], { env: { WAYLAND_DISPLAY: "w", PATH: `${dir}:/usr/bin:/bin` } }).code, 0);
+  assert.equal(read(join(dir, "copied")), "-- /a b\n");
+  assert.ok(Date.now() - start < 5000);
+});
+
+test("on Linux a player that is stopped at once doesn't go on", async () => {
+  const dir = folder(), pids = join(dir, "pids");
+  write(join(dir, "ffplay"), `#!/bin/sh\necho $$ >> '${pids}'\nexec sleep 30\n`, 0o755);
+  const script = 'i=0; while [ $i -lt 40 ]; do sh "$1" x 0 & p=$!; [ $((i % 4)) = 0 ] || sleep 0.0$((i % 10)); kill $p; wait $p; i=$((i + 1)); done';
+  sh("-c", [script, "sh", join(MOD, "platform/linux/player.sh")], { env: { PATH: `${dir}:/usr/bin:/bin` } });
+  const alive = () => read(pids).trim().split("\n").filter(Boolean).filter(p => { try { process.kill(Number(p), 0); return true; } catch { return false; } });
+  assert.ok(await until(() => !alive().length, 2000), `still there: ${alive()}`);
+});
+
+test("anything else is a mistake", () => assert.equal(media("nope").code, 2));

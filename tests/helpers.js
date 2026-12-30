@@ -24,7 +24,7 @@ export function write(path, content, mode) {
   return path;
 }
 
-export const copy = (name, to) => { mkdirSync(dirname(to), { recursive: true }); cpSync(join(MOD, name), to); return to; };
+export const copy = (name, to) => { mkdirSync(dirname(to), { recursive: true }); cpSync(join(MOD, name), to, { recursive: true }); return to; };
 export const read = path => (existsSync(path) ? readFileSync(path, "utf8") : "");
 
 /** Only what is given: whoever runs the tests may be in Herdr, or an agent. */
@@ -44,6 +44,9 @@ export async function until(check, ms = 10000) {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) { const v = check(); if (v) return v; }
   return check();
 }
+
+/** The width and height that a PNG says it has. */
+export const size = file => { const b = readFileSync(file); return [b.readUInt32BE(16), b.readUInt32BE(20)]; };
 
 export function png(width, height) {
   const chunk = (type, data) => {

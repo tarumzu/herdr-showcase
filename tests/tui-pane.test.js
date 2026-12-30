@@ -5,12 +5,12 @@ import { utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { stripVTControlCharacters as plain } from "node:util";
-import { REPO, env, folder, pdf, png, read, until, wav, write } from "../helpers.js";
+import { REPO, env, folder, pdf, png, read, until, wav, write } from "./helpers.js";
 
 const SCRIPT = join(REPO, "herdr-tui/showcase.js");
 
 function start(project, state, more) {
-  const child = spawn(process.execPath, [SCRIPT, "view", project], { env: env({ HERDR_PLUGIN_STATE_DIR: state, ...more }) });
+  const child = spawn(process.execPath, [SCRIPT, "view", project], { env: env({ HERDR_PLUGIN_STATE_DIR: state, SDL_AUDIODRIVER: "dummy", ...more }) });
   let out = "", from = 0;
   child.stdout.setEncoding("utf8").on("data", d => { out += d; });
   child.stderr.setEncoding("utf8").on("data", d => { out += d; });
@@ -31,6 +31,7 @@ test("a pane shows the newest file, follows new ones, and turns pages", async t 
   v.type("\x1b[6;40;20t\x1b_Gi=1;OK\x1b\\\x1b[?62c");
   await v.shows(/one\.png[\s\S]*40×20/);
   await v.sends(/\x1b_Ga=T,f=100/); // eslint-disable-line no-control-regex
+  await v.sends(/\x1b_Ga=p,i=\d+,p=1,C=1/); // eslint-disable-line no-control-regex
   v.type("");
   write(join(project, "sub/two.pdf"), pdf(3));
   await v.shows(/two\.pdf[\s\S]*1 \/ 3/);
@@ -57,7 +58,7 @@ test("a sound's length is shown, and closing leaves nothing playing", async t =>
   await v.shows(/▶ {2}0:00 \/ 0:08/);
   v.type(" "); // its first half is silent
   await v.shows(/⏸ {2}0:0/);
-  const players = () => spawnSync("pgrep", ["-f", `player.js ${project}/quiet.wav`], { encoding: "utf8" }).stdout.trim();
+  const players = () => spawnSync("pgrep", ["-f", `platform/.*/player.* ${project}/quiet.wav`], { encoding: "utf8" }).stdout.trim();
   assert.ok(await until(players));
   v.child.kill("SIGHUP");
   await v.done;

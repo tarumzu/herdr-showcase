@@ -1,0 +1,4 @@
+#!/bin/sh
+# The same as ../open, for Linux: stands in for xdg-open in Herdr's terminals.
+#   [ -n "$HC_TERMINAL_ID" ] && PATH="$HOME/.config/herdr-app/mods/showcase/bin/linux:$PATH"
+SHOWCASE_FOR=xdg-open exec sh "$(dirname "$0")/../open" "$@"
