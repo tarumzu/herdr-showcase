@@ -5,8 +5,8 @@
 closed() { [ -n "$marker" ] && [ -e "$marker" ]; }
 marker=$3
 closed && exit
+trap 'kill $! 2>/dev/null; exit' TERM INT HUP # before it starts, or a stop in between leaves it playing
 ffplay -nodisp -autoexit -loglevel quiet -volume "$(awk "BEGIN { print int(100 * ${4:-1}) }")" -ss "${2:-0}" "file:$1" </dev/null >/dev/null 2>&1 &
-trap 'kill $! 2>/dev/null; exit' TERM INT HUP
 while kill -0 $! 2>/dev/null; do
   closed && kill $!
   sleep 0.1

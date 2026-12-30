@@ -37,7 +37,7 @@ async function view(folder) {
   const sound = { from: 0, startedAt: 0, pid: null, turn: 0 };
   const style = join(STATE, "pictures"); // "blocks" if chosen with b
   let cell = null, graphics = null, coarse = (() => { try { return readFileSync(style, "utf8") === "blocks"; } catch { return false; } })();
-  let drawn = [], last = { hits: [] }, mode = "deep", watcher = null, source = null, scanning = false, again = false, queued = false, quiet = null;
+  let drawn = [], last = { hits: [] }, mode = "deep", watcher = null, source = null, scanning = false, again = false, restUntil = 0, queued = false, quiet = null;
   let picture = null; // what is on the screen: its key, and whether it was sent to the terminal
   const id = 1 + process.pid % 1000000;
 
@@ -112,6 +112,7 @@ async function view(folder) {
   async function scan() {
     if (scanning) { again = true; return; }
     scanning = true;
+    const start = Date.now();
     try {
       do {
         again = false;
@@ -124,7 +125,10 @@ async function view(folder) {
         v.status = "ready";
         settle();
       } while (again);
-    } catch { v.status = "error"; v.all = []; settle(); } finally { scanning = false; }
+    } catch { v.status = "error"; v.all = []; settle(); } finally {
+      scanning = false;
+      restUntil = Date.now() + 3 * (Date.now() - start); // a big project isn't searched all the time
+    }
   }
 
   async function moveTo(dir) {
@@ -241,7 +245,7 @@ async function view(folder) {
     try {
       const pid = (await media("play", v.shown.play, from, CLOSED)).trim();
       if (sound.turn === now) sound.pid = pid; else await media("stop", pid); // stopped or moved meanwhile
-    } catch { if (sound.turn === now) v.playing = false; say(words.cantPlay); }
+    } catch (error) { if (sound.turn === now) v.playing = false; say(missingFrom(error) ? words.needs(missingFrom(error)) : words.cantPlay); }
   }
 
   function stop() {
@@ -334,7 +338,7 @@ async function view(folder) {
   source = context.focused_pane_id ?? null;
   await moveTo(folder ?? context.focused_pane_cwd ?? process.cwd()).catch(() => { v.status = "error"; draw(); });
   if (TAB && !folder) setInterval(() => { whereabouts().catch(() => null); }, 2000);
-  setInterval(() => { if (!watcher && v.root) scan(); }, mac ? 5000 : 2000);
+  setInterval(() => { if (!watcher && v.root && !scanning && Date.now() > restUntil) scan(); }, mac ? 5000 : 2000);
   setInterval(() => { draw(); }, 30000); // the ages
   setInterval(() => {
     if (!v.playing) return;

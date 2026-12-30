@@ -45,6 +45,7 @@ sound_copy() { afconvert -f WAVE -d LEI16 "$1" "$2" >/dev/null 2>&1; }
 sound_outline() { # afconvert's WAVE header is 4096 bytes
   afconvert -f WAVE -d UI8@8000 -c 1 "$1" "$2.wav" >/dev/null 2>&1 && tail -c +4097 "$2.wav" >"$2"
 }
+can_play() { :; }
 player() { exec osascript -l JavaScript "$PLAYER" "$@"; }
 
 open_file() { /usr/bin/open "$1"; }

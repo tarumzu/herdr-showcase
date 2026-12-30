@@ -8,8 +8,10 @@ need() { command -v "$1" >/dev/null 2>&1 || { echo "needs: $2" >&2; exit 3; }; }
 
 language() { case "${LC_ALL:-${LC_MESSAGES:-$LANG}}" in ja | ja[!a-z]*) echo ja ;; *) echo en ;; esac; }
 too_big() {
-  case "$1" in / | /home | /mnt | /media | /run | /run/media | /tmp | /var | /usr) return 0 ;; esac
-  case "$(dirname "$1")" in /mnt | /media | /media/* | /run/media/*) return 0 ;; esac
+  case "$1" in
+  /mnt/*/* | /media/*/*/* | /run/media/*/*/*) return 1 ;; # a folder on a drive
+  / | /home | /mnt | /mnt/* | /media | /media/* | /run | /run/media | /run/media/* | /tmp | /var | /usr) return 0 ;;
+  esac
   return 1
 }
 facts() { xargs -0r stat --printf '%Y\t%s\t%n\n' 2>/dev/null; }
@@ -23,12 +25,34 @@ places() {
     | (first // $at) + $at | join(" ")'
 }
 
-magick_any() { if command -v magick >/dev/null 2>&1; then magick "$@"; else convert "$@"; fi; }
+# Moving WebP and many HEIC are beyond ffmpeg, or it takes one tile of a HEIC for all of it. The type
+# goes in front of the name, or ImageMagick would go by what is in the file.
+magick_reads() { case "$(lower_ext "$1")" in webp | heic | avif) command -v magick || command -v convert ;; *) return 1 ;; esac >/dev/null 2>&1; }
+magick_any() {
+  from="$(lower_ext "$1"):$1[0]"
+  shift
+  if command -v magick >/dev/null 2>&1; then magick "$from" "$@"; else convert "$from" "$@"; fi 2>/dev/null
+}
+# ffmpeg takes a name with %d in it for a numbered series, so such a picture gets another name.
+plain() {
+  case "$1" in *%*) ;; *) name=$1; return ;; esac
+  [ -n "$tmp" ] || { tmp=$(mktemp -d) && trap 'rm -rf "$tmp"' EXIT; }
+  name=$tmp/picture.${1##*.}
+  ln -sf "$1" "$name"
+}
 picture_size() {
   need ffprobe ffmpeg
-  size=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=x "file:$1" 2>/dev/null | head -n 1 | tr x ' ')
-  # Some kinds are beyond ffmpeg, such as moving WebP and many HEIC.
-  case "$size" in '' | 0* | *N/A*) size=$(magick_any "${1}[0]" -format '%w %h' info: 2>/dev/null) ;; esac
+  plain "$1"
+  size=
+  case "$(lower_ext "$1")" in heic | avif) ! magick_reads "$1" || size=$(magick_any "$name" -format '%w %h' info:) ;; esac
+  [ -n "$size" ] || size=$(ffprobe -v error -select_streams v -show_entries stream=width,height -of csv=p=0:s=x "file:$name" 2>/dev/null |
+    awk -Fx -v type="$(lower_ext "$1")" 'NR == 1 { w = $1 + 0; h = $2 + 0 } END { if (type == "heic" && NR > 1) w = 0; print w + 0, h + 0 }')
+  case "$size" in
+  0* | *' 0')
+    if magick_reads "$1"; then size=$(magick_any "$name" -format '%w %h' info:)
+    else case "$(lower_ext "$1")" in webp | heic | avif) need magick ImageMagick ;; esac; fi
+    ;;
+  esac
   echo "${size:-0 0}"
 }
 picture() {
@@ -38,24 +62,51 @@ picture() {
     return
   fi
   need ffmpeg ffmpeg
-  from=$1 to=$2 edge=$3
-  set -- -frames:v 1
+  plain "$1"
+  to=$2 edge=$3
+  case "$(lower_ext "$1")" in heic | avif) if magick_reads "$1" && magick_any "$name" ${edge:+-resize "${edge}x$edge"} "png:$to"; then return; fi ;; esac
+  set -- "$1" -frames:v 1
   [ -z "$edge" ] || set -- "$@" -vf "scale=$edge:$edge:force_original_aspect_ratio=decrease"
-  ffmpeg -v error -nostdin -y -i "file:$from" "$@" -c:v png -f image2 -update 1 "file:$to" 2>/dev/null
-  [ -s "$to" ] || magick_any "${from}[0]" ${edge:+-resize "${edge}x$edge"} "png:$to" 2>/dev/null
+  original=$1
+  shift
+  # Not turned by what the camera noted, so that it has the size from picture_size.
+  ffmpeg -v error -nostdin -y -noautorotate -i "file:$name" "$@" -c:v png -f image2 -update 1 "file:$to" 2>/dev/null || rm -f "$to"
+  [ -s "$to" ] || { magick_reads "$original" && magick_any "$name" ${edge:+-resize "${edge}x$edge"} "png:$to"; }
 }
 bitmap() {
   need ffmpeg ffmpeg
-  ffmpeg -v error -nostdin -y -i "file:$1" -frames:v 1 -vf "scale=$3:$4:flags=area" -pix_fmt bgr24 -c:v bmp -f image2 -update 1 "file:$2" 2>/dev/null
+  plain "$1"
+  ffmpeg -v error -nostdin -y -noautorotate -i "file:$name" -frames:v 1 -vf "scale=$3:$4:flags=area" -pix_fmt bgr24 -c:v bmp -f image2 -update 1 "file:$2" 2>/dev/null
+  [ -s "$2" ] || { magick_reads "$1" && magick_any "$name" -resize "$3x$4!" -background white -alpha remove -alpha off -type TrueColor "bmp3:$2"; }
 }
+
+# LibreOffice would fetch pictures that a document only links to. Showcase stays off the network: they
+# are blocked, and whatever tries all the same is sent to a port where nothing listens.
+offline() {
+  mkdir -p "$1/user"
+  cat >"$1/user/registrymodifications.xcu" <<'XCU'
+<?xml version="1.0" encoding="UTF-8"?>
+<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="BlockUntrustedRefererLinks" oor:op="fuse"><value>true</value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetProxyType" oor:op="fuse"><value>2</value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetNoProxy" oor:op="fuse"><value></value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPProxyName" oor:op="fuse"><value>127.0.0.1</value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPProxyPort" oor:op="fuse"><value>9</value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPSProxyName" oor:op="fuse"><value>127.0.0.1</value></prop></item>
+<item oor:path="/org.openoffice.Inet/Settings"><prop oor:name="ooInetHTTPSProxyPort" oor:op="fuse"><value>9</value></prop></item>
+</oor:items>
+XCU
+}
+first_page() { need pdftoppm poppler-utils; pdftoppm -png -singlefile -f 1 -l 1 -scale-to "$3" "$1" "${2%.png}" 2>/dev/null; }
 look() {
   case "$(lower_ext "$1")" in
   svg) picture "$1" "$2" "$3" ;;
+  pdf) first_page "$1" "$2" "$3" ;;
   mp4 | mov | m4v | webm)
     need ffmpeg ffmpeg
     for at in 1 0; do # the very first frame is often black
       ffmpeg -v error -nostdin -y -ss "$at" -i "file:$1" -frames:v 1 -c:v png -f image2 -update 1 \
-        -vf "scale='min($3,iw)':'min($3,ih)':force_original_aspect_ratio=decrease" "file:$2" 2>/dev/null
+        -vf "scale='min($3,iw)':'min($3,ih)':force_original_aspect_ratio=decrease" "file:$2" 2>/dev/null || rm -f "$2"
       [ ! -s "$2" ] || return 0
     done
     return 1
@@ -64,9 +115,10 @@ look() {
     office=$(command -v soffice || command -v libreoffice) || need soffice LibreOffice
     need pdftoppm poppler-utils
     # A profile of its own: LibreOffice may be open, and two can't share one.
+    offline "$tmp/profile"
     timeout "$4" "$office" "-env:UserInstallation=file://$tmp/profile" --headless --convert-to pdf --outdir "$tmp" "$1" >/dev/null 2>&1
     set -- "$tmp"/*.pdf "$2" "$3"
-    [ -s "$1" ] && pdftoppm -png -singlefile -f 1 -l 1 -scale-to "$3" "$1" "${2%.png}" 2>/dev/null
+    [ -s "$1" ] && first_page "$@"
     ;;
   *) return 1 ;;
   esac
@@ -89,6 +141,7 @@ sound_seconds() {
 }
 sound_copy() { ffmpeg -v error -nostdin -y -i "file:$1" -vn -c:a pcm_s16le -f wav "file:$2" 2>/dev/null; }
 sound_outline() { ffmpeg -v error -nostdin -y -i "file:$1" -vn -ac 1 -ar 8000 -f u8 "file:$2" 2>/dev/null; }
+can_play() { need ffplay ffplay; }
 player() { exec sh "$PLAYER" "$@"; }
 
 open_file() {
@@ -106,8 +159,8 @@ reveal_file() {
     --method org.freedesktop.FileManager1.ShowItems "['$uri']" '' >/dev/null 2>&1 || open_file "$(dirname "$1")"
 }
 copy_text() {
-  if [ -n "$WAYLAND_DISPLAY" ] && command -v wl-copy >/dev/null 2>&1; then wl-copy -- "$1"
+  if [ -n "$WAYLAND_DISPLAY" ] && command -v wl-copy >/dev/null 2>&1; then wl-copy -- "$1" >/dev/null 2>&1 # what stays behind would keep these open
   elif [ -n "$DISPLAY" ] && command -v xclip >/dev/null 2>&1; then printf %s "$1" | xclip -selection clipboard >/dev/null 2>&1
-  elif [ -n "$DISPLAY" ] && command -v xsel >/dev/null 2>&1; then printf %s "$1" | xsel --clipboard --input
+  elif [ -n "$DISPLAY" ] && command -v xsel >/dev/null 2>&1; then printf %s "$1" | xsel --clipboard --input >/dev/null 2>&1
   else return 1; fi
 }

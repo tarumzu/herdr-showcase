@@ -1,5 +1,6 @@
 // bin/open shows what an agent opens, and leaves the rest to the real open.
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { copy, detached, folder, read, sh, until, write } from "./helpers.js";
@@ -54,11 +55,21 @@ test("an agent's own terminal inside Herdr's is told apart", async () =>
 test("Claude Code is known by its variable", async () =>
   assert.equal(await typed(`"$TTY" "$OPEN" a.png`, { CLAUDECODE: "1" }), "showcase: a.png"));
 
-test("on Linux it stands in for xdg-open, and finds the real one behind it", () => {
-  const mine = `${log}${n++}`, stand = copy("bin/linux/xdg-open", join(dir, "mod/bin/linux/xdg-open"));
-  write(join(dir, "usr bin/xdg-open"), read(real), 0o755);
-  const go = (args, path) => sh(stand, args, { cwd: dir, env: { ...HERDR, LOG: mine, PATH: `${join(dir, "mod/bin/linux")}:${path}/usr/bin:/bin` } });
-  assert.equal(go(["a.png"], `${join(dir, "usr bin")}:`).code, 0);
-  assert.equal(go(["page.html"], `${join(dir, "usr bin")}:`).code, 0);
-  assert.deepEqual(read(mine).trim().split("\n"), ["showcase: a.png", "real: page.html"]);
+const stand = copy("bin/linux/xdg-open", join(dir, "mod/bin/linux/xdg-open"));
+write(join(dir, "usr bin/xdg-open"), read(real), 0o755);
+test("on Linux it stands in for xdg-open, and finds the real one behind it", async () => {
+  const PATH = `${join(dir, "mod/bin/linux")}:${join(dir, "usr bin")}:/usr/bin:/bin`;
+  assert.equal(await typed(`"$TTY" sh -c '"$STAND" a.png | cat'`, { STAND: stand, PATH }), "showcase: a.png");
+  assert.equal(await typed(`"$TTY" sh -c '"$STAND" page.html | cat'`, { STAND: stand, PATH }), "real: page.html");
+});
+test("on Linux an app that was started from the terminal gets the real one", async () =>
+  assert.equal(await typed(`"$STAND" a.png`, { STAND: stand, PATH: `${join(dir, "mod/bin/linux")}:${join(dir, "usr bin")}:/usr/bin:/bin` }), "real: a.png"));
+test("two copies in PATH don't call each other for ever", () => {
+  const mine = `${log}${n++}`, second = join(dir, "clone/bin");
+  copy("bin/open", join(second, "open"));
+  copy("bin/linux/xdg-open", join(second, "linux/xdg-open"));
+  const PATH = [join(dir, "mod/bin/linux"), join(second, "linux"), join(dir, "mod/bin/linux"), join(dir, "usr bin"), "/usr/bin", "/bin"].join(":");
+  for (const first of [stand, join(second, "linux/xdg-open")]) assert.equal(sh(first, ["page.html"], { cwd: dir, env: { ...HERDR, LOG: mine, PATH } }).code, 0);
+  assert.equal(read(mine), "real: page.html\n".repeat(2));
+  assert.equal(sh(stand, ["page.html"], { cwd: dir, env: { ...HERDR, LOG: mine, PATH: `${PATH.split(":").slice(0, 3).join(":")}:/usr/bin:/bin` } }).code, existsSync("/usr/bin/xdg-open") ? 0 : 127);
 });

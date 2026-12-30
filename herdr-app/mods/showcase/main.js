@@ -91,7 +91,7 @@ export default class Showcase extends View {
     cx.timer.every(250, cx => this.tick(cx));
     // On Linux Herdr doesn't watch folders that Git ignores, and that is where builds go.
     cx.timer.every(5000, cx => {
-      if (window()?.platform === "linux" && window().visible && this.root && this.mode !== "shallow") cx.spawn(async cx => { await this.scan(cx).catch(() => null); });
+      if (window()?.platform === "linux" && window().visible && this.root && this.mode !== "shallow" && !this.scanning && Date.now() > this.restUntil) cx.spawn(async cx => { await this.scan(cx).catch(() => null); });
     });
   }
 
@@ -124,7 +124,18 @@ export default class Showcase extends View {
     });
   }
 
+  // One at a time, or an older result could come in last. What changes meanwhile is looked at right after it.
   async scan(cx) {
+    if (this.scanning) { this.scanAgain = true; return this.scanning; }
+    const start = Date.now();
+    this.scanning = (async () => { do { this.scanAgain = false; await this.scanOnce(cx); } while (this.scanAgain); })();
+    try { await this.scanning; } finally {
+      this.scanning = null;
+      this.restUntil = Date.now() + 3 * (Date.now() - start); // a big project isn't searched all the time
+    }
+  }
+
+  async scanOnce(cx) {
     const root = this.root;
     if (!root) return;
     const out = await media("scan", root, this.mode, `${appHome()}/data`, ...KINDS.map(k => k.types.replaceAll(" ", ",")));
@@ -141,11 +152,13 @@ export default class Showcase extends View {
 
   // Files from outside the list aren't watched: see which still exist, and as what.
   async recheck() {
-    if (!this.extra.length) return;
-    const out = await media("facts", ...this.extra.map(e => e.path)).catch(() => null);
+    const asked = this.extra.map(e => e.path);
+    if (!asked.length) return;
+    const out = await media("facts", ...asked).catch(() => null);
     if (out === null) return;
     const found = new Map(files(out).map(f => [f.path, f]));
-    this.extra = this.extra.filter(e => found.has(e.path)).map(e => ({ ...e, mtime: found.get(e.path).mtime, size: found.get(e.path).size }));
+    // Others may have come in meanwhile: they stay.
+    this.extra = this.extra.filter(e => found.has(e.path) || !asked.includes(e.path)).map(e => { const f = found.get(e.path); return f ? { ...e, mtime: f.mtime, size: f.size } : e; });
   }
 
   // Shows what should be shown now. Never takes a sound away while it plays.
@@ -372,9 +385,9 @@ export default class Showcase extends View {
         const pid = (await media("play", file, from, this.closed)).trim();
         if (s.turn !== turn) { await media("stop", pid); return; } // stopped or moved meanwhile
         s.pid = pid;
-      } catch {
+      } catch (error) {
         if (s.turn === turn) s.playing = false;
-        notify({ title: "Showcase", body: words.cantPlay, level: "error" });
+        notify({ title: "Showcase", body: missingFrom(error) ? words.needs(missingFrom(error)) : words.cantPlay, level: "error" });
         cx.notify();
       }
     });

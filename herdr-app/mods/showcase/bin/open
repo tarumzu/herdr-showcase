@@ -20,10 +20,25 @@ EOF
   return 1
 }
 
+# On Linux what was started from the terminal has its variables too, such as an editor that opens a
+# file in the default app. An agent runs in a terminal, or was started by something that does.
+attached() {
+  command -v ps >/dev/null 2>&1 || return 0
+  p=$$
+  while [ "${p:-1}" -gt 1 ]; do
+    read -r p tty <<EOF
+$(ps -o ppid=,tty= -p "$p" 2>/dev/null)
+EOF
+    case "$tty" in '' | '?'*) ;; *) return 0 ;; esac
+  done
+  return 1
+}
+
 # Showcase can show all of them. The types are those in main.js, but for what has a better place to
 # go: HTML (a browser), and zip and dmg (unpacked or mounted).
 ours() {
   [ -n "$HC_TERMINAL_ID" ] && [ $# -gt 0 ] || return 1
+  [ -z "$SHOWCASE_FOR" ] || attached || return 1
   # An agent reads what a command prints; a person has it on screen.
   [ -n "$CLAUDECODE" ] || [ ! -t 1 ] || nested || return 1
   for file; do
@@ -49,10 +64,10 @@ if [ -n "$SHOWCASE_FOR" ]; then
   own=$(cd "$(dirname "$0")/linux" && pwd -P)
   real=
   IFS=:
+  # Only what comes after this folder: with a second copy in PATH the two would call each other for ever.
   for dir in $PATH; do
-    [ -x "$dir/$SHOWCASE_FOR" ] && [ "$(cd "$dir" && pwd -P)" != "$own" ] || continue
-    real=$dir/$SHOWCASE_FOR
-    break
+    [ -x "$dir/$SHOWCASE_FOR" ] || continue
+    if [ "$(cd "$dir" && pwd -P)" = "$own" ]; then real=; else real=${real:-$dir/$SHOWCASE_FOR}; fi
   done
   [ -n "$real" ] || { echo "$SHOWCASE_FOR: not found" >&2; exit 127; }
   unset SHOWCASE_FOR IFS

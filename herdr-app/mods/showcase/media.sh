@@ -28,11 +28,15 @@ here=$(cd "$(dirname "$0")" && pwd)
 LIMIT=30
 MAX_EDGE=4096
 MAX_TEXT=65536
+tmp=
 
 # shellcheck source=herdr-app/mods/showcase/platform/macos/tools.sh
 case "$(uname -s)" in Darwin) . "$here/platform/macos/tools.sh" ;; *) . "$here/platform/linux/tools.sh" ;; esac
 
 lower_ext() { printf '%s' "${1##*.}" | tr '[:upper:]' '[:lower:]'; }
+# A picture takes its place only when it is finished: what is there is never drawn again.
+part() { part=${1%.png}.$$.png; }
+place() { if [ -s "$part" ]; then mv "$part" "$1"; else rm -f "$part"; return 1; fi; }
 png_size() { LC_ALL=C od -An -tu1 -j16 -N8 "$1" | awk 'NF { print ($1 * 256 + $2) * 65536 + $3 * 256 + $4, ($5 * 256 + $6) * 65536 + $7 * 256 + $8 }'; }
 
 case "$1" in
@@ -75,8 +79,9 @@ facts)
 thumb)
   mkdir -p "$(dirname "$3")"
   if [ -s "$3" ]; then touch "$3"; exit 0; fi
-  picture "$2" "$3" "$4"
-  [ -s "$3" ]
+  part "$3"
+  picture "$2" "$part" "$4" || rm -f "$part"
+  place "$3"
   ;;
 bitmap)
   mkdir -p "$(dirname "$3")"
@@ -114,8 +119,9 @@ look)
   else
     tmp=$(mktemp -d) || exit 1
     trap 'rm -rf "$tmp"' EXIT
-    look "$2" "$3" "$4" "${5:-30}"
-    [ -s "$3" ] || { echo "can't draw this" >&2; exit 1; }
+    part "$3"
+    look "$2" "$part" "$4" "${5:-30}" || rm -f "$part"
+    place "$3" || { echo "can't draw this" >&2; exit 1; }
   fi
   size=$(png_size "$3")
   case "$(lower_ext "$2")" in
@@ -151,10 +157,12 @@ text)
   cat "$tmp/u"
   ;;
 wave)
-  seconds=$(sound_seconds "$2")
-  [ -n "$seconds" ] || { echo "not a readable sound" >&2; exit 1; }
   tmp=$(mktemp -d) || exit 1
   trap 'rm -rf "$tmp"' EXIT
+  seconds=$(sound_seconds "$2") || seconds=
+  # A FLAC that was written into a pipe doesn't say how long it is. The outline has 8000 bytes a second.
+  if [ -z "$seconds" ] && sound_outline "$2" "$tmp/w"; then seconds=$(wc -c <"$tmp/w" | awk '$1 { print $1 / 8000 }'); fi
+  [ -n "$seconds" ] || { echo "not a readable sound" >&2; exit 1; }
   if [ -s "$4" ]; then
     touch "$4"
   elif [ -n "$4" ]; then
@@ -166,7 +174,7 @@ wave)
   fi
   echo "$seconds"
   # 8-bit mono at 8 kHz is plenty for an outline.
-  if sound_outline "$2" "$tmp/w"; then
+  if [ -s "$tmp/w" ] || sound_outline "$2" "$tmp/w"; then
     LC_ALL=C od -An -v -tu1 "$tmp/w" | LC_ALL=C awk -v B="$3" -v N="$(wc -c <"$tmp/w")" '
       { for (i = 1; i <= NF; i++) { v = $i - 128; if (v < 0) v = -v; b = int(k++ * B / N); if (v > p[b]) p[b] = v } }
       END { for (b = 0; b < B; b++) if (p[b] > top) top = p[b]
@@ -174,6 +182,7 @@ wave)
   fi
   ;;
 play)
+  can_play
   player "$2" "${3:-0}" "$4" </dev/null >/dev/null 2>&1 &
   echo $!
   ;;

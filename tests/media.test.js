@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { MOD, folder, pdf, png, read, sh, size, wav, write } from "./helpers.js";
+import { MOD, folder, pdf, png, read, sh, size, until, wav, write } from "./helpers.js";
 
 const media = (...args) => sh(join(MOD, "media.sh"), args.map(String));
 const good = (...args) => { const r = media(...args); assert.equal(r.code, 0, r.err); return r.out; };
@@ -168,6 +168,74 @@ test("sweep makes the folders and drops copies older than two days", () => {
   aged(old, 4 * 24 * 60);
   good("sweep", join(dir, "cache"), join(dir, "open"));
   assert.deepEqual([existsSync(old), existsSync(fresh), existsSync(join(dir, "open"))], [false, true, true]);
+});
+
+test("a picture's name may look like a pattern", () => {
+  const dir = folder(), src = write(join(dir, "50%done %03d.png"), png(300, 200));
+  assert.equal(good("full", src, join(dir, "out/f")), "f.png 300 200\n");
+  good("thumb", src, join(dir, "out/t.png"), 60);
+  assert.deepEqual(size(join(dir, "out/t.png")), [60, 40]);
+  good("bitmap", src, join(dir, "out/b.bmp"), 30, 8);
+});
+
+test("look draws the first page of a PDF, for the list", () => {
+  const dir = folder(), out = join(dir, "out/p.png");
+  good("look", write(join(dir, "a.pdf"), pdf(2)), out, 160);
+  assert.ok(Math.max(...size(out)) <= 320 && size(out)[0] > size(out)[1], size(out).join("x"));
+});
+
+test("a photo that was taken upright keeps one size all the way", { skip: mac }, () => {
+  const dir = folder(), flat = join(dir, "flat.jpg");
+  execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc=size=400x300", "-frames:v", "1", "-update", "1", flat]);
+  const exif = Buffer.from("ffe1002245786966000049492a0008000000010012010300010000000600000000000000", "hex"); // turned by 90 degrees
+  const jpeg = readFileSync(flat), src = write(join(dir, "up.jpg"), Buffer.concat([jpeg.subarray(0, 2), exif, jpeg.subarray(2)]));
+  assert.equal(good("full", src, join(dir, "out/f")), "f.jpg 400 300\n");
+  good("thumb", src, join(dir, "out/t.png"), 200);
+  assert.deepEqual(size(join(dir, "out/t.png")), [200, 150]);
+});
+
+test("a FLAC from a pipe has a length", { skip: mac }, () => {
+  const dir = folder(), src = join(dir, "a.flac");
+  write(src, execFileSync("ffmpeg", ["-v", "error", "-i", write(join(dir, "a.wav"), wav(2)), "-f", "flac", "-"]));
+  assert.equal(Number(good("wave", src, 10).split("\n")[0]), 2);
+});
+
+test("what is missing is named when it is needed", { skip: mac }, () => {
+  const dir = folder(), only = (name, ...programs) => {
+    execFileSync("sh", ["-c", 'mkdir "$1"; d=$1; shift; for t in sh dirname uname mkdir tr awk basename mktemp rm ln mv "$@"; do ln -s "$(command -v $t)" "$d/$t"; done', "sh", join(dir, name), ...programs]);
+    return { env: { PATH: join(dir, name) } };
+  };
+  assert.deepEqual(sh(join(MOD, "media.sh"), ["play", "a.wav", "0"], only("one")).err, "needs: ffplay\n");
+  const moving = join(dir, "moving.webp");
+  execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "testsrc=size=80x40:duration=1:rate=4", "-c:v", "libwebp_anim", moving]);
+  const r = sh(join(MOD, "media.sh"), ["full", moving, join(dir, "out")], only("two", "ffmpeg", "ffprobe", "cp"));
+  if (r.code) assert.deepEqual([r.code, r.err], [3, "needs: ImageMagick\n"]); else assert.equal(r.out, "out.webp 80 40\n"); // a newer ffmpeg reads it
+});
+
+/** One function of the Linux tools. These need nothing from Linux. */
+const linux = (args, more) => sh("-c", ['here=$1; shift; . "$here/platform/linux/tools.sh"; "$@"', "sh", MOD, ...args], more);
+
+test("on Linux a drive isn't searched as a whole, but a project on it is", () => {
+  const big = dir => linux(["too_big", dir]).code === 0;
+  for (const dir of ["/", "/home", "/mnt/c", "/media/me", "/media/me/disk", "/run/media/me/disk", "/tmp"]) assert.ok(big(dir), dir);
+  for (const dir of ["/home/me/app", "/mnt/c/app", "/media/me/disk/app", "/run/media/me/disk/work/app"]) assert.ok(!big(dir), dir);
+});
+
+test("copying on Wayland doesn't wait for what wl-copy leaves behind", () => {
+  const dir = folder(), start = Date.now();
+  write(join(dir, "wl-copy"), `#!/bin/sh\necho "$*" > '${join(dir, "copied")}'\nsleep 20 &\n`, 0o755);
+  assert.equal(linux(["copy_text", "/a b"], { env: { WAYLAND_DISPLAY: "w", PATH: `${dir}:/usr/bin:/bin` } }).code, 0);
+  assert.equal(read(join(dir, "copied")), "-- /a b\n");
+  assert.ok(Date.now() - start < 5000);
+});
+
+test("on Linux a player that is stopped at once doesn't go on", async () => {
+  const dir = folder(), pids = join(dir, "pids");
+  write(join(dir, "ffplay"), `#!/bin/sh\necho $$ >> '${pids}'\nexec sleep 30\n`, 0o755);
+  const script = 'i=0; while [ $i -lt 40 ]; do sh "$1" x 0 & p=$!; [ $((i % 4)) = 0 ] || sleep 0.0$((i % 10)); kill $p; wait $p; i=$((i + 1)); done';
+  sh("-c", [script, "sh", join(MOD, "platform/linux/player.sh")], { env: { PATH: `${dir}:/usr/bin:/bin` } });
+  const alive = () => read(pids).trim().split("\n").filter(Boolean).filter(p => { try { process.kill(Number(p), 0); return true; } catch { return false; } });
+  assert.ok(await until(() => !alive().length, 2000), `still there: ${alive()}`);
 });
 
 test("anything else is a mistake", () => assert.equal(media("nope").code, 2));
