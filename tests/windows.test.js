@@ -194,12 +194,12 @@ test("the volume is kept in a file, which a player reads while it plays", async 
   assert.equal(text(), "");
   good("volume", file, "0.3600 60");
   assert.equal(text(), "0.3600 60");
-  const pid = Number(good("play", src, 1, join(dir, "closed"), file));
-  await sleep(1500);
-  const lives = alive(pid);
+  const player = spawn(exe, ["player", src, "1", join(dir, "closed"), file]);
+  let said = "";
+  player.stderr.on("data", d => { said += d; });
   for (const now of ["0 60", "", "loud", "7 7", "0.0100 10"]) { writeFileSync(file, now); assert.equal(text(), now); await sleep(150); }
-  assert.equal(alive(pid), lives); // it can't play without a sound device
-  good("stop", pid);
+  if (player.exitCode !== null) assert.match(said, /^SourceNotSupported/); // what it says without a sound device
+  player.kill();
 });
 
 test("copy takes the path as Windows writes it", () => {
