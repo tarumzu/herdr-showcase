@@ -26,7 +26,7 @@ Then press `Ctrl+Shift+P` (`Cmd+Shift+P` on macOS), type `showcase`, and choose 
 ## More
 
 - [Everything it does](../README.md), with the kinds of files and the [keys](../README.md#keys)
-- [Show the pictures that your agents look at](../docs/agents.md)
+- [Show the pictures that your agents look at](../README.md#show-the-pictures-that-agents-look-at)
 - [Showcase for Herdr's TUI](../README.md#set-up), a plugin with the same list and previews
 - [Releases](https://github.com/tarumzu/herdr-showcase/releases)
 - [RECIPE.md](RECIPE.md), the brief to build it from scratch
