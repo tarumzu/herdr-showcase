@@ -457,7 +457,7 @@ static class Showcase {
     bool made = native && Ready(copy);
     if (made) {
       if (to.EndsWith("-" + now) && !Same(Native(from), Native(copy))) made = false; else from = copy;
-    } else { // it may have changed since it was listed
+    } else if (now != null) { // it may have changed since it was listed
       to = Regex.Replace(to, "(?<=[/\\\\][0-9a-z]+-)[0-9]+-[0-9]+$", now);
       copy = to + "." + type;
     }
