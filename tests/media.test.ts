@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, 
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { type Env, MOD, WRITTEN, aiff, caf, env, folder, pdf, png, read, sh, size, until, wav, write, writeAt } from "./helpers.ts";
+import { type Env, MOD, WRITTEN, aiff, caf, env, folder, keptWhileWritten, pdf, png, read, sh, size, until, wav, write, writeAt } from "./helpers.ts";
 
 const media = (...args: (string | number)[]) => sh(join(MOD, "media.sh"), args.map(String));
 const good = (...args: (string | number)[]) => { const r = media(...args); assert.equal(r.code, 0, r.err); return r.out; };
@@ -96,6 +96,8 @@ test("a copy is never named after a file that was there before", () => {
   assert.equal(good("full", src, `${cache}/x1-200-6`), `x1-300-${big}.s.png 5000 10\n`);
   assert.deepEqual(readdirSync(cache).sort(), [`x1-200-${now}.png`, `x1-300-${big}.s.png`]);
 });
+
+test("a picture that is written while it is shown is shown, and what is kept is what its name says", () => keptWhileWritten("/bin/sh", [join(MOD, "media.sh")], join(folder(), "the cache")));
 
 test("which copies stay, and which are replaced", () => {
   const dir = folder(), cache = join(dir, "the cache"), src = join(dir, "a.png"), names = () => readdirSync(cache).sort();

@@ -355,14 +355,17 @@ static class Showcase {
       File.SetAttributes(part, FileAttributes.Normal); // a copy of a read-only file
       File.SetLastWriteTimeUtc(part, DateTime.UtcNow);
       for (int tries = 0; ; tries++) {
-        try { File.Delete(to); File.Move(part, to); return; }
-        catch (Exception) { if (tries > 20) throw; Thread.Sleep(25); } // another call puts the same there: "in use", or "denied" while it goes
+        if (MoveFileEx(part, Native(to), 1)) return; // in one step: others may look for it right now
+        if (tries > 20) throw new Win32Exception();
+        Thread.Sleep(25); // another call reads it, or puts the same there
       }
     } finally { File.Delete(part); }
   }
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern bool MoveFileEx(string from, string to, int replace);
   static bool Ready(string file) {
     if (!File.Exists(file) || new FileInfo(file).Length == 0) return false;
-    try { File.SetLastWriteTimeUtc(file, DateTime.UtcNow); } catch (IOException) { }
+    try { File.SetLastWriteTimeUtc(file, DateTime.UtcNow); } catch (Exception) { } // in use
     return true;
   }
 
@@ -435,11 +438,20 @@ static class Showcase {
     });
   }
 
+  /// <summary>An agent may be writing it right now, or another call puts the same copy there: then it is tried again.</summary>
   static void Full(string from, string to) {
+    foreach (var wait in new[] { 100, 300, 1000, 0 }) {
+      var now = Stamp(from);
+      try { Console.WriteLine(Full(from, to, now)); return; }
+      catch (Exception e) { if (wait == 0 || (Stamp(from) == now && !(e is IOException || e is UnauthorizedAccessException || e is Win32Exception))) throw; }
+      Thread.Sleep(wait);
+    }
+  }
+  static string Full(string from, string to, string now) {
     var type = Type(from);
     bool native = new[] { "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg" }.Contains(type);
     // A copy that was made for this name stays as it is: the file may have changed since, and gets another name then.
-    string copy = to + "." + type, now = Stamp(from);
+    string copy = to + "." + type;
     // Only if it was written twice in one second, and as long, the name is the same.
     bool made = native && Ready(copy);
     if (made) {
@@ -450,22 +462,23 @@ static class Showcase {
     }
     if (type == "svg") {
       if (!made) Keep(from, copy, now);
-      Console.WriteLine(Path.GetFileName(to) + ".svg 0 0");
-      return;
+      return Path.GetFileName(to) + ".svg 0 0";
     }
-    Picture(from, d => {
+    return Picture(from, d => {
       var size = new Size(d.OrientedPixelWidth, d.OrientedPixelHeight);
       bool turned = false;
       if (type == "jpg" || type == "jpeg") turned = Turned(d);
       if (native && !turned && Math.Max(size.W, size.H) <= MaxEdge) {
         if (!made) Keep(from, copy, now);
-        Console.WriteLine(Path.GetFileName(copy) + " " + size);
+        return Path.GetFileName(copy) + " " + size;
       } else {
         string drawn = to + (type == "png" ? ".s.png" : ".png"); // beside a copy as it is
-        Place(drawn, part => Png(d, part, MaxEdge));
-        Console.WriteLine(Path.GetFileName(drawn) + " " + size);
+        Place(drawn, part => {
+          Png(d, part, MaxEdge);
+          if (!made && Stamp(from) != now) throw new Failure("changed while it was read");
+        });
+        return Path.GetFileName(drawn) + " " + size;
       }
-      return 0;
     });
   }
   /// <summary>A copy to compare with, once the file has changed.</summary>

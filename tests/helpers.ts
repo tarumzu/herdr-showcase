@@ -1,5 +1,6 @@
-import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after } from "node:test";
@@ -65,6 +66,35 @@ export async function until<T>(check: () => T, ms = 10000): Promise<T> {
 
 /** Writes a file as if at that second. */
 export function writeAt(path: string, content: string | Buffer, second: number) { utimesSync(write(path, content), second, second); return statSync(path); }
+
+/** Shows and keeps a picture that is written again and again meanwhile: whatever is kept has to be what its name says. */
+export async function keptWhileWritten(program: string, before: string[], cache: string) {
+  const dir = folder(), written = new Map<string, Buffer>(), shown: Promise<string>[] = [], stashed: Promise<string>[] = [];
+  const ask = (...args: string[]) => new Promise<string>((done, fail) => {
+    execFile(program, [...before, ...args], { env: env(), encoding: "utf8" }, (error, out) => { if (error) fail(error); else done(out); });
+  });
+  for (const [name, picture] of [["small", (n: number) => png(n, 20)], ["large", (n: number) => png(5000, n)]] as const) {
+    const src = join(dir, `${name}.png`);
+    for (let n = 100, end = Date.now() + 800; Date.now() < end; n++) {
+      const content = Buffer.concat([picture(n), Buffer.alloc(n * 100)]); // each has a length of its own
+      written.set(`${name} ${content.length}`, content);
+      writeFileSync(src, content);
+      if (n < 104) shown.push(ask("full", src, `${cache}/${name}-1-1`));
+      if (n < 110) stashed.push(ask("stash", cache, src, `${name}-${Math.floor(statSync(src).mtimeMs / 1000)}-${content.length}`));
+      await sleep(n % 4 ? 15 : 150);
+    }
+  }
+  await Promise.all(stashed);
+  for (const said of await Promise.all(shown)) {
+    const [, file = "", name, long, drawn, w, h] = said.match(/^((\w+)-\d+-(\d+)(\.s)?\.png) (\d+) (\d+)\n$/) ?? [], content = written.get(`${name} ${long}`);
+    assert.ok(content, said);
+    assert.deepEqual([Number(w), Number(h)], [content.readUInt32BE(16), content.readUInt32BE(20)]);
+    if (drawn) assert.deepEqual(size(join(cache, file)), [4096, Math.round(Number(h) * 4096 / 5000)]);
+  }
+  const kept = readdirSync(cache).flatMap(file => { const [, name, long] = file.match(/^(\w+)-\d+-(\d+)\.png$/) ?? []; return name ? [{ file, content: written.get(`${name} ${long}`) }] : []; });
+  assert.ok(kept.length);
+  for (const { file, content } of kept) assert.ok(content?.equals(readFileSync(join(cache, file))), `${file} isn't what it says`);
+}
 
 /** The width and height that a PNG says it has. */
 export const size = (file: string) => { const b = readFileSync(file); return [b.readUInt32BE(16), b.readUInt32BE(20)]; };

@@ -59,6 +59,48 @@ stamp() { printf '%s\0' "$1" | facts | awk -F'\t' '{ print $1 "-" $2 }'; }
 # A copy that can be replaced, also if the file itself is read-only. There is none if the file is written meanwhile: it
 # has to be <stamp> still, or a mix of the old and the new would stay as a version.
 keep() { if clone "$1" "$2.$$" && [ "$(stamp "$1")" = "$3" ] && chmod u+w "$2.$$" && touch "$2.$$"; then mv -f "$2.$$" "$2"; else rm -f "$2.$$"; return 1; fi; }
+# A picture as it can be shown, made of a file that is <now>: <file> <name>. Says what it is called, and how large the file's is.
+full() (
+  mkdir -p "$(dirname "$2")"
+  ext=$(lower_ext "$1")
+  case "$ext" in png | jpg | jpeg | gif | webp | bmp | svg) native=1 ;; *) native=0 ;; esac
+  # A copy that was made for this name stays as it is: the file may have changed since, and gets another name then.
+  # Only if it was written twice in one second, and as long, the name is the same.
+  to=$2 src=$1
+  if [ "$native" = 1 ] && [ -s "$to.$ext" ]; then
+    src=$to.$ext
+    case "$to" in *-"$now") cmp -s "$1" "$src" || keep "$1" "$src" "$now" ;; esac
+    touch "$src"
+  else # it may have changed since it was listed
+    case "${to##*/}" in *[!0-9a-z-]*) ;; *-[0-9]*-[0-9]*) to=${to%-*-*}-$now ;; esac
+  fi
+  copy=$to.$ext
+  if [ "$ext" = svg ]; then
+    if [ "$src" = "$1" ]; then keep "$1" "$copy" "$now" || exit 1; fi
+    echo "$(basename "$copy") 0 0"
+    exit
+  fi
+  size=$(picture_size "$src") || exit
+  read -r w h turned <<EOF
+$size
+EOF
+  if [ "$w" -eq 0 ] || [ "$h" -eq 0 ]; then echo "not a readable image" >&2; exit 1; fi
+  big=0
+  if [ "$w" -gt "$MAX_EDGE" ] || [ "$h" -gt "$MAX_EDGE" ]; then big=1; fi
+  if [ "$native" = 1 ] && [ "$big" = 0 ] && [ "${turned:-0}" = 0 ]; then
+    out=$copy
+    if [ "$src" = "$1" ]; then keep "$1" "$out" "$now" || exit 1; fi
+  else
+    out=$to.png
+    if [ "$ext" = png ]; then out=$to.s.png; fi # beside a copy as it is
+    if [ "$big" = 1 ]; then edge=$MAX_EDGE; else edge=; fi
+    part "$out"
+    picture "$src" "$part" $edge || rm -f "$part"
+    if [ "$src" = "$1" ] && [ "$(stamp "$1")" != "$now" ]; then rm -f "$part"; fi
+    place "$out" || exit 1
+  fi
+  echo "$(basename "$out") $w $h"
+)
 # The copies of one picture, whatever their times are: <cache> <key> <type>.
 # shellcheck disable=SC2010
 copies() { LC_ALL=C ls "$1" | LC_ALL=C grep -E "^${2%%-*}-[0-9]+-[0-9]+\\.$3\$" | sort -t- -k2,2n; }
@@ -160,44 +202,14 @@ bitmap)
   bitmap "$2" "$3" "$4" "$5"
   ;;
 full)
-  mkdir -p "$(dirname "$3")"
-  ext=$(lower_ext "$2")
-  case "$ext" in png | jpg | jpeg | gif | webp | bmp | svg) native=1 ;; *) native=0 ;; esac
-  # A copy that was made for this name stays as it is: the file may have changed since, and gets another name then.
-  # Only if it was written twice in one second, and as long, the name is the same.
-  to=$3 src=$2 now=$(stamp "$2")
-  if [ "$native" = 1 ] && [ -s "$to.$ext" ]; then
-    src=$to.$ext
-    case "$to" in *-"$now") cmp -s "$2" "$src" || keep "$2" "$src" "$now" ;; esac
-    touch "$src"
-  else # it may have changed since it was listed
-    case "${to##*/}" in *[!0-9a-z-]*) ;; *-[0-9]*-[0-9]*) to=${to%-*-*}-$now ;; esac
-  fi
-  copy=$to.$ext
-  if [ "$ext" = svg ]; then
-    if [ "$src" = "$2" ]; then keep "$2" "$copy" "$now" || exit 1; fi
-    echo "$(basename "$copy") 0 0"
-    exit
-  fi
-  size=$(picture_size "$src") || exit
-  read -r w h turned <<EOF
-$size
-EOF
-  if [ "$w" -eq 0 ] || [ "$h" -eq 0 ]; then echo "not a readable image" >&2; exit 1; fi
-  big=0
-  if [ "$w" -gt "$MAX_EDGE" ] || [ "$h" -gt "$MAX_EDGE" ]; then big=1; fi
-  if [ "$native" = 1 ] && [ "$big" = 0 ] && [ "${turned:-0}" = 0 ]; then
-    out=$copy
-    if [ "$src" = "$2" ]; then keep "$2" "$out" "$now" || exit 1; fi
-  else
-    out=$to.png
-    if [ "$ext" = png ]; then out=$to.s.png; fi # beside a copy as it is
-    if [ "$big" = 1 ]; then edge=$MAX_EDGE; else edge=; fi
-    part "$out"
-    picture "$src" "$part" $edge || rm -f "$part"
-    place "$out" || exit 1
-  fi
-  echo "$(basename "$out") $w $h"
+  # An agent may be writing it right now: then it is tried again.
+  for wait in 0.1 0.3 1 0; do
+    now=$(stamp "$2")
+    if said=$(full "$2" "$3"); then echo "$said"; exit 0; else code=$?; fi
+    [ "$(stamp "$2")" != "$now" ] || break
+    sleep "$wait"
+  done
+  exit "$code"
   ;;
 stash)
   to=$2
