@@ -1,0 +1,397 @@
+// The app's view, in the stand-in for Herdr of herdr-app.ts.
+import assert from "node:assert/strict";
+import { utimesSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { App } from "./herdr-app.ts";
+import { WINDOWS, pdf, png, read, until, wav, write } from "./helpers.ts";
+
+/** A project with some pictures, the last one the newest, each as wide as its place in the list says. */
+async function pictures(...names: string[]) {
+  const app = new App();
+  names.forEach((name, i) => app.make(name, png(100 + i, 50), 60 * (names.length - i)));
+  await app.open();
+  await app.lists(...names.map((name, i) => `${i === names.length - 1 ? ">" : ""}${name.split("/").at(-1)}`).reverse());
+  await app.until(() => app.about.includes(`${99 + names.length}×50`));
+  return app;
+}
+/** One picture that was made that many times, so all but the last are its earlier versions. */
+async function remade(times: number) {
+  const app = await pictures("other.png", "a.png");
+  for (let n = 2; n <= times; n++) {
+    app.make("a.png", png(200 + n, 50), 50 - 3 * n);
+    await app.until(() => app.about.includes(`${200 + n}×50`));
+  }
+  return app;
+}
+const captions = (app: App) => app.preview.all().filter(e => e.calls.h?.[0] === 20).map(e => e.text);
+
+test("the newest file is shown, and a new one takes its place", async () => {
+  const app = await pictures("one.png", "sub/two.png");
+  assert.match(app.about, /two\.png 101×50 · .* · 1 min ago/);
+  app.make("three.png", png(60, 30));
+  await app.lists(">three.png", "two.png", "one.png");
+  await app.until(() => /60×30 · .* · just now/.test(app.about));
+  app.remove("three.png");
+  await app.lists(">two.png", "one.png");
+});
+
+test("a file that is made while the folder is looked at isn't missed", async () => {
+  const app = new App();
+  app.make("one.png", png(40, 20), 60);
+  app.hold(/^scan/);
+  await app.open();
+  await app.waits(/^scan/);
+  app.hold(/^full/); // the look at the folder is over, and nothing has been drawn of it
+  await app.release(/^scan/);
+  app.make("two.png", png(50, 30));
+  await app.lists(">two.png", "one.png");
+});
+
+test("what is chosen by hand stays, until Latest is on again", async () => {
+  const app = await pictures("one.png", "two.png");
+  await app.key("down", "down", "down"); // it stops at the last one
+  await app.lists("two.png", ">one.png");
+  app.make("three.png", png(60, 30));
+  await app.lists("three.png", "two.png", ">one.png");
+  await app.click("follow");
+  await app.lists(">three.png", "two.png", "one.png");
+  await app.click(`row-${join(app.project, "two.png").replaceAll("\\", "/")}`);
+  await app.lists("three.png", ">two.png", "one.png");
+  await app.key("k");
+  await app.lists(">three.png", "two.png", "one.png");
+});
+
+test("only the files of one kind are listed, if that is asked for", async () => {
+  const app = await pictures("one.png");
+  app.make("notes.md", "# Notes\nto read", 10);
+  await app.lists(">notes.md", "one.png");
+  await app.until(() => /to read/.test(app.preview.text));
+  assert.deepEqual(["all", "image", "sound", "video", "doc", "other"].filter(id => app.has(`filter-${id}`)), ["all", "image", "doc"]);
+  await app.click("filter-image");
+  await app.lists(">one.png");
+  app.make("more.md", "more");
+  await app.key("x"); // nothing to tick
+  await until(() => false, 600);
+  await app.lists(">one.png");
+  await app.click("filter-all");
+  await app.lists(">more.md", "notes.md", "one.png");
+});
+
+test("only what is chosen last is shown, however long the others take", async () => {
+  const app = await pictures("one.png", "two.png", "three.png");
+  app.hold(/^full .*(one|two)\.png/);
+  await app.key("down");
+  assert.match(app.preview.text, /Loading/);
+  await app.waits(/two\.png/);
+  await app.key("down");
+  await app.waits(/one\.png/);
+  await app.release(/one\.png/);
+  await app.until(() => app.about.includes("100×50"));
+  const [shown] = app.preview.pictures;
+  await app.release();
+  await until(() => false, 300);
+  assert.match(app.about, /one\.png 100×50/);
+  assert.deepEqual(app.preview.pictures, [shown]);
+});
+
+test("the preview says why there is nothing to see", async () => {
+  const app = new App();
+  await app.open();
+  await app.until(() => /Nothing here yet/.test(app.preview.text));
+  app.make("broken.png", "not a picture", 30);
+  await app.until(() => /Couldn't preview this file/.test(app.preview.text));
+  app.make("game.apk", "PK", 10);
+  await app.until(() => /^game\.apk 2 B/.test(app.preview.text));
+  app.remove("game.apk");
+  app.remove("broken.png");
+  await app.until(() => /Nothing here yet/.test(app.preview.text));
+  assert.equal(app.rows.length, 0);
+});
+
+test("another project takes the place of the one before, and its files don't come back", async () => {
+  const app = await pictures("one.png"), other = join(app.dir, "other");
+  write(join(other, ".git/HEAD"), "ref: refs/heads/main\n");
+  write(join(other, "theirs.png"), png(70, 35));
+  app.hold(/^scan .*project/);
+  app.make("two.png", png(60, 30));
+  await app.waits(/^scan/);
+  app.panes[0]!.cwd = other;
+  app.cx.notify();
+  await app.until(() => app.view.root?.endsWith("other"));
+  app.hold(/^scan .*other/);
+  await app.release(/project/); // the late answer about the project before
+  await app.waits(/^scan .*other/);
+  app.cx.notify();
+  await app.drawn();
+  assert.match(app.preview.text, /Looking for files/);
+  assert.equal(app.rows.length, 0);
+  await app.release();
+  await app.lists(">theirs.png");
+  app.machine = "elsewhere";
+  app.cx.notify();
+  await app.until(() => /another machine/.test(app.preview.text));
+  assert.equal(app.rows.length, 0);
+});
+
+test("a file that an agent asks to show comes first, wherever it is", async () => {
+  const app = await pictures("one.png", "two.png"), file = write(join(app.dir, "elsewhere/given.png"), png(80, 40));
+  await app.key("down");
+  const box = join(app.home, "data/showcase/open");
+  write(join(box, "t1"), `${file}\n`);
+  app.watched.get(box.replaceAll("\\", "/"))!.tell!([join(box, "t1")]);
+  await app.lists(">given.png", "two.png", "one.png");
+  const later = Date.now() / 1000 + 5;
+  utimesSync(write(join(app.project, "three.png"), png(60, 30)), later, later);
+  app.changed("three.png");
+  await app.lists("given.png", ">three.png", "two.png", "one.png"); // it is followed again from here on
+});
+
+// ---- comparing
+
+test("up to four pictures are compared, and a fifth box does nothing", async () => {
+  const app = await pictures("e.png", "d.png", "c.png", "b.png", "a.png"), tick = (name: string) => `tick-${join(app.project, name).replaceAll("\\", "/")}`;
+  assert.ok(!app.has(tick("a.png")));
+  await app.click("compare");
+  await app.lists(">a.png ✓", "b.png", "c.png", "d.png", "e.png");
+  assert.match(app.preview.text, /Tick pictures in the list/);
+  for (const name of ["b.png", "c.png", "d.png"]) await app.click(tick(name));
+  await app.lists("a.png ✓", "b.png ✓", "c.png ✓", ">d.png ✓", "e.png");
+  await app.until(() => app.preview.pictures.length === 4);
+  assert.deepEqual(captions(app), ["d.png", "c.png", "b.png", "a.png"]); // the newest last
+  assert.match(app.preview.text, /Up to 4/);
+  assert.ok(app.find(tick("e.png")).calls.cursor_not_allowed);
+  await app.click(tick("e.png"));
+  await app.lists("a.png ✓", "b.png ✓", "c.png ✓", ">d.png ✓", "e.png");
+  await app.key("down", "x"); // the key neither
+  await app.lists("a.png ✓", "b.png ✓", "c.png ✓", "d.png ✓", ">e.png");
+  await app.click(tick("b.png"));
+  await app.click(tick("e.png"));
+  await app.lists("a.png ✓", "b.png", "c.png ✓", "d.png ✓", ">e.png ✓");
+  await app.key("s");
+  await app.lists("a.png", "b.png", "c.png", "d.png", ">e.png");
+  await app.until(() => app.preview.pictures.length === 1);
+});
+
+test("while comparing, a new file neither takes over nor ends it, and one that is gone does without", async () => {
+  const app = await pictures("one.png", "two.png");
+  await app.key("s", "down", "x");
+  await app.lists("two.png ✓", ">one.png ✓");
+  app.make("new.png", png(60, 30));
+  await app.lists("new.png", "two.png ✓", ">one.png ✓");
+  app.make("one.png", png(90, 45), 20); // made again: the picture that is compared is the new one
+  await app.until(() => app.about.includes("90×45"));
+  await app.until(() => captions(app).join() === "two.png,one.png");
+  app.remove("two.png");
+  await app.lists("new.png", ">one.png ✓", "  Version 1");
+});
+
+test("the earlier versions of a picture are listed below it while comparing, each with its own box", async () => {
+  const app = await remade(3);
+  await app.lists(">a.png", "other.png");
+  await app.until(() => /Version 3 \/ 3/.test(app.preview.text));
+  await app.key("left");
+  await app.until(() => /Version 2 \/ 3/.test(app.preview.text) && app.about.includes("202×50"));
+  await app.click("compare"); // starts with what is shown, and the file as it is now
+  await app.lists("a.png ✓", ">  Version 2 ✓", "  Version 1", "other.png");
+  await app.until(() => app.preview.pictures.length === 2);
+  assert.match(captions(app).join(), /^Version 2 · [^,]+,Now$/);
+  await app.until(() => app.find("list").pictures.length === 4); // a small picture in each row
+  await app.key("down", "x");
+  await app.lists("a.png ✓", "  Version 2 ✓", ">  Version 1 ✓", "other.png");
+  assert.match(captions(app).join(), /^Version 1 · [^,]+,Version 2 · [^,]+,Now$/);
+  await app.key("up", "up", "x");
+  await app.lists(">a.png", "  Version 2 ✓", "  Version 1 ✓", "other.png");
+  await app.key("down", "down", "down", "x");
+  await app.until(() => /other\.png,a\.png · Version 1/.test(captions(app).join()));
+  await app.key("s");
+  await app.lists("a.png", ">other.png");
+  await app.key("s"); // again, with nothing left to draw for the list
+  await app.lists("a.png", "  Version 2", "  Version 1", ">other.png ✓");
+});
+
+test("a key ticks the row that is highlighted, also while its file still loads", async () => {
+  const app = await remade(2);
+  await app.key("down");
+  await app.lists("a.png", ">other.png");
+  await app.until(() => app.about.includes("100×50"));
+  await app.key("s");
+  await app.lists("a.png", "  Version 1", ">other.png ✓");
+  app.hold(/^full .*a\.png/);
+  await app.key("up"); // version 1, whose file isn't loaded yet
+  await app.lists("a.png", ">  Version 1", "other.png ✓");
+  await app.key("x");
+  await app.lists("a.png", ">  Version 1 ✓", "other.png ✓");
+  await app.release();
+  await app.until(() => app.preview.pictures.length === 2);
+  await app.lists("a.png", ">  Version 1 ✓", "other.png ✓");
+});
+
+test("a version stays chosen when its file is made again, and one with a tick stays in the list", async () => {
+  const app = await remade(3);
+  await app.key("s");
+  await app.lists(">a.png ✓", "  Version 2", "  Version 1", "other.png");
+  await app.key("down");
+  await app.lists("a.png ✓", ">  Version 2", "  Version 1", "other.png");
+  app.make("a.png", png(300, 50), 30);
+  await app.lists("a.png ✓", "  Version 3", ">  Version 2", "  Version 1", "other.png");
+  await app.key("down", "x");
+  for (let n = 1; n <= 9; n++) { // more than are kept
+    app.make("a.png", png(300 + n, 50), 30 - 3 * n);
+    await app.until(() => app.about.includes(`${300 + n}×50`));
+  }
+  await app.until(() => app.rows.length === 13 && app.rows.at(-2) === ">  Version 1 ✓"); // the newest ten, and this one
+});
+
+test("the earlier versions can be seen if the file is broken now", async () => {
+  const app = await remade(2);
+  app.make("a.png", "half a picture", 20);
+  await app.until(() => /Couldn't preview/.test(app.preview.text));
+  await app.key("s");
+  await app.lists(">a.png ✓", "  Version 2", "  Version 1", "other.png");
+  await app.key("down");
+  await app.lists("a.png ✓", ">  Version 2", "  Version 1", "other.png");
+  await app.until(() => app.preview.pictures.length === 1);
+  assert.match(app.preview.text, /Version 2|Tick pictures/);
+});
+
+// ---- the rest of what can be shown
+
+test("a picture is zoomed and moved, and another one starts as large as fits", async () => {
+  const app = new App(), scale = () => app.find("zoom").text;
+  app.make("one.png", png(100, 50), 60);
+  app.make("two.png", png(1000, 500), 30);
+  await app.open();
+  await app.until(() => app.about.includes("1000×500"));
+  const fits = scale();
+  assert.equal(fits, "40%");
+  await app.key("+");
+  assert.equal(scale(), "50%");
+  await app.key("0");
+  assert.equal(scale(), fits);
+  await app.key("space");
+  assert.equal(scale(), "100%");
+  const at = () => app.preview.all().find(e => e.tag === "image")!.calls.left![0] as number, before = at();
+  const view = app.preview.all().find(e => e.id.startsWith("preview-"))!, e = (x: number) => ({ position: { x, y: 0 }, pressed_button: "left" });
+  view.on.on_mouse_down!(e(0), app.cx);
+  view.on.on_mouse_move!(e(40), app.cx);
+  view.on.on_click!(e(40), app.cx); // the end of a drag isn't a click
+  await app.drawn();
+  assert.equal(at(), before + 40);
+  assert.equal(scale(), "100%");
+  await app.key("down");
+  await app.until(() => app.about.includes("100×50"));
+  await app.key("up");
+  await app.until(() => app.about.includes("1000×500"));
+  assert.equal(scale(), fits);
+});
+
+test("pages are turned as fast as the keys come", async () => {
+  const app = new App();
+  app.make("three.pdf", pdf(3));
+  await app.open();
+  await app.until(() => /1 \/ 3/.test(app.preview.text));
+  app.hold(/^page/);
+  await app.key("right");
+  await app.key("right", "right", "right"); // there are no more
+  await app.waits(/ 3$/);
+  await app.release(/ 3$/);
+  await app.until(() => /3 \/ 3/.test(app.preview.text));
+  await app.release();
+  await until(() => false, 300);
+  assert.match(app.preview.text, /3 \/ 3/);
+  await app.key("left");
+  await app.until(() => /2 \/ 3/.test(app.preview.text));
+});
+
+test("a sound plays from where it is asked to, and a new file waits until it is over", async () => {
+  const app = new App();
+  app.make("song.wav", wav(20), 30);
+  await app.open();
+  await app.until(() => app.has("play"));
+  assert.deepEqual(app.did, []); // not by itself
+  await app.key("right", "right", "left"); // 5 seconds each
+  await app.click("play");
+  await app.until(() => app.did.join() === "play song.wav 5");
+  assert.match(app.preview.text, /0:0[56] 0:20/);
+  app.make("new.png", png(60, 30), 10);
+  await app.lists("new.png", ">song.wav");
+  app.view.seekBar.heard.change!(0.5, app.cx);
+  await app.drawn();
+  assert.match(app.preview.text, /0:10 0:20/);
+  app.view.seekBar.heard.release!(0.5, app.cx);
+  await app.until(() => app.did.slice(1).toSorted().join() === "play song.wav 10,stop 1");
+  await app.click("play");
+  await app.until(() => app.did.at(-1) === "stop 2");
+  await app.lists("new.png", ">song.wav"); // it was stopped by hand, so nothing jumps
+  app.make("newer.png", png(50, 25));
+  await app.lists(">newer.png", "new.png", "song.wav");
+});
+
+test("a sound stops when something else is chosen, and at its end the newest file is shown", async () => {
+  const app = new App();
+  app.make("other.wav", wav(4), 60);
+  app.make("song.wav", wav(1), 30);
+  await app.open();
+  await app.until(() => app.has("play"));
+  await app.key("space");
+  app.make("new.png", png(60, 30));
+  await app.lists("new.png", ">song.wav", "other.wav");
+  await app.lists(">new.png", "song.wav", "other.wav");
+  await app.key("down", "down");
+  await app.until(() => app.has("play"));
+  app.hold(/^play/);
+  await app.key("space");
+  await app.waits(/^play/);
+  await app.key("up"); // before the player has started
+  await app.release();
+  await app.until(() => app.did.at(-1) === "stop 2");
+});
+
+test("the volume is one for all sounds, and is still there the next time", async () => {
+  const app = new App(), saved = join(app.home, "data/showcase/volume");
+  app.make("song.wav", wav(4));
+  await app.open();
+  await app.until(() => app.has("play"));
+  await app.key("-", "-");
+  await app.until(() => /80/.test(read(saved)));
+  await app.click("mute");
+  await app.until(() => read(saved).startsWith("0"));
+  await app.click("mute");
+  await app.until(() => /^0\.\d/.test(read(saved)));
+  await app.close();
+  const again = new App();
+  write(join(again.home, "data/showcase/volume"), read(saved));
+  again.make("song.wav", wav(4));
+  await again.open();
+  await again.until(() => again.has("play"));
+  await again.until(() => again.view.volumeBar.value() === 80);
+});
+
+test("a file is handed to the agent as if it was dropped, and nothing is sent", async () => {
+  const app = await pictures("a picture.png");
+  app.clipboard = "a text of mine";
+  await app.click("hand");
+  assert.equal(app.focus, "agent");
+  const path = join(app.project, "a picture.png");
+  assert.deepEqual(app.pasted, [["agent", WINDOWS ? `"${path}" ` : `${path.replaceAll(" ", "\\ ")} `]]);
+  await app.until(() => app.clipboard === "a text of mine");
+  app.panes[0]!.status = "blocked"; // the path could answer what it asks
+  await app.key("a");
+  assert.equal(app.pasted.length, 1);
+  assert.match(app.notes.at(-1)!, /waiting for an answer/);
+  app.panes[0]!.terminal = null;
+  app.cx.notify();
+  await app.until(() => !app.has("hand"));
+});
+
+test("a file is opened, shown in its folder, or its path copied", async () => {
+  const app = await pictures("one.png");
+  await app.click("app");
+  await app.click("copy");
+  assert.equal(app.clipboard, join(app.project, "one.png"));
+  await app.click("reveal");
+  await app.until(() => app.did.join() === "open one.png,reveal one.png");
+  app.screen.on.on_size_change!({ width: 380, height: 700 }, app.cx);
+  await app.until(() => !app.has("copy") && app.has("app")); // there is no room for all of them
+});

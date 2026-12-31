@@ -1,21 +1,17 @@
 // The TUI's pane from start to end, with a pipe in place of the terminal and a stand-in for herdr.
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, readdirSync, renameSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { stripVTControlCharacters as plain } from "node:util";
-import { MOD, REPO, WINDOWS, env, folder, pdf, png, read, until, wav, write } from "./helpers.ts";
+import { REPO, WINDOWS, env, folder, madeForWindows, pdf, png, read, until, wav, write } from "./helpers.ts";
 
 const SCRIPT = join(REPO, "herdr-tui/showcase.ts");
 
-// Windows makes its program when it is first needed. Once is enough here.
-const made = WINDOWS ? join(folder(), "bin") : null;
-if (made) execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(MOD, "platform/windows/build.ps1"), made]);
-
 function start(project: string, state: string, more?: Record<string, string>) {
-  if (made) cpSync(made, join(state, "bin"), { recursive: true });
+  if (WINDOWS) cpSync(madeForWindows(), join(state, "bin"), { recursive: true });
   const child = spawn(process.execPath, [SCRIPT, "view", project], { env: env({ HERDR_PLUGIN_STATE_DIR: state, SDL_AUDIODRIVER: "dummy", ...more }) });
   let out = "", from = 0;
   child.stdout.setEncoding("utf8").on("data", (d: string) => { out += d; });

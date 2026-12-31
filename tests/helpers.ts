@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -17,6 +17,15 @@ export function folder() {
     for (let tries = 0; ; tries++) try { return rmSync(dir, { recursive: true, force: true }); } catch (error) { if (tries > 50) throw error; await sleep(100); }
   });
   return dir;
+}
+
+let bin: string | undefined;
+/** Windows makes its program when it is first needed. Once is enough for the tests of a file. */
+export function madeForWindows() {
+  if (bin) return bin;
+  bin = join(folder(), "bin");
+  execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(MOD, "platform/windows/build.ps1"), bin]);
+  return bin;
 }
 
 export type Env = Record<string, string | undefined>;
