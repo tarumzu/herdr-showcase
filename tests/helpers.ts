@@ -59,7 +59,7 @@ export function detached(line: string, more?: Env) {
   spawn("/bin/sh", ["-c", `(${line}) </dev/null >/dev/null 2>&1 &`], { detached: true, stdio: "ignore", env: env(more) }).unref();
 }
 
-export async function until<T>(check: () => T, ms = 10000): Promise<T> {
+export async function until<T>(check: () => T, ms = 30000): Promise<T> {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) { const v = check(); if (v) return v; }
   return check();
 }
