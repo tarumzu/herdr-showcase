@@ -244,9 +244,8 @@ You can drop a file on Showcase to see it, and drag one from the list into a ter
 - **Zoom** with a pinch, with `Ctrl` or `Cmd` and the mouse wheel, or with **−** and **+**. Drag the picture to move it.
   A click switches between fitted and actual size.
 - **Compare** adds a box to each picture in the list. The ones you tick, up to four, are shown side by side and zoom
-  together.
-- **‹ Version 2 / 3 ›** appears once a file with the same name and place was made again. Go back to an earlier version, and
-  **Compare** puts it next to the file as it is now.
+  together. If a file was made again in the same place, its earlier versions are listed below it, to tick them too.
+- **‹ Version 2 / 3 ›** appears below such a file, to go through its versions without comparing.
 
 ### In the TUI
 
@@ -270,7 +269,7 @@ through its versions.
 | `-` `+` | Quieter or louder. In the app also: zoom a picture | Both |
 | `m` | Mute | Both |
 | `0` | Fit the picture again | App |
-| `s` `x` | Compare, and tick the chosen picture | App |
+| `s` `x` | Compare, and tick the chosen picture or version | App |
 | `PgUp` `PgDn` | Scroll a text | TUI |
 | `o` `r` `c` | Open the file, show it in its folder, or copy its path | TUI |
 | `f` `l` | Show one kind of file, or turn **Latest** on or off | TUI |

@@ -70,6 +70,17 @@ judge() {
   done
   if [ $# = 1 ]; then echo "real $1"; fi
 }
+# Those of <key> <type> that are versions of their own, without the file as it is now. That one may have no copy yet.
+earlier() (
+  now=${1#*-}
+  # The names hold nothing that a shell would split.
+  # shellcheck disable=SC2046
+  set -- "$1.$2" $(copies . "$1" "$2" | awk -F- -v now="${now%%-*}" '$2 <= now')
+  new=$1
+  shift
+  [ "$*" != "$new" ] || exit 0
+  judge "$@" | awk -F'[ -]' -v new="$new" -v now="${now%%-*}" '$1 == "real" && substr($0, 6) != new && now - $3 >= 2 { print $3 "\t" substr($0, 6) }' | tail -n 10
+)
 # Leaves so many copies of the picture that a new one, <cache> <key> <type>, belongs to. First those go that aren't versions.
 thin() (
   cd "$1" || exit
@@ -198,11 +209,11 @@ stash)
   ;;
 before)
   cd "$2" 2>/dev/null || exit 0
-  now=${3#*-}
-  # The names hold nothing that a shell would split.
-  # shellcheck disable=SC2046
-  set -- $(copies . "$3" "$4" | awk -F- -v now="${now%%-*}" '$2 <= now')
-  judge "$@" | sed '$d' | awk -F'[ -]' '$1 == "real" { print $3 "\t" substr($0, 6) }' | tail -n 10
+  shift 2
+  while [ $# -ge 2 ]; do
+    earlier "$1" "$2"
+    shift 2
+  done
   ;;
 look)
   [ "$4" -gt 160 ] || on_disk "$2" || exit 1 # for the list, which shouldn't make iCloud download everything

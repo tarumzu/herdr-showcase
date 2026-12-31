@@ -51,7 +51,7 @@ export const WORDS = {
   en: {
     all: "All", image: "Images", sound: "Audio", video: "Video", doc: "Docs", other: "Other", follow: "Latest", followShort: "Latest", close: "Close",
     hand: "To agent", asking: "The agent is waiting for an answer. Give it one first.", cantHand: "Couldn't hand this file over",
-    version: "Version", compare: "Compare", tick: "Tick pictures in the list", most: (n: number) => `Up to ${n}`, then: "Before", current: "Now",
+    version: "Version", compare: "Compare", tick: "Tick pictures in the list", most: (n: number) => `Up to ${n}`, current: "Now",
     copy: "Copy path", open: "Open", copied: "Path copied", folder: "Folder", firstOnly: "start only",
     now: "just now", minutes: (n: number) => `${n} min ago`, hours: (n: number) => `${n} h ago`, days: (n: number) => `${n} d ago`,
     looking: "Looking for files…", loading: "Loading…",
@@ -66,7 +66,7 @@ export const WORDS = {
   ja: {
     all: "すべて", image: "画像", sound: "音声", video: "動画", doc: "文書", other: "その他", follow: "最新を追う", followShort: "最新", close: "閉じる",
     hand: "AI に渡す", asking: "AI が返事を待っています。先に答えてください", cantHand: "このファイルは渡せませんでした",
-    version: "バージョン", compare: "比べる", tick: "一覧で画像にチェックしてください", most: (n: number) => `${n}枚まで`, then: "前", current: "今",
+    version: "バージョン", compare: "比べる", tick: "一覧で画像にチェックしてください", most: (n: number) => `${n}枚まで`, current: "今",
     copy: "パスをコピー", open: "開く", copied: "パスをコピーしました", folder: "フォルダ", firstOnly: "先頭だけ表示",
     now: "たった今", minutes: (n: number) => `${n}分前`, hours: (n: number) => `${n}時間前`, days: (n: number) => `${n}日前`,
     looking: "探しています…", loading: "読み込み中…",
@@ -109,16 +109,24 @@ const KEPT = /\.(png|jpe?g|gif|webp|bmp|svg)$/i;
 export const isKept = (path: string) => KEPT.test(path);
 export const keptType = (path: string) => KEPT.test(path) ? typeOf(path) : "png";
 type Media = (...args: (string | number)[]) => Promise<string>;
+const versions = (out: string) => out.split("\n").filter(Boolean).map((line): Version => {
+  const [mtime, name = ""] = line.split("\t");
+  return { file: name, mtime: Number(mtime), size: parseInt(name.split("-")[2]!, 10) };
+});
+/** The earlier versions of all those files, oldest first, by the file's path. */
+export async function versionsOf(media: Media, cache: string, items: Item[], keyOf: (item: Item) => string) {
+  const found = versions(await media("before", cache, ...items.flatMap(i => [keyOf(i), keptType(i.path)]))), of = (name: string) => name.split("-")[0]!;
+  const all: Record<string, Version[]> = {};
+  for (const item of items) { const own = found.filter(v => of(v.file) === of(keyOf(item))); if (own.length) all[item.path] = own; }
+  return all;
+}
 /** Looks in the cache for earlier copies of what is shown, a picture or what was drawn of a document, and notes them there. */
 export async function findVersions(media: Media, cache: string, item: Item, shown: Shown) {
   const { key, file, w, h } = shown, type = keptType(item.path);
-  if (!file || shown.pages || item.kind === "video") return;
-  if (isKept(item.path) && baseName(file) !== `${key}.${type}`) await media("stash", cache, item.path, key); // what is shown was made from it
-  const before = (await media("before", cache, key, type)).split("\n").filter(Boolean).map((line): Version => {
-    const [mtime, name = ""] = line.split("\t");
-    return { file: name, mtime: Number(mtime), size: parseInt(name.split("-")[2]!, 10) };
-  });
-  if (before.length) Object.assign(shown, { before, at: before.length, now: { file, w, h } });
+  if ((!file && shown.status !== "error") || shown.pages || item.kind === "video") return;
+  if (file && isKept(item.path) && baseName(file) !== `${key}.${type}`) await media("stash", cache, item.path, key); // what is shown was made from it
+  const before = versions(await media("before", cache, key, type));
+  if (before.length && !shown.before) Object.assign(shown, { before, at: before.length, now: { file, w, h } });
 }
 /** Shows one of them, counted from the oldest; the last is the file as it is now. `draw(file, name)` makes what can be shown. */
 export async function showVersion(shown: Shown, n: number, draw: (file: string, name: string) => Promise<Seen>): Promise<void> {
@@ -173,12 +181,12 @@ export function tiled(count: number, box: Box, gap: number, caption: number, lar
   return ways.reduce((best, way) => way.size > best.size ? way : best);
 }
 /** What to call each of the pictures that are compared: no more than it takes to tell them apart. */
-export const captions = (picks: { path: string; version?: Version }[], words: { then: string; current: string }, age: (version: Version) => string) => picks.map(({ path, version }) => {
+export const captions = (picks: { path: string; version?: Version }[], current: string, old: (path: string, version: Version) => string) => picks.map(({ path, version }) => {
   const others = picks.filter(p => p.path !== path), end = (path: string, parts: number) => path.split("/").slice(-parts).join("/");
   let parts = 1;
   while (parts < path.split("/").length && others.some(p => end(p.path, parts) === end(path, parts))) parts++;
   const name = end(path, parts);
-  return [others.length ? name : null, version ? `${words.then} · ${age(version)}` : picks.some(p => p.path === path && p.version) ? words.current : null].filter(Boolean).join(" · ");
+  return [others.length ? name : null, version ? old(path, version) : picks.some(p => p.path === path && p.version) ? current : null].filter(Boolean).join(" · ");
 });
 /** The next round scale. */
 export const nextScale = (scale: number, by: number) => by > 0 ? SCALES.find(s => s > scale * 1.01) ?? SCALES.at(-1)! : SCALES.findLast(s => s < scale * 0.99) ?? Math.min(scale, SCALES[0]!);

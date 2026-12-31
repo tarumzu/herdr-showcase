@@ -130,7 +130,7 @@ function preview(view: View, W: number, P: number, words: Words, hits: Hit[], to
     return { lines: view.status === "error" ? note(words.unreadable, clean(view.error ?? "")) : note(words.none, words.noneHint) };
   }
   if (!shown || shown.status === "loading") return { lines: note(words.loading) };
-  if (shown.status === "error") return { lines: note(words.broken, shown.needs ? words.needs(shown.needs) : words.brokenHint) };
+  if (shown.status === "error" && !versionShown(shown)) return { lines: note(words.broken, shown.needs ? words.needs(shown.needs) : words.brokenHint) };
   if (item.kind === "sound") {
     const { peaks = [], duration = 0 } = shown, cols = Math.min(W - 4, 72, peaks.length), air = P >= 6 ? 1 : 0, rows = clamp(P - 2 - air, 1, 8), x = Math.floor((W - cols) / 2);
     const part = duration ? view.position / duration : 0;

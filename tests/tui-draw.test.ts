@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { stripVTControlCharacters as plain } from "node:util";
 import type { Item, Kind, Shown } from "../herdr-app/src/common.ts";
-import { FITTED, captions, WORDS, findVersions, laid, moved, nextScale, partner, showVersion, tiled, typed, volumeAt, volumeFrom, volumeStep, volumeText, zoomed } from "../herdr-app/src/common.ts";
+import { FITTED, captions, WORDS, findVersions, laid, moved, nextScale, partner, showVersion, tiled, typed, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, zoomed } from "../herdr-app/src/common.ts";
 import type { View } from "../herdr-tui/draw.ts";
 import { blocks, clean, cut, frame, kitty, read as parse, slider, waveform, width, wrap } from "../herdr-tui/draw.ts";
 import { REPO, WINDOWS, folder, read, sh, write } from "./helpers.ts";
@@ -211,6 +211,13 @@ test("earlier versions are found, turned to, and left out once they are gone", a
   assert.deepEqual([shown.file, shown.w, shown.at], ["c/x-30-3.png", 9, 1]);
   await findVersions(media, "c", item("a.jpg", "image"), { key: "y-1-1", status: "ready", file: "c/y-1-1.png" }); // turned upright: the copy is made first
   assert.equal(asked[1], "stash c /p/a.jpg y-1-1");
+
+  const broken: Shown = { key: "x-30-3", status: "error" }; // those before it can still be seen
+  await findVersions(media, "c", item("a.png", "image"), broken);
+  await showVersion(broken, 1, draw);
+  assert.deepEqual([broken.file, broken.at], ["x-20-2.v", 1]);
+  await showVersion(broken, 2, draw);
+  assert.deepEqual([broken.file, versionShown(broken)], [undefined, null]);
 });
 
 test("pictures that are compared get as large as they can, and names that tell them apart", () => {
@@ -219,10 +226,19 @@ test("pictures that are compared get as large as they can, and names that tell t
   assert.deepEqual(tiled(2, { width: 900, height: 300 }, 10, 20, wide), { columns: 2, cell: { width: 445, height: 280 }, size: 445 });
   assert.equal(tiled(4, { width: 900, height: 600 }, 10, 20, wide).columns, 2);
   assert.equal(tiled(3, { width: 2000, height: 300 }, 10, 20, wide).columns, 3);
-  const old = { file: "x", mtime: 1, size: 1 }, name = (...picks: { path: string; version?: typeof old }[]) => captions(picks, { then: "Before", current: "Now" }, () => "1 min ago");
-  assert.deepEqual(name({ path: "/p/a.png", version: old }, { path: "/p/a.png" }), ["Before · 1 min ago", "Now"]);
+  const old = { file: "x", mtime: 1, size: 1 }, name = (...picks: { path: string; version?: typeof old }[]) => captions(picks, "Now", (_path, v) => `Version ${v.mtime}`);
+  assert.deepEqual(name({ path: "/p/a.png", version: old }, { path: "/p/a.png" }), ["Version 1", "Now"]);
+  assert.deepEqual(name({ path: "/p/a.png", version: old }, { path: "/p/a.png", version: { ...old, file: "y", mtime: 2 } }), ["Version 1", "Version 2"]);
   assert.deepEqual(name({ path: "/p/a.png" }, { path: "/p/b.png" }), ["a.png", "b.png"]);
   assert.deepEqual(name({ path: "/p/x/a.png" }, { path: "/p/y/a.png" }), ["x/a.png", "y/a.png"]);
   assert.deepEqual(name({ path: "/p/v1/out/a.png" }, { path: "/p/v2/out/a.png" }, { path: "/p/b.png" }), ["v1/out/a.png", "v2/out/a.png", "b.png"]);
-  assert.deepEqual(name({ path: "/p/a.png", version: old }, { path: "/p/a.png" }, { path: "/p/b.png" }), ["a.png · Before · 1 min ago", "a.png · Now", "b.png"]);
+  assert.deepEqual(name({ path: "/p/a.png", version: old }, { path: "/p/a.png" }, { path: "/p/b.png" }), ["a.png · Version 1", "a.png · Now", "b.png"]);
+});
+
+test("the earlier versions of all files are asked for at once", async () => {
+  const item = (path: string) => ({ path, mtime: 30, size: 3, kind: "image" as const }), asked: string[] = [];
+  const media = async (...args: (string | number)[]) => { asked.push(args.join(" ")); return "10\ta-10-1.png\n20\ta-20-2.png\n5\tc-5-9.png\n"; };
+  const found = await versionsOf(media, "cache", [item("/p/a.png"), item("/p/b.heic"), item("/p/c.png")], i => `${i.path.at(3)}-30-3`);
+  assert.deepEqual(asked, ["before cache a-30-3 png b-30-3 png c-30-3 png"]);
+  assert.deepEqual(found, { "/p/a.png": [{ file: "a-10-1.png", mtime: 10, size: 1 }, { file: "a-20-2.png", mtime: 20, size: 2 }], "/p/c.png": [{ file: "c-5-9.png", mtime: 5, size: 9 }] });
 });
