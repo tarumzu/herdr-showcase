@@ -18,7 +18,8 @@ One column, all colors from `theme()`, 13px text. From top to bottom:
 2. **Preview**, the space that is left, with 12px padding:
    - *Picture:* fitted and centered, not enlarged by itself. Below it a 32px row: on the right −, the scale in
      percent and +. If the picture was made again, on the left ‹, `Version 2 / 3 · 5 min ago` and ›. Then a Compare
-     button, if there is another picture in the list or an earlier version is shown.
+     button, if there is another picture in the list or an earlier version is shown, and Mark. The buttons move closer
+     together below 340px.
    - *Compared:* two to four pictures, drawn as if they were as wide as the widest, each under an 11px caption in `dim`: its name,
      or "Version 1" with its age and "Now" for versions of one file. The oldest is first. They are in one row or in several,
      whichever makes them largest.
@@ -36,8 +37,8 @@ One column, all colors from `theme()`, 13px text. From top to bottom:
      given by an agent is shown as text, else as Quick Look's picture, else like this.
 3. **Details, 44px**, with a border above. The file name over an 11px line in `dim`: pixel size for
    pictures and videos, "start only" for Office and RTF files, length, file size, age; those of the
-   version that is shown. On the right To agent, if there is a terminal in the tab, Copy path, Finder and
-   Open. Copy path and Finder aren't here if the preview has them, and Open isn't for apk, aab and ipa,
+   version that is shown. On the right To agent, filled with `solid`, if there is a terminal in the tab, then Copy path,
+   Finder and Open. Copy path and Finder aren't here if the preview has them, and Open isn't for apk, aab and ipa,
    which nothing on a computer opens, nor for programs and scripts, which it would run.
 4. **List**, up to 36% of the height, scrolling. Rows are 48px: a 36px thumbnail, or an icon for
    sounds, text and Other; the name over its folder; the age on the right. The chosen row has `selected`
@@ -70,7 +71,7 @@ be previewed, and a program that has to be installed first.
   the speaker brings back the volume from before.
 - **Keys:** up/down or k/j step through the list. Space plays or pauses a sound, opens a video, or
   switches between fitted and actual size. Left/right move 5 seconds in a sound, one page in a PDF or one
-  version of a picture. Minus and plus change the volume by 10, or zoom a picture. M mutes, 0 fits the picture,
+  version of a picture. Minus and plus change the volume by 10, or zoom a picture. M mutes, or is Mark for a picture, 0 fits the picture,
   S is Compare, X ticks the chosen picture and A is To agent.
 - **Zoom:** from 10% to 800%, in steps with the buttons, freely with a pinch or the wheel with Ctrl or Cmd, around
   the pointer. The wheel or a drag moves a picture that is larger than its space, up to its edges. Another file
@@ -82,6 +83,12 @@ be previewed, and a program that has to be installed first.
   filter, Latest or a file from an agent ends it.
 - **To agent:** types the path into the terminal of the tab where an agent runs, preferably the one used last, and moves
   the keyboard there. It never presses Enter, and does nothing but say so while the agent waits for an answer.
+- **Mark:** only if there is a terminal in the tab, for a picture as it is now, but not for SVG, whose size isn't known.
+  While it is on, a drag over the picture draws a frame of 2px `accent` and 1px white, also from the lower right
+  and up to the picture's edge if the mouse goes past it. A click takes the frame away. It stays where it is when the
+  picture is zoomed. To agent is then Part to agent, and types `(the part at x 20-220, y 20-120 of 792x396)` after the
+  path, in pixels of the file. That ends it, and so does another file, version, filter, or the file made again.
+  Meanwhile new files are listed but don't take over the preview.
 - **Volume:** one for all sounds, kept for the next time.
 - **Filters:** choosing one moves the preview to a file of that kind, unless a sound is playing.
 - **Dragging:** a file dropped from another app is shown. Rows can be dragged out as file paths.

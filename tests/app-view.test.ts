@@ -385,6 +385,78 @@ test("a file is handed to the agent as if it was dropped, and nothing is sent", 
   await app.until(() => !app.has("hand"));
 });
 
+test("a part of a picture is marked, and the agent is told where it is", async () => {
+  const app = new App(), path = join(app.project, "shot.png"), named = `${WINDOWS ? path : path.replace(/[^\w./-]/g, "\\$&")} `, asked = () => app.pasted.at(-1)![1];
+  app.make("shot.png", png(792, 396), 60); // half as large on the screen: 396 × 198
+  await app.open();
+  await app.until(() => app.about.includes("792×396"));
+  const room = Number(app.find("preview-picture").calls.h![0]), top = (room - 198) / 2;
+  await app.drag("preview-picture", [10, top + 10], [50, top + 30]);
+  assert.ok(!app.has("part")); // nobody asked for that
+  assert.equal(app.find("zoom").text, "50%"); // and it was no click
+  await app.key("m");
+  assert.match(app.preview.text, /Drag over a part/);
+  await app.drag("preview-picture", [110, top + 60], [90, top + 40], [10, top + 10]); // also from the lower right
+  assert.deepEqual(["left", "top", "w", "h"].map(side => app.find("part").calls[side]![0]), [10, top + 10, 100, 50]);
+  assert.equal(app.find("hand").text, "Part to agent");
+  await app.key("a");
+  assert.equal(asked(), `${named}(the part at x 20-220, y 20-120 of 792x396) `);
+  assert.ok(!app.has("part"));
+  await app.key("a");
+  assert.equal(asked(), named); // that was for one time
+
+  await app.click("mark");
+  await app.key("space"); // in actual size: its middle is seen
+  await app.drag("preview-picture", [0, room / 2], [100, room / 2 + 50]);
+  await app.click("hand");
+  assert.equal(asked(), `${named}(the part at x 198-298, y 198-248 of 792x396) `);
+  await app.key("0", "m");
+  await app.drag("preview-picture", [200, top + 100], [390, top + 150], [440, top + 700]); // out of the picture
+  await app.key("a");
+  assert.equal(asked(), `${named}(the part at x 400-792, y 200-396 of 792x396) `);
+
+  await app.key("m");
+  await app.drag("preview-picture", [10, top + 10], [50, top + 30]);
+  await app.drag("preview-picture", [60, top + 60], [61, top + 60]); // a click takes it away
+  assert.ok(!app.has("part"));
+  assert.equal(app.find("zoom").text, "50%");
+  await app.key("m");
+  assert.doesNotMatch(app.preview.text, /Drag/);
+});
+
+test("while a part is marked no other file takes over, and it is gone when the picture is another", async () => {
+  const app = new App(), marked = () => app.has("part"), mark = async () => { await app.key("m"); await app.drag("preview-picture", [100, 200], [200, 300]); assert.ok(marked()); };
+  app.make("shot.png", png(400, 400), 60);
+  await app.open();
+  await app.until(() => app.has("mark"));
+  await mark();
+  app.make("new.png", png(300, 300), 30);
+  await app.lists("new.png", ">shot.png");
+  assert.ok(marked());
+  await app.key("m");
+  await app.lists(">new.png", "shot.png"); // Latest is still on
+  await app.until(() => app.about.includes("300×300"));
+  await mark();
+  app.make("new.png", png(310, 310), 10); // what was there may be elsewhere now
+  await app.until(() => app.about.includes("310×310"));
+  assert.ok(!marked());
+  await app.until(() => app.has("version-prev"));
+  await mark();
+  await app.click("version-prev");
+  await app.until(() => app.about.includes("300×300"));
+  assert.ok(!marked() && !app.has("mark")); // an agent can't find that one
+  await app.click("version-next");
+  await app.until(() => app.has("mark"));
+  await mark();
+  await app.key("s");
+  assert.ok(!marked() && !app.has("mark"));
+  await app.key("s", "down");
+  await app.until(() => app.about.includes("400×400") && app.has("mark"));
+  app.panes[0]!.terminal = null; // nobody to tell
+  app.cx.notify();
+  await app.until(() => !app.has("mark"));
+});
+
 test("a file is opened, shown in its folder, or its path copied", async () => {
   const app = await pictures("one.png");
   await app.click("app");

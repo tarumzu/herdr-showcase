@@ -4,11 +4,11 @@
 // image() only reads files inside Herdr's own folder and doesn't follow links, so what is shown is
 // copied to data/showcase/cache first. Mods have no sound element: programs outside play them.
 import { View, div, svg, image } from "gpui-kit";
-import type { AsyncContext, Context, Element, FocusHandle, KeyEvent } from "gpui-kit";
+import type { AsyncContext, Context, Element, FocusHandle, KeyEvent, MouseMoveEvent } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, Slider, SliderIndicator, SliderState, SliderThumb, SliderTrack, TextView } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, nextCommand, notify, panes, props, run, settings, spaces, theme, watchFolder, window } from "herdr";
-import type { Item, Kind, Loaded, Look, Seen, Shown, Version, Volume, Words } from "./common.ts";
-import { FITTED, HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, captions, clamp, clock, copied, drawnAs, errorText, findVersions, isKept, kindOf, laid, missingFrom, moved, nextScale, opens, partner, showVersion, since, slashes, stamp, tiled, typed, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia, zoomed } from "./common.ts";
+import type { Item, Kind, Loaded, Look, Part, Seen, Shown, Version, Volume, Words } from "./common.ts";
+import { FITTED, HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, captions, clamp, clock, copied, drawnAs, edges, errorText, findVersions, isKept, kindOf, laid, missingFrom, moved, nextScale, opens, partner, pointIn, showVersion, since, slashes, stamp, tiled, typed, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia, zoomed } from "./common.ts";
 
 type Color = `#${string}`;
 type Colors = Record<string, Color>; // see theme()
@@ -107,7 +107,8 @@ export default class Showcase extends View {
   declare selected: string | null;
   declare shown: Shown | null;
   declare look: Look;
-  declare grab: { x: number; y: number; at: { x: number; y: number }; moved: boolean } | null;
+  declare grab: { x: number; y: number; k: number; at: { x: number; y: number }; moved: boolean } | null;
+  declare marking: { part: Part | null } | null;
   declare picks: Pick[] | null;
   declare older: Record<string, Version[]>;
   declare wanted: string | null;
@@ -159,6 +160,7 @@ export default class Showcase extends View {
     this.shown = null;    // what the preview holds: { key, status, ... }
     this.look = FITTED;   // how large a picture is, and which part of it is seen
     this.grab = null;     // where the mouse has it
+    this.marking = null;  // while a part of the picture is marked: which one, as soon as there is one
     this.picks = null;    // the pictures that are ticked in the list, to compare them
     this.older = {};      // while comparing: path -> its earlier versions, oldest first
     this.lookups = 0;     // how often they were looked up
@@ -174,7 +176,7 @@ export default class Showcase extends View {
     this.volumeBar.on("change", (to, cx) => { this.before ??= volume.level; this.setVolume(volumeAt(Number(to), this.before), cx); cx.notify(); });
     this.volumeBar.on("release", (_to, cx) => { this.before = null; this.letGo(cx); });
     this.before = null;   // the volume before it was dragged
-    this.late = false;    // a new file waits until the bar is let go
+    this.late = false;    // a new file waits until the bar is let go, or nothing is marked any more
     this.closed = `${own()}/${CACHE}/${hash(`${Date.now()} ${Math.random()}`)}.closed`; // see close()
     this.status = "loading";
     this.worded = checking(); // nothing is drawn before the language is known
@@ -302,7 +304,7 @@ export default class Showcase extends View {
     this.refreshPicks(cx);
     const now = this.current(), top = this.latest();
     if (!now && !top) this.stop(cx); // its file is gone, and there is nothing else
-    this.late = !this.sound.playing && (this.held !== null || this.before !== null); // the bars stay under the pointer
+    this.late = !this.sound.playing && (this.held !== null || this.before !== null || this.marking !== null); // what the pointer is on stays there
     if (top && (!now || (!this.sound.playing && !this.late && (!this.passes(now) || (this.follow && now.path !== top.path))))) this.select(top, cx, false);
     else if (now && this.shown?.key !== keyOf(now)) { // rewritten on disk
       const old = this.picks && (this.wanted ?? versionShown(this.shown)?.file); // stays chosen in the list
@@ -522,7 +524,7 @@ export default class Showcase extends View {
     if (this.shown?.key === key) return;
     this.stop(cx);
     this.sound.from = 0;
-    this.held = this.before = null;
+    this.held = this.before = this.marking = null;
     const shown: Shown = this.shown = { key, status: "loading" };
     cx.spawn(async cx => {
       try {
@@ -539,7 +541,7 @@ export default class Showcase extends View {
   toVersion(n: number, cx: Context) {
     const shown = this.shown;
     if (!shown?.before) return;
-    this.wanted = null;
+    this.wanted = this.marking = null;
     const path = this.selected!, all = shown.before.length;
     cx.spawn(async cx => {
       await showVersion(shown, n, (file, name) => this.copyToShow(`${own()}/${CACHE}/${file}`, name));
@@ -567,6 +569,7 @@ export default class Showcase extends View {
   setPicks(picks: Pick[] | null) {
     const was = this.comparing();
     this.picks = picks;
+    this.marking = null;
     if (!picks) this.older = {};
     if (was !== this.comparing()) this.look = FITTED; // its scale was that of other pictures
   }
@@ -715,7 +718,7 @@ export default class Showcase extends View {
     this.sound.from = to;
   }
 
-  /** After a bar was let go: shows what came up meanwhile. */
+  /** After a bar was let go, or a part was marked: shows what came up meanwhile. */
   letGo(cx: Context) {
     if (this.late) this.settle(cx);
     cx.notify();
@@ -766,6 +769,7 @@ export default class Showcase extends View {
     else if (item && plain && e.keystroke === "x" && this.picks) this.mark(item, cx, this.rows().find(r => this.chosen(r))?.version);
     else if (old && e.keystroke === "left") this.turnVersion(-1, cx);
     else if (old && e.keystroke === "right") this.turnVersion(1, cx);
+    else if (item && plain && e.keystroke === "m" && this.canMark(item)) this.markPart(cx);
     else if (item && plain && e.keystroke === "a") this.handOver(item, cx);
     else if (pages && !comparing && e.keystroke === "left") this.turnPage(-1, cx);
     else if (pages && !comparing && e.keystroke === "right") this.turnPage(1, cx);
@@ -787,9 +791,19 @@ export default class Showcase extends View {
     return partner(here, here.find(p => p.pane === this.source), p => p.status !== null || p.program.agent);
   }
 
-  /** Types the file's path there, as if it was dropped, and leaves the rest to the person: nothing is sent. */
+  // Of the file as it is now: an agent can't find an earlier version at its path. And not of an SVG file, whose size isn't known.
+  canMark(item: Item) { return item.kind === "image" && Boolean(this.shown?.w) && !this.picks && !versionShown(this.shown) && this.hasPicture(item) && Boolean(this.partner()); }
+  /** The next drag over the picture says which part is meant. A second time nothing is marked again. */
+  markPart(cx: Context) {
+    this.marking = this.marking ? null : { part: null };
+    this.letGo(cx);
+  }
+
+  /** Types the file's path there, as if it was dropped, and which part of it is marked. The rest is left to the person: nothing is sent. */
   handOver(item: Item, cx: Context) {
-    const to = this.partner(), text = typed(native(item.path), windows()), overlay = props()?.overlay;
+    const to = this.partner(), path = typed(native(item.path), windows()), overlay = props()?.overlay;
+    const part = this.marking?.part, { own, w = 0, h = 0 } = this.shown ?? {}, size = own ?? [w, h];
+    const text = path && part ? `${path}${words.part(edges(part, size), size)} ` : path;
     if (!to) return;
     if (!text || to.status === "blocked") { // what is typed now could answer its question
       notify({ title: "Showcase", body: text ? words.asking : words.cantHand, level: "warning" });
@@ -800,6 +814,7 @@ export default class Showcase extends View {
     cx.write_to_clipboard(text);
     run("pane.focus", { pane: to.pane });
     run("terminal.paste");
+    if (this.marking) this.markPart(cx);
     cx.spawn(async cx => {
       await cx.sleep(400);
       if (before !== undefined && cx.read_from_clipboard() === text) cx.write_to_clipboard(before);
@@ -813,6 +828,11 @@ export default class Showcase extends View {
     return div().id(id).h(24).px(pad).flex().flex_none().items_center().rounded(6).text_size(12).cursor_pointer()
       .text_color(on ? t.foreground : t.muted).when(on, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
       .on_click((_e, cx) => { onClick(cx); cx.notify(); }).child(label);
+  }
+
+  /** The one that is meant to be seen first. */
+  mainButton(id: string, label: string, t: Colors, onClick: (cx: Context) => void) {
+    return this.button(id, label, t, onClick, false, 10).mx(4).bg(t.solid).text_color(t.solid_foreground).hover(s => s.bg(t.solid).opacity(0.85));
   }
 
   note(title: string, hint: string | null, t: Colors) {
@@ -832,7 +852,8 @@ export default class Showcase extends View {
     else this.look = zoomed(size, box, this.look, nextScale(scale, by));
   }
 
-  /** A picture of that size in a box: the wheel or a drag moves it, and a pinch or the wheel with Ctrl or Cmd zooms. */
+  /** A picture of that size in a box: the wheel or a drag moves it, and a pinch or the wheel with Ctrl or Cmd zooms.
+   *  While a part is marked, a drag draws that instead, see drawPart(). */
   picture(id: string, seen: Seen & { paper?: boolean }, size: Box, box: Box, t: Colors) {
     const at = laid(size, box, this.look);
     const large = () => { const now = laid(size, box, this.look); return now.width > box.width || now.height > box.height; }; // more than one event may come before it is drawn again
@@ -841,14 +862,16 @@ export default class Showcase extends View {
       return { k, x: (e.local_position?.x ?? 0) * k, y: (e.local_position?.y ?? 0) * k };
     };
     const zoomBy = (times: number, e: Parameters<typeof inside>[0], cx: Context) => { this.look = zoomed(size, box, this.look, laid(size, box, this.look).scale * times, inside(e)); cx.notify(); };
-    return div().id(`preview-${id}`).relative().flex_none().w(box.width).h(box.height).overflow_hidden().cursor_pointer()
-      .on_mouse_down("left", e => { this.grab = { x: e.position.x, y: e.position.y, at: inside(e), moved: false }; })
+    const part = this.marking?.part && edges(this.marking.part, [at.width, at.height]);
+    return div().id(`preview-${id}`).relative().flex_none().w(box.width).h(box.height).overflow_hidden()
+      .when(!this.marking, el => el.cursor_pointer()).when(this.marking !== null, el => el.cursor_crosshair())
+      .on_mouse_down("left", e => { const { k, x, y } = inside(e); this.grab = { x: e.position.x, y: e.position.y, k, at: { x, y }, moved: false }; })
       .on_mouse_move((e, cx) => {
         const { grab } = this;
-        if (!grab || e.pressed_button !== "left") return;
+        if (!grab || this.marking || e.pressed_button !== "left") return;
         const x = e.position.x - grab.x, y = e.position.y - grab.y, { k } = inside(e);
-        if (!large() || (!grab.moved && Math.hypot(x, y) < 4)) return;
-        Object.assign(grab, { x: e.position.x, y: e.position.y, moved: true });
+        if (!grab.moved && Math.hypot(x, y) < 4) return;
+        Object.assign(grab, { x: e.position.x, y: e.position.y, moved: true }); // also of one that fits, and stays: a drag is no click
         this.look = moved(size, box, this.look, { x: x * k, y: y * k });
         cx.notify();
       })
@@ -856,6 +879,7 @@ export default class Showcase extends View {
         const { grab } = this;
         this.grab = null;
         if (grab?.moved) return;
+        if (this.marking) { this.marking.part = null; cx.notify(); return; }
         this.look = this.look.scale === null && at.fit < 1 ? zoomed(size, box, this.look, 1, grab?.at) : FITTED;
         cx.notify();
       })
@@ -868,7 +892,22 @@ export default class Showcase extends View {
       })
       .on_pinch((e, cx) => zoomBy(1 + e.delta, e, cx))
       .child(image(seen.file!).absolute().left(at.left).top(at.top).w(at.width).h(at.height)
-        .when(Boolean(seen.paper), el => el.bg("#ffffff").border(1).border_color(t.border))); // a page may have no background
+        .when(Boolean(seen.paper), el => el.bg("#ffffff").border(1).border_color(t.border))) // a page may have no background
+      .when(Boolean(part), el => { // two lines: one of them can be seen on any picture
+        const [left, top, right, bottom] = part as number[];
+        return el.child(div().id("part").absolute().left(at.left + left!).top(at.top + top!).w(right! - left!).h(bottom! - top!).border(2).border_color(t.accent)
+          .child(div().size_full().border(1).border_color("#ffffff")));
+      });
+  }
+  /** The mouse may leave the picture while it is dragged: then the part goes up to the edge. */
+  drawPart(e: MouseMoveEvent, cx: Context) {
+    const { marking, grab, framed } = this;
+    if (!marking || !grab || !framed || e.pressed_button !== "left") return;
+    const x = e.position.x - grab.x, y = e.position.y - grab.y;
+    if (!grab.moved && Math.hypot(x, y) < 4) return;
+    grab.moved = true;
+    marking.part = [grab.at, { x: grab.at.x + x * grab.k, y: grab.at.y + y * grab.k }].map(p => pointIn(framed.size, framed.box, this.look, p)) as Part;
+    cx.notify();
   }
 
   /** The ticked pictures, next to each other or in rows, however they get largest. */
@@ -889,17 +928,19 @@ export default class Showcase extends View {
   /** What is below a picture: its pages or versions, comparing, and how large it is. */
   controls(shown: Shown | null, item: Item, box: Box, t: Colors) {
     const { size, box: frame } = this.framed!, { scale } = laid(size, frame, this.look), { before, at = 0 } = shown ?? {}, version = versionShown(shown);
+    const tight = box.width < 340, pad = tight ? 4 : 8; // all of it just fits at 240
     const turn = (id: string, text: string, by: (by: number, cx: Context) => void) => [
-      this.button(`${id}-prev`, "‹", t, cx => by(-1, cx)), div().min_w(0).truncate().text_size(12).text_color(t.muted).child(text), this.button(`${id}-next`, "›", t, cx => by(1, cx))];
+      this.button(`${id}-prev`, "‹", t, cx => by(-1, cx), false, pad), div().min_w(0).truncate().text_size(12).text_color(t.muted).child(text), this.button(`${id}-next`, "›", t, cx => by(1, cx), false, pad)];
     const age = version && box.width >= 440 ? ` · ${ago(version.mtime)}` : "";
-    return h_flex().h(PAGER).pt(8).w(box.width).flex_none().items_center().gap(4)
+    return h_flex().h(PAGER).pt(8).w(box.width).flex_none().items_center().gap(tight ? 1 : 4)
       .when((shown?.pages ?? 0) > 1, el => el.children(turn("page", `${shown!.page} / ${shown!.pages}`, (by, cx) => this.turnPage(by, cx))))
-      .when(Boolean(before?.length) && !this.picks, el => el.children(turn("version", `${box.width >= 340 ? `${words.version} ` : ""}${at + 1} / ${before!.length + 1}${age}`, (by, cx) => this.turnVersion(by, cx))))
-      .when(this.canCompare(item), el => el.child(this.button("compare", words.compare, t, cx => this.compare(cx), this.picks !== null)))
-      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(!this.picks ? "" : !this.comparing() ? words.tick : this.picks.length < MOST_PICKS ? "" : words.most(MOST_PICKS)))
-      .child(this.button("zoom-out", "−", t, () => this.zoom(-1)))
+      .when(Boolean(before?.length) && !this.picks, el => el.children(turn("version", `${tight ? "" : `${words.version} `}${at + 1} / ${before!.length + 1}${age}`, (by, cx) => this.turnVersion(by, cx))))
+      .when(this.canCompare(item), el => el.child(this.button("compare", words.compare, t, cx => this.compare(cx), this.picks !== null, pad)))
+      .when(this.canMark(item), el => el.child(this.button("mark", words.mark, t, cx => this.markPart(cx), this.marking !== null, pad)))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(!this.picks ? !tight && this.marking && !this.marking.part ? words.drag : "" : !this.comparing() ? words.tick : this.picks.length < MOST_PICKS ? "" : words.most(MOST_PICKS)))
+      .child(this.button("zoom-out", "−", t, () => this.zoom(-1), false, pad))
       .child(this.button("zoom", `${Math.round(scale * 100)}%`, t, () => this.zoom("toggle"), this.look.scale !== null, 4))
-      .child(this.button("zoom-in", "+", t, () => this.zoom(1)));
+      .child(this.button("zoom-in", "+", t, () => this.zoom(1), false, pad));
   }
 
   /** Of one file, or of those that are ticked. */
@@ -1013,7 +1054,7 @@ export default class Showcase extends View {
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().child(baseName(item.path)))
         .child(div().truncate().text_size(11).text_color(t.dim).child(facts.filter(Boolean).join(" · "))))
-      .when(Boolean(this.partner()), el => el.child(this.button("hand", words.hand, t, cx => this.handOver(item, cx))))
+      .when(Boolean(this.partner()), el => el.child(this.mainButton("hand", this.marking?.part ? words.handPart : words.hand, t, cx => this.handOver(item, cx))))
       .when(!tight && !carded, el => el.children(this.pathButtons(item, t)))
       .when(opens(item.path), el => el.child(this.button("app", words.open, t, cx => this.external("open", item.path, cx))));
   }
@@ -1082,6 +1123,7 @@ export default class Showcase extends View {
         this.pressed = null;
         if (!this.inText) this.handle.focus();
       })
+      .on_mouse_move((e, cx) => this.drawPart(e, cx))
       .on_drop((e, cx) => cx.spawn(async cx => { for (const path of e.paths) await this.open(path, cx); }))
       .on_size_change((s, cx) => {
         const zoom = Number(settings()?.zoom) || 1;

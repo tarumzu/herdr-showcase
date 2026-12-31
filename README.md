@@ -243,6 +243,8 @@ You can drop a file on Showcase to see it, and drag one from the list into a ter
 - **To agent** types the file's path into your agent's input, so that you can go on with what should change.
   It isn't sent until you press `Enter`. The path passes through the clipboard: a text you had copied is put back,
   a picture isn't.
+- **Mark** tells your agent which part of a picture you mean: press it and drag over that part. The button is now called
+  **Part to agent**, and adds the position to the path: `(the part at x 880-1280, y 140-790 of 1600x1000)`.
 - **Zoom** with a pinch, with `Ctrl` or `Cmd` and the mouse wheel, or with **−** and **+**. Drag the picture to move it.
   A click switches between fitted and actual size.
 - **Compare** adds a box to each picture in the list. The ones you tick, up to four, are shown side by side and zoom
@@ -265,11 +267,11 @@ through its versions.
 | Key | | Where |
 |---|---|---|
 | `↑` `↓` or `k` `j` | Previous or next file | Both |
-| `a` | Type the file's path into the agent's input | Both |
+| `a` | Type the file's path into the agent's input, and in the app the marked part | Both |
 | `Space` | Play or pause a sound, or open a video. In the app also: a picture fitted or in actual size | Both |
 | `←` `→` | Back or forward 5 seconds in a sound, one page in a PDF, or one version of a picture | Both |
 | `-` `+` | Quieter or louder. In the app also: zoom a picture | Both |
-| `m` | Mute | Both |
+| `m` | Mute. In the app also: mark a part of a picture, to drag over it | Both |
 | `0` | Fit the picture again | App |
 | `s` `x` | Compare, and tick the chosen picture or version | App |
 | `PgUp` `PgDn` | Scroll a text | TUI |

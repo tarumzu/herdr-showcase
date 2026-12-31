@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { stripVTControlCharacters as plain } from "node:util";
-import type { Item, Kind, Shown } from "../herdr-app/src/common.ts";
-import { FITTED, captions, WORDS, findVersions, laid, moved, nextScale, partner, showVersion, tiled, typed, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, zoomed } from "../herdr-app/src/common.ts";
+import type { Item, Kind, Look, Shown } from "../herdr-app/src/common.ts";
+import { FITTED, captions, WORDS, edges, findVersions, laid, moved, nextScale, partner, pointIn, showVersion, tiled, typed, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, zoomed } from "../herdr-app/src/common.ts";
 import type { View } from "../herdr-tui/draw.ts";
 import { blocks, clean, cut, frame, kitty, read as parse, slider, waveform, width, wrap } from "../herdr-tui/draw.ts";
 import { REPO, WINDOWS, folder, read, sh, write } from "./helpers.ts";
@@ -195,6 +195,17 @@ test("a picture is zoomed around a point, and moved up to its edges", () => {
   assert.equal(zoomed(own, box, look, 99).scale, 8);
   assert.equal(zoomed({ width: 100000, height: 10 }, box, FITTED, 0).scale, 0.004); // never smaller than it fits
   assert.deepEqual([nextScale(0.4, 1), nextScale(0.4, -1), nextScale(1, 1), nextScale(1, -1), nextScale(8, 1), nextScale(0.004, -1)], [0.5, 0.25, 1.5, 0.75, 8, 0.004]); // smaller never makes it larger
+});
+
+test("a part of a picture is found in its pixels, however it is seen", () => {
+  const own = { width: 1000, height: 500 }, box = { width: 400, height: 400 }, size = [1000, 500];
+  const at = (look: Look, x: number, y: number) => pointIn(own, box, look, { x, y });
+  assert.deepEqual(edges([at(FITTED, 40, 120), at(FITTED, 200, 200)], size), [100, 50, 500, 250]);
+  assert.deepEqual(edges([at(FITTED, 200, 200), at(FITTED, 40, 120)], size), [100, 50, 500, 250]);
+  assert.deepEqual(edges([at(FITTED, -50, 0), at(FITTED, 999, 999)], size), [0, 0, 1000, 500]); // no further than the picture
+  assert.deepEqual(edges([at({ scale: 2, x: 0.5, y: 0.5 }, 0, 0), at({ scale: 2, x: 0.5, y: 0.5 }, 400, 400)], size), [400, 150, 600, 350]);
+  assert.deepEqual(edges([{ x: 1, y: 1 }, { x: 1, y: 1 }], size), [999, 499, 1000, 500]); // at least one pixel
+  assert.deepEqual(edges([{ x: 0.1234, y: 0 }, { x: 0.1301, y: 0.0001 }], size), [123, 0, 131, 1]);
 });
 
 test("earlier versions are found, turned to, and left out once they are gone", async () => {

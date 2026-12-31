@@ -2,7 +2,7 @@
 id = "tarumzu.showcase"
 name = "Showcase"
 # A new version becomes a release: see .github/workflows/release.yml.
-version = "0.10.1"
+version = "0.11.0"
 min_herdr_version = "0.9.5"
 description = "See and hear what your agents make: pictures, sounds, videos and documents, beside the terminal."
 platforms = ["macos", "linux", "windows"]

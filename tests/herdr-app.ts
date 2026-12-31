@@ -260,6 +260,19 @@ export class App {
     }
     await this.drawn();
   }
+  /** Presses the mouse at one point of an element, moves on to others and lets go there. It may leave the element. */
+  async drag(id: string, from: [number, number], ...to: [number, number][]) {
+    const el = this.find(id), width = Number(el.calls.w![0]), height = Number(el.calls.h![0]);
+    const at = ([x, y]: [number, number]) => ({ position: { x: x + 12, y: y + 52 }, local_position: { x, y }, bounds: { width }, pressed_button: "left" });
+    el.on.on_mouse_down?.(at(from), this.cx);
+    for (const point of to) {
+      const [x, y] = point, inside = x >= 0 && y >= 0 && x <= width && y <= height;
+      for (const now of [inside ? this.find(id) : null, this.screen]) now?.on.on_mouse_move?.(at(point), this.cx);
+      await this.drawn();
+      if (inside && point === to.at(-1)) this.find(id).on.on_click?.(at(point), this.cx);
+    }
+    await this.drawn();
+  }
   async key(...keys: string[]) {
     for (const keystroke of keys) this.view.key({ keystroke, modifiers: {} }, this.cx);
     await this.drawn();
