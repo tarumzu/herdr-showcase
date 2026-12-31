@@ -22,6 +22,13 @@ Linux and Windows.
 |---|---|---|
 | ![The sound player, with a waveform, a seek bar, a pause button and the volume](screenshots/sound.png) | ![A still from a video with a play button on it](screenshots/video.png) | ![The second of three pages of a PDF](screenshots/pdf.png) |
 
+### Point at what should change
+
+![A boat in a picture is marked with the mouse, its position appears in the agent's input, "make these sails red" is typed after it, and the picture comes back with red sails](screenshots/mark.webp)
+
+Press **Mark**, drag over a part of the picture, and press **Part to agent**. Your agent's input gets the file's path
+and the position, and you say what should change. *A small script stands in for the agent here, too.*
+
 ## Set up
 
 Open the part for your system. **Everything after these three is the same on all of them.**
@@ -243,8 +250,8 @@ You can drop a file on Showcase to see it, and drag one from the list into a ter
 - **To agent** types the file's path into your agent's input, so that you can go on with what should change.
   It isn't sent until you press `Enter`. The path passes through the clipboard: a text you had copied is put back,
   a picture isn't.
-- **Mark** tells your agent which part of a picture you mean: press it and drag over that part. The button is now called
-  **Part to agent**, and adds the position to the path: `(the part at x 880-1280, y 140-790 of 1600x1000)`.
+- **Mark** adds which part of a picture you mean, as [shown above](#point-at-what-should-change). It isn't there for
+  SVG files and earlier versions.
 - **Zoom** with a pinch, with `Ctrl` or `Cmd` and the mouse wheel, or with **−** and **+**. Drag the picture to move it.
   A click switches between fitted and actual size.
 - **Compare** adds a box to each picture in the list. The ones you tick, up to four, are shown side by side and zoom
