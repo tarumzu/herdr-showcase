@@ -116,6 +116,7 @@ interface Context {
   write_to_clipboard(text: string): void;
   timer: { every(ms: number, handler: (cx: Context) => void): void };
 }
+const made = WINDOWS ? madeForWindows() : null;
 const HEARD = new Set(["play", "stop", "hush", "open", "reveal"]);
 
 registerHooks({
@@ -168,7 +169,7 @@ export class App {
   constructor() {
     mkdirSync(join(this.home, "mods"), { recursive: true });
     symlinkSync(MOD, join(this.home, "mods/showcase"), "junction");
-    if (WINDOWS) cpSync(madeForWindows(), join(this.home, "data/showcase/bin"), { recursive: true });
+    if (made) cpSync(made, join(this.home, "data/showcase/bin"), { recursive: true });
     write(join(this.project, ".git/HEAD"), "ref: refs/heads/main\n");
   }
 

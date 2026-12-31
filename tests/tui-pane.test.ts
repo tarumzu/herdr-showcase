@@ -8,10 +8,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { stripVTControlCharacters as plain } from "node:util";
 import { REPO, WINDOWS, env, folder, madeForWindows, pdf, png, read, until, wav, write } from "./helpers.ts";
 
-const SCRIPT = join(REPO, "herdr-tui/showcase.ts");
+const SCRIPT = join(REPO, "herdr-tui/showcase.ts"), made = WINDOWS ? madeForWindows() : null;
 
 function start(project: string, state: string, more?: Record<string, string>) {
-  if (WINDOWS) cpSync(madeForWindows(), join(state, "bin"), { recursive: true });
+  if (made) cpSync(made, join(state, "bin"), { recursive: true });
   const child = spawn(process.execPath, [SCRIPT, "view", project], { env: env({ HERDR_PLUGIN_STATE_DIR: state, SDL_AUDIODRIVER: "dummy", ...more }) });
   let out = "", from = 0;
   child.stdout.setEncoding("utf8").on("data", (d: string) => { out += d; });

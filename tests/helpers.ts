@@ -19,11 +19,10 @@ export function folder() {
   return dir;
 }
 
-let bin: string | undefined;
-/** Windows makes its program when it is first needed. Once is enough for the tests of a file. */
+/** The program that Windows makes when it is first needed. Once is enough for the tests of a file: ask for it outside
+ *  of them, as a folder goes with the test that it was made in. */
 export function madeForWindows() {
-  if (bin) return bin;
-  bin = join(folder(), "bin");
+  const bin = join(folder(), "bin");
   execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(MOD, "platform/windows/build.ps1"), bin]);
   return bin;
 }
