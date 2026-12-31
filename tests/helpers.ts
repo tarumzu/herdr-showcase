@@ -1,5 +1,5 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after } from "node:test";
@@ -62,6 +62,9 @@ export async function until<T>(check: () => T, ms = 10000): Promise<T> {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) { const v = check(); if (v) return v; }
   return check();
 }
+
+/** Writes a file as if at that second. */
+export function writeAt(path: string, content: string | Buffer, second: number) { utimesSync(write(path, content), second, second); return statSync(path); }
 
 /** The width and height that a PNG says it has. */
 export const size = (file: string) => { const b = readFileSync(file); return [b.readUInt32BE(16), b.readUInt32BE(20)]; };

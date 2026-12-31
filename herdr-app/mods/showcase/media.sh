@@ -54,8 +54,11 @@ real_document() {
   rtf) [ "$start" = 7b5c7274 ] ;;
   esac
 }
-# A copy that can be replaced, also if the file itself is read-only.
-keep() { if clone "$1" "$2.$$" && chmod u+w "$2.$$" && touch "$2.$$"; then mv -f "$2.$$" "$2"; else rm -f "$2.$$"; return 1; fi; }
+# When a file was changed and how long it is, as its key ends: 1700000000-1234.
+stamp() { printf '%s\0' "$1" | facts | awk -F'\t' '{ print $1 "-" $2 }'; }
+# A copy that can be replaced, also if the file itself is read-only. There is none if the file is written meanwhile: it
+# has to be <stamp> still, or a mix of the old and the new would stay as a version.
+keep() { if clone "$1" "$2.$$" && [ "$(stamp "$1")" = "$3" ] && chmod u+w "$2.$$" && touch "$2.$$"; then mv -f "$2.$$" "$2"; else rm -f "$2.$$"; return 1; fi; }
 # The copies of one picture, whatever their times are: <cache> <key> <type>.
 # shellcheck disable=SC2010
 copies() { LC_ALL=C ls "$1" | LC_ALL=C grep -E "^${2%%-*}-[0-9]+-[0-9]+\\.$3\$" | sort -t- -k2,2n; }
@@ -162,14 +165,17 @@ full)
   case "$ext" in png | jpg | jpeg | gif | webp | bmp | svg) native=1 ;; *) native=0 ;; esac
   # A copy that was made for this name stays as it is: the file may have changed since, and gets another name then.
   # Only if it was written twice in one second, and as long, the name is the same.
-  src=$2 copy=$3.$ext
-  if [ "$native" = 1 ] && [ -s "$copy" ]; then
-    case "$3" in *-"$(printf '%s\0' "$2" | facts | awk -F'\t' '{ print $1 "-" $2 }')") cmp -s "$2" "$copy" || keep "$2" "$copy" ;; esac
-    src=$copy
-    touch "$copy"
+  to=$3 src=$2 now=$(stamp "$2")
+  if [ "$native" = 1 ] && [ -s "$to.$ext" ]; then
+    src=$to.$ext
+    case "$to" in *-"$now") cmp -s "$2" "$src" || keep "$2" "$src" "$now" ;; esac
+    touch "$src"
+  else # it may have changed since it was listed
+    case "${to##*/}" in *[!0-9a-z-]*) ;; *-[0-9]*-[0-9]*) to=${to%-*-*}-$now ;; esac
   fi
+  copy=$to.$ext
   if [ "$ext" = svg ]; then
-    if [ "$src" = "$2" ]; then keep "$2" "$copy" || exit 1; fi
+    if [ "$src" = "$2" ]; then keep "$2" "$copy" "$now" || exit 1; fi
     echo "$(basename "$copy") 0 0"
     exit
   fi
@@ -182,10 +188,10 @@ EOF
   if [ "$w" -gt "$MAX_EDGE" ] || [ "$h" -gt "$MAX_EDGE" ]; then big=1; fi
   if [ "$native" = 1 ] && [ "$big" = 0 ] && [ "${turned:-0}" = 0 ]; then
     out=$copy
-    if [ "$src" = "$2" ]; then keep "$2" "$out" || exit 1; fi
+    if [ "$src" = "$2" ]; then keep "$2" "$out" "$now" || exit 1; fi
   else
-    out=$3.png
-    if [ "$ext" = png ]; then out=$3.s.png; fi # beside a copy as it is
+    out=$to.png
+    if [ "$ext" = png ]; then out=$to.s.png; fi # beside a copy as it is
     if [ "$big" = 1 ]; then edge=$MAX_EDGE; else edge=; fi
     part "$out"
     picture "$src" "$part" $edge || rm -f "$part"
@@ -200,7 +206,7 @@ stash)
   while [ $# -gt 1 ]; do
     type=$(lower_ext "$1")
     copy=$to/$2.$type
-    if [ ! -s "$copy" ] && [ -r "$1" ] && on_disk "$1" && [ "$(wc -c <"$1")" -le "$MAX_STASH" ] && keep "$1" "$copy"; then
+    if [ ! -s "$copy" ] && [ -r "$1" ] && on_disk "$1" && [ "$(wc -c <"$1")" -le "$MAX_STASH" ] && keep "$1" "$copy" "${2#*-}"; then
       thin "$to" "$2" "$type"
     fi
     shift 2

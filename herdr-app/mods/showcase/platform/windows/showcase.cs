@@ -127,8 +127,8 @@ static class Showcase {
 
   /// <summary>Others can write to it, and even delete it, while it is read.</summary>
   static FileStream Reading(string path) { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
+  static long Length(string path) { using (var file = Reading(path)) return file.Length; } // not that of a link
   static byte[] Content(string path) { using (var from = Reading(path)) using (var all = new MemoryStream()) { from.CopyTo(all); return all.ToArray(); } }
-  static void Copy(string from, string to) { using (var a = Reading(from)) using (var b = File.Create(to)) a.CopyTo(b); }
 
   static void Print(string line) { if (line != null) Console.WriteLine(line); }
   static string Slashes(string path) { return path.Replace('\\', '/'); }
@@ -328,7 +328,7 @@ static class Showcase {
   /// <summary>For pictures and PDFs, which may be made again right now. A StorageFile keeps others from writing to it meanwhile.</summary>
   static IRandomAccessStream Opened(string path) {
     if (!File.Exists(path)) throw new Failure("no such file: " + path);
-    if (new FileInfo(path).Length > 200000000) return Get(Stored(path).OpenReadAsync()); // too much to hold
+    if (Length(path) > 200000000) return Get(Stored(path).OpenReadAsync()); // too much to hold
     var stream = new InMemoryRandomAccessStream();
     using (var writer = new DataWriter(stream.GetOutputStreamAt(0))) {
       writer.WriteBytes(Content(path));
@@ -425,19 +425,31 @@ static class Showcase {
     Place(to, part => Picture(from, d => Png(d, part, edge)));
   }
 
+  /// <summary>When a file was changed and how long it is, as its key ends: 1700000000-1234.</summary>
+  static string Stamp(string file) { return string.Join("-", (Fact(file) ?? "\t").Split('\t').Take(2)); }
+  /// <summary>There is none if the file is written meanwhile: it has to be this stamp still, or a mix of the old and the new would stay as a version.</summary>
+  static void Keep(string from, string to, string stamp) {
+    Place(to, part => {
+      using (var a = Reading(from)) using (var b = File.Create(part)) a.CopyTo(b);
+      if (Stamp(from) != stamp) throw new Failure("changed while it was read");
+    });
+  }
+
   static void Full(string from, string to) {
     var type = Type(from);
     bool native = new[] { "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg" }.Contains(type);
     // A copy that was made for this name stays as it is: the file may have changed since, and gets another name then.
-    string copy = to + "." + type;
+    string copy = to + "." + type, now = Stamp(from);
     // Only if it was written twice in one second, and as long, the name is the same.
     bool made = native && Ready(copy);
     if (made) {
-      var fact = (Fact(from) ?? "\t").Split('\t');
-      if (to.EndsWith("-" + fact[0] + "-" + fact[1]) && !Same(Native(from), Native(copy))) made = false; else from = copy;
+      if (to.EndsWith("-" + now) && !Same(Native(from), Native(copy))) made = false; else from = copy;
+    } else { // it may have changed since it was listed
+      to = Regex.Replace(to, "(?<=[/\\\\][0-9a-z]+-)[0-9]+-[0-9]+$", now);
+      copy = to + "." + type;
     }
     if (type == "svg") {
-      if (!made) Place(copy, part => Copy(from, part));
+      if (!made) Keep(from, copy, now);
       Console.WriteLine(Path.GetFileName(to) + ".svg 0 0");
       return;
     }
@@ -446,7 +458,7 @@ static class Showcase {
       bool turned = false;
       if (type == "jpg" || type == "jpeg") turned = Turned(d);
       if (native && !turned && Math.Max(size.W, size.H) <= MaxEdge) {
-        if (!made) Place(copy, part => Copy(from, part));
+        if (!made) Keep(from, copy, now);
         Console.WriteLine(Path.GetFileName(copy) + " " + size);
       } else {
         string drawn = to + (type == "png" ? ".s.png" : ".png"); // beside a copy as it is
@@ -458,9 +470,10 @@ static class Showcase {
   }
   /// <summary>A copy to compare with, once the file has changed.</summary>
   static void Stash(string from, string to) {
-    if (File.Exists(to) || new FileInfo(from).Length > 10000000) return;
+    if (File.Exists(to)) return;
     OnDisk(from);
-    Place(to, part => Copy(from, part));
+    if (Length(from) > 10000000) return;
+    Keep(from, to, Path.GetFileNameWithoutExtension(to).Split(new[] { '-' }, 2)[1]);
     var cache = Path.GetDirectoryName(Native(to));
     var all = Copies(cache, Path.GetFileName(to), Type(to));
     // First those go that aren't versions of their own.
@@ -474,7 +487,7 @@ static class Showcase {
     return Time(next.Name) - Time(copy.Name) >= 2 && !Same(copy.FullName, next.FullName);
   }
   static bool Same(string a, string b) {
-    return new FileInfo(a).Length == new FileInfo(b).Length && Content(a).SequenceEqual(Content(b));
+    return Length(a) == Length(b) && Content(a).SequenceEqual(Content(b));
   }
   /// <summary>The copies of one picture, oldest first. A key is name-time-size.</summary>
   static FileInfo[] Copies(string cache, string key, string type) {
