@@ -343,11 +343,12 @@ test("show opens a pane beside the terminal, once", () => {
 
 test("on-read shows the pictures that agents look at", async () => {
   const s = herdr(), path = join(s.dir, "a b.png"), read1 = (input: unknown, env?: Env, ...args: string[]) => { const r = media(["on-read", ...args], { input: typeof input === "string" ? input : JSON.stringify(input), env: { ...s.env, ...env } }); assert.deepEqual([r.code, r.out, r.err], [0, "", ""]); };
-  for (const input of [{ tool_name: "Bash", tool_input: { file_path: path } }, { tool_name: "Read", agent_id: "x", tool_input: { file_path: path } }, { tool_name: "Read", tool_input: { file_path: join(s.dir, "c.mp3") } }, "nonsense", ""]) read1(input);
+  const antigravity = { conversationId: "c1", rootConversationId: "c1", cwd: s.dir, toolCall: { id: "1", name: "read_file", args: { Path: path } } };
+  for (const input of [{ tool_name: "Bash", tool_input: { file_path: path } }, { tool_name: "Read", agent_id: "x", tool_input: { file_path: path } }, { tool_name: "Read", tool_input: { file_path: join(s.dir, "c.mp3") } }, { ...antigravity, conversationId: "c2" }, { toolCall: "read_file" }, "nonsense", ""]) read1(input);
   read1({ tool_name: "Read", tool_input: { file_path: path } }, { HC_TERMINAL_ID: "" });
   await sleep(1500);
   assert.deepEqual(s.asked("ls"), []);
-  for (const input of [{ tool_name: "Read", tool_input: { file_path: path } }, { toolName: "view", toolArgs: JSON.stringify({ path: "a b.png" }), cwd: s.dir }]) {
+  for (const input of [{ tool_name: "Read", tool_input: { file_path: path } }, { toolName: "view", toolArgs: JSON.stringify({ path: "a b.png" }), cwd: s.dir }, antigravity]) {
     write(join(s.state, "log"), "");
     read1(input);
     assert.ok(await until(() => s.asked("ls").length && s.given("tab_1") === slashes(path) + "\n"));

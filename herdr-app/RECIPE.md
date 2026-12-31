@@ -141,8 +141,9 @@ Change the TypeScript, not them.
   an agent opens to `show.sh`, and everything else to the real one. `bin/linux/xdg-open` does this for
   `xdg-open`, by running it.
 - `on-read.sh`: a hook for after a tool has run, which passes the pictures that agents look at to
-  `show.sh`. It takes the JSON of Claude Code (`Read`), Codex (`view_image`), Gemini CLI
-  (`read_file`), Cursor (`Read`) and Copilot CLI (`view`), and returns at once without printing.
+  `show.sh`. It takes the JSON of Claude Code (`Read`), Codex (`view_image`), Antigravity CLI and
+  Gemini CLI (`read_file`), Cursor (`Read`) and Copilot CLI (`view`), and returns at once without
+  printing. Antigravity CLI has its own shape: `toolCall.name` and `toolCall.args.Path`.
 - `opencode.js`: the same for OpenCode, as a plugin that calls `on-read.sh`.
 - Art: nine small SVG icons, for the five kinds of file plus play, pause, volume and muted.
 

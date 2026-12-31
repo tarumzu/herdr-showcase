@@ -933,12 +933,17 @@ static class Showcase {
       if (file == "") {
         var json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
         var call = json.DeserializeObject(new StreamReader(Console.OpenStandardInput(), Utf8).ReadToEnd()) as IDictionary<string, object>;
-        var tool = Field(call, "tool_name") + Field(call, "toolName");
-        if (call == null || Field(call, "agent_id") != "" || !new[] { "Read", "view_image", "read_file", "view" }.Contains(tool)) return;
-        object input;
-        if (!call.TryGetValue("tool_input", out input)) call.TryGetValue("toolArgs", out input);
+        if (call == null || Field(call, "agent_id") != "") return;
+        string root = Field(call, "rootConversationId");
+        if (root != "" && root != Field(call, "conversationId")) return;
+        object made, input;
+        call.TryGetValue("toolCall", out made);
+        var tool = Field(call, "tool_name") + Field(call, "toolName") + Field(made, "name");
+        if (!new[] { "Read", "view_image", "read_file", "view" }.Contains(tool)) return;
+        if (!call.TryGetValue("tool_input", out input) && !call.TryGetValue("toolArgs", out input) && made is IDictionary<string, object>)
+          ((IDictionary<string, object>)made).TryGetValue("args", out input);
         if (input is string) input = json.DeserializeObject((string)input);
-        file = new[] { "file_path", "filePath", "path" }.Select(n => Field(input, n)).FirstOrDefault(f => f != "") ?? "";
+        file = new[] { "file_path", "filePath", "path", "Path" }.Select(n => Field(input, n)).FirstOrDefault(f => f != "") ?? "";
         if (file == "") return;
         file = Path.Combine(Field(call, "cwd"), file);
       }
