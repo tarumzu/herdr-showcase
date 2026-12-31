@@ -7,7 +7,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, Slider, SliderIndicator, SliderState, SliderThumb, SliderTrack, TextView } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, nextCommand, notify, panes, props, run, settings, spaces, theme, watchFolder, window } from "herdr";
-import { FITTED, HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, captions, clamp, clock, copied, drawnAs, errorText, findVersions, isKept, kindOf, laid, missingFrom, moved, nextScale, opens, partner, showVersion, since, slashes, stamp, tiled, typed, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia, zoomed } from "./common.js";
+import { FITTED, HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, captions, clamp, clock, copied, drawnAs, edges, errorText, findVersions, isKept, kindOf, laid, missingFrom, moved, named, nextScale, opens, partner, pointIn, showVersion, since, slashes, stamp, tiled, typed, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia, within, zoomed } from "./common.js";
 
 const CACHE = "data/showcase/cache";
 const OPEN = "data/showcase/open"; // see inboxLoop
@@ -31,6 +31,7 @@ const fenced = (text) => {
 /** The copy of an earlier version, as a file. */
 const copyOf = (version) => ({ path: `${own()}/${CACHE}/${version.file}`, mtime: version.mtime, size: version.size, kind: "image" });
 
+const isAgent = (p) => p.status !== null || Boolean(p.program.agent);
 /** SVG doesn't say how large it is: then it fills the box. */
 const sizeOf = (seen, box) => seen.w && seen.h ? { width: seen.w, height: seen.h } : box;
 
@@ -97,6 +98,8 @@ export default class Showcase extends View {
     this.shown = null;    // what the preview holds: { key, status, ... }
     this.look = FITTED;   // how large a picture is, and which part of it is seen
     this.grab = null;     // where the mouse has it
+    this.marking = null;  // while a part of the picture is marked: which one, as soon as there is one
+    this.gifts = [];      // files on their way into a terminal
     this.picks = null;    // the pictures that are ticked in the list, to compare them
     this.older = {};      // while comparing: path -> its earlier versions, oldest first
     this.lookups = 0;     // how often they were looked up
@@ -112,7 +115,7 @@ export default class Showcase extends View {
     this.volumeBar.on("change", (to, cx) => { this.before ??= volume.level; this.setVolume(volumeAt(Number(to), this.before), cx); cx.notify(); });
     this.volumeBar.on("release", (_to, cx) => { this.before = null; this.letGo(cx); });
     this.before = null;   // the volume before it was dragged
-    this.late = false;    // a new file waits until the bar is let go
+    this.late = false;    // a new file waits until the bar is let go, or nothing is marked any more
     this.closed = `${own()}/${CACHE}/${hash(`${Date.now()} ${Math.random()}`)}.closed`; // see close()
     this.status = "loading";
     this.worded = checking(); // nothing is drawn before the language is known
@@ -183,7 +186,7 @@ export default class Showcase extends View {
   leave(status, cx, root = null) {
     this.root = root;
     this.items = [];
-    this.setPicks(null);
+    this.endAll();
     this.status = status;
     this.watch?.cancel();
     this.held = this.before = null; // a bar that is no longer drawn isn't let go
@@ -240,7 +243,8 @@ export default class Showcase extends View {
     this.refreshPicks(cx);
     const now = this.current(), top = this.latest();
     if (!now && !top) this.stop(cx); // its file is gone, and there is nothing else
-    this.late = !this.sound.playing && (this.held !== null || this.before !== null); // the bars stay under the pointer
+    if (!now || this.shown?.key !== keyOf(now)) this.marking = null; // what was there may be elsewhere now
+    this.late = !this.sound.playing && (this.held !== null || this.before !== null || this.marking !== null); // what the pointer is on stays there
     if (top && (!now || (!this.sound.playing && !this.late && (!this.passes(now) || (this.follow && now.path !== top.path))))) this.select(top, cx, false);
     else if (now && this.shown?.key !== keyOf(now)) { // rewritten on disk
       const old = this.picks && (this.wanted ?? versionShown(this.shown)?.file); // stays chosen in the list
@@ -460,7 +464,7 @@ export default class Showcase extends View {
     if (this.shown?.key === key) return;
     this.stop(cx);
     this.sound.from = 0;
-    this.held = this.before = null;
+    this.held = this.before = this.marking = null;
     const shown = this.shown = { key, status: "loading" };
     cx.spawn(async cx => {
       try {
@@ -478,6 +482,10 @@ export default class Showcase extends View {
     const shown = this.shown;
     if (!shown?.before) return;
     this.wanted = null;
+    n = clamp(n, 0, shown.before.length);
+    if (n === shown.at) return;
+    if (this.marking) this.markPart(cx); // ends it
+    if (this.shown !== shown) return; // a file had waited for that
     const path = this.selected, all = shown.before.length;
     cx.spawn(async cx => {
       await showVersion(shown, n, (file, name) => this.copyToShow(`${own()}/${CACHE}/${file}`, name));
@@ -508,12 +516,15 @@ export default class Showcase extends View {
     if (!picks) this.older = {};
     if (was !== this.comparing()) this.look = FITTED; // its scale was that of other pictures
   }
+  /** Neither compares nor marks any more. */
+  endAll() { this.setPicks(null); this.marking = null; }
   canCompare(item) { return this.picks !== null || versionShown(this.shown) !== null || (item.kind === "image" && this.all().filter(i => i.kind === "image").length > 1); }
   /** Starts with what is shown. If that is an earlier version, the file as it is now goes next to it. */
   compare(cx) {
     const item = this.current(), version = versionShown(this.shown);
     if (this.picks || !item || !this.canCompare(item)) { this.setPicks(null); this.reveal(); return; }
     this.follow = false;
+    this.endAll();
     this.setPicks([]);
     if (version) this.pick(item, cx, version);
     this.pick(item, cx);
@@ -653,7 +664,7 @@ export default class Showcase extends View {
     this.sound.from = to;
   }
 
-  /** After a bar was let go: shows what came up meanwhile. */
+  /** After a bar was let go, or a part was marked: shows what came up meanwhile. */
   letGo(cx) {
     if (this.late) this.settle(cx);
     cx.notify();
@@ -704,6 +715,7 @@ export default class Showcase extends View {
     else if (item && plain && e.keystroke === "x" && this.picks) this.mark(item, cx, this.rows().find(r => this.chosen(r))?.version);
     else if (old && e.keystroke === "left") this.turnVersion(-1, cx);
     else if (old && e.keystroke === "right") this.turnVersion(1, cx);
+    else if (item && plain && e.keystroke === "m" && this.canMark(item)) this.markPart(cx);
     else if (item && plain && e.keystroke === "a") this.handOver(item, cx);
     else if (pages && !comparing && e.keystroke === "left") this.turnPage(-1, cx);
     else if (pages && !comparing && e.keystroke === "right") this.turnPage(1, cx);
@@ -722,27 +734,60 @@ export default class Showcase extends View {
   /** The terminal of this tab that gets a file. */
   partner() {
     const tab = focused()?.tab, here = panes().filter(p => p.tab === tab && p.terminal);
-    return partner(here, here.find(p => p.pane === this.source), p => p.status !== null || p.program.agent);
+    return partner(here, here.find(p => p.pane === this.source), isAgent);
   }
 
-  /** Types the file's path there, as if it was dropped, and leaves the rest to the person: nothing is sent. */
+  // Of the file as it is now: an agent can't find an earlier version at its path. And not of an SVG file, whose size isn't known.
+  canMark(item) { return this.marking !== null || item.kind === "image" && Boolean(this.shown?.w) && !this.picks && !versionShown(this.shown) && this.hasPicture(item) && Boolean(this.partner()); }
+  /** The next drag over the picture says which part is meant. A second time nothing is marked again. */
+  markPart(cx) {
+    this.marking = this.marking ? null : { part: null };
+    this.letGo(cx);
+  }
+
+  /** Puts the file there, as if it was dropped, and which part of it is marked. The rest is left to the person: nothing is sent. */
   handOver(item, cx) {
-    const to = this.partner(), text = typed(native(item.path), windows()), overlay = props()?.overlay;
-    if (!to) return;
-    if (!text || to.status === "blocked") { // what is typed now could answer its question
-      notify({ title: "Showcase", body: text ? words.asking : words.cantHand, level: "warning" });
+    const to = this.partner(), path = typed(native(item.path), windows()), overlay = props()?.overlay;
+    const part = this.marking?.part, { own, w = 0, h = 0 } = this.shown ?? {}, size = own ?? [w, h];
+    if (!to || this.gifts.some(gift => gift.path === path)) return; // pressed twice
+    if (!path || to.status === "blocked") { // what is typed now could answer its question
+      notify({ title: "Showcase", body: path ? words.asking : words.cantHand, level: "warning" });
       return;
     }
-    // Only the clipboard's content can be pasted. A text that was in it comes back.
-    const before = cx.read_from_clipboard();
-    cx.write_to_clipboard(text);
-    run("pane.focus", { pane: to.pane });
-    run("terminal.paste");
-    cx.spawn(async cx => {
-      await cx.sleep(400);
-      if (before !== undefined && cx.read_from_clipboard() === text) cx.write_to_clipboard(before);
+    const folder = slashes(to.cwd ?? ""), about = part ? `${words.part(within(folder, item.path), edges(part, size), size)} ` : isAgent(to) ? named(item.path, folder) : null;
+    this.gifts.push({ to, path, about: about && native(about), part: Boolean(part) });
+    if (this.marking) this.markPart(cx);
+    if (this.gifts.length === 1) cx.spawn(async cx => {
+      try { await this.pasteAll(cx); } finally { this.gifts.length = 0; }
       if (overlay) closeOverlay(overlay); // last, as what a dialog was doing ends with it
     }, { owner: null });
+  }
+  /** Only the clipboard's content can be pasted, so one goes after the other. A text that was in it comes back. */
+  async pasteAll(cx) {
+    let before = cx.read_from_clipboard(), last = "";
+    const paste = (text, pane) => {
+      cx.write_to_clipboard(last = text);
+      run("pane.focus", { pane });
+      run("terminal.paste");
+    };
+    for (let gift; (gift = this.gifts[0]); this.gifts.shift()) {
+      const { to, path, about, part } = gift;
+      try {
+        paste(path, to.pane);
+        if (about) { // on its own, or the path wouldn't be taken for the picture
+          await cx.sleep(200);
+          // Much can have happened: a question that this could answer, a picture in the clipboard, or the person went on elsewhere.
+          const now = panes().find(p => p.pane === to.pane), text = cx.read_from_clipboard(), there = focused()?.pane;
+          if (now?.terminal === to.terminal && now.status !== "blocked" && text !== undefined && there) {
+            if (text !== last) before = text;
+            paste(about, to.pane);
+            if (there !== to.pane) run("pane.focus", { pane: there });
+          } else if (part) notify({ title: "Showcase", body: words.cantHand, level: "warning" });
+        }
+      } catch { notify({ title: "Showcase", body: words.cantHand, level: "warning" }); }
+      await cx.sleep(400);
+    }
+    if (before !== undefined && cx.read_from_clipboard() === last) cx.write_to_clipboard(before);
   }
 
   // ---- drawing
@@ -751,6 +796,16 @@ export default class Showcase extends View {
     return div().id(id).h(24).px(pad).flex().flex_none().items_center().rounded(6).text_size(12).cursor_pointer()
       .text_color(on ? t.foreground : t.muted).when(on, el => el.bg(t.selected)).hover(s => s.bg(t.hover))
       .on_click((_e, cx) => { onClick(cx); cx.notify(); }).child(label);
+  }
+
+  /** One that does something with the file. Those that only turn or zoom have no border. */
+  bordered(id, label, t, onClick, on = false, pad = 8) {
+    return this.button(id, label, t, onClick, on, pad).border(1).border_color(t.border);
+  }
+
+  /** The one that is meant to be seen first. */
+  mainButton(id, label, t, onClick) {
+    return this.button(id, label, t, onClick, false, 10).bg(t.solid).text_color(t.solid_foreground).hover(s => s.bg(t.solid).opacity(0.85));
   }
 
   note(title, hint, t) {
@@ -770,7 +825,8 @@ export default class Showcase extends View {
     else this.look = zoomed(size, box, this.look, nextScale(scale, by));
   }
 
-  /** A picture of that size in a box: the wheel or a drag moves it, and a pinch or the wheel with Ctrl or Cmd zooms. */
+  /** A picture of that size in a box: the wheel or a drag moves it, and a pinch or the wheel with Ctrl or Cmd zooms.
+   *  While a part is marked, a drag draws that instead, see drawPart(). */
   picture(id, seen, size, box, t) {
     const at = laid(size, box, this.look);
     const large = () => { const now = laid(size, box, this.look); return now.width > box.width || now.height > box.height; }; // more than one event may come before it is drawn again
@@ -779,14 +835,17 @@ export default class Showcase extends View {
       return { k, x: (e.local_position?.x ?? 0) * k, y: (e.local_position?.y ?? 0) * k };
     };
     const zoomBy = (times, e, cx) => { this.look = zoomed(size, box, this.look, laid(size, box, this.look).scale * times, inside(e)); cx.notify(); };
-    return div().id(`preview-${id}`).relative().flex_none().w(box.width).h(box.height).overflow_hidden().cursor_pointer()
-      .on_mouse_down("left", e => { this.grab = { x: e.position.x, y: e.position.y, at: inside(e), moved: false }; })
+    const part = this.marking?.part && edges(this.marking.part, [at.width, at.height]);
+    return div().id(`preview-${id}`).relative().flex_none().w(box.width).h(box.height).overflow_hidden()
+      .when(!this.marking, el => el.cursor_pointer()).when(this.marking !== null, el => el.cursor_crosshair())
+      .on_mouse_down("left", e => { const { k, x, y } = inside(e); this.grab = { x: e.position.x, y: e.position.y, k, at: { x, y }, from: pointIn(size, box, this.look, { x, y }), moved: false, over: false }; })
       .on_mouse_move((e, cx) => {
         const { grab } = this;
-        if (!grab || e.pressed_button !== "left") return;
+        if (!grab || grab.over || this.marking || e.pressed_button !== "left") return;
         const x = e.position.x - grab.x, y = e.position.y - grab.y, { k } = inside(e);
-        if (!large() || (!grab.moved && Math.hypot(x, y) < 4)) return;
-        Object.assign(grab, { x: e.position.x, y: e.position.y, moved: true });
+        if (!grab.moved && Math.hypot(x, y) < 4) return;
+        Object.assign(grab, { x: e.position.x, y: e.position.y, moved: true }); // also of one that fits, and stays: a drag is no click
+        if (!large()) return; // the look is also that of the pictures beside it
         this.look = moved(size, box, this.look, { x: x * k, y: y * k });
         cx.notify();
       })
@@ -794,6 +853,7 @@ export default class Showcase extends View {
         const { grab } = this;
         this.grab = null;
         if (grab?.moved) return;
+        if (this.marking) { this.marking.part = null; cx.notify(); return; }
         this.look = this.look.scale === null && at.fit < 1 ? zoomed(size, box, this.look, 1, grab?.at) : FITTED;
         cx.notify();
       })
@@ -806,7 +866,22 @@ export default class Showcase extends View {
       })
       .on_pinch((e, cx) => zoomBy(1 + e.delta, e, cx))
       .child(image(seen.file).absolute().left(at.left).top(at.top).w(at.width).h(at.height)
-        .when(Boolean(seen.paper), el => el.bg("#ffffff").border(1).border_color(t.border))); // a page may have no background
+        .when(Boolean(seen.paper), el => el.bg("#ffffff").border(1).border_color(t.border))) // a page may have no background
+      .when(Boolean(part), el => { // two lines: one of them can be seen on any picture
+        const [left, top, right, bottom] = part;
+        return el.child(div().id("part").absolute().left(at.left + left).top(at.top + top).w(right - left).h(bottom - top).border(2).border_color(t.accent)
+          .child(div().size_full().border(1).border_color("#ffffff")));
+      });
+  }
+  /** From where the picture was pressed to the mouse, wherever that is in the window: beside the picture it is at its edge. */
+  drawPart(e, cx) {
+    const { marking, grab, framed } = this;
+    if (!marking || !grab || grab.over || !framed || e.pressed_button !== "left") return;
+    const x = e.position.x - grab.x, y = e.position.y - grab.y;
+    if (!grab.moved && Math.hypot(x, y) < 4) return;
+    grab.moved = true;
+    marking.part = [grab.from, pointIn(framed.size, framed.box, this.look, { x: grab.at.x + x * grab.k, y: grab.at.y + y * grab.k })];
+    cx.notify();
   }
 
   /** The ticked pictures, next to each other or in rows, however they get largest. */
@@ -827,17 +902,19 @@ export default class Showcase extends View {
   /** What is below a picture: its pages or versions, comparing, and how large it is. */
   controls(shown, item, box, t) {
     const { size, box: frame } = this.framed, { scale } = laid(size, frame, this.look), { before, at = 0 } = shown ?? {}, version = versionShown(shown);
+    const tight = box.width < 340, pad = tight ? 4 : 8; // all of it just fits at 240
     const turn = (id, text, by) => [
-      this.button(`${id}-prev`, "‹", t, cx => by(-1, cx)), div().min_w(0).truncate().text_size(12).text_color(t.muted).child(text), this.button(`${id}-next`, "›", t, cx => by(1, cx))];
+      this.button(`${id}-prev`, "‹", t, cx => by(-1, cx), false, pad), div().min_w(0).truncate().text_size(12).text_color(t.muted).child(text), this.button(`${id}-next`, "›", t, cx => by(1, cx), false, pad)];
     const age = version && box.width >= 440 ? ` · ${ago(version.mtime)}` : "";
-    return h_flex().h(PAGER).pt(8).w(box.width).flex_none().items_center().gap(4)
+    return h_flex().h(PAGER).pt(8).w(box.width).flex_none().items_center().gap(tight ? 3 : 4)
       .when((shown?.pages ?? 0) > 1, el => el.children(turn("page", `${shown.page} / ${shown.pages}`, (by, cx) => this.turnPage(by, cx))))
-      .when(Boolean(before?.length) && !this.picks, el => el.children(turn("version", `${box.width >= 340 ? `${words.version} ` : ""}${at + 1} / ${before.length + 1}${age}`, (by, cx) => this.turnVersion(by, cx))))
-      .when(this.canCompare(item), el => el.child(this.button("compare", words.compare, t, cx => this.compare(cx), this.picks !== null)))
-      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(!this.picks ? "" : !this.comparing() ? words.tick : this.picks.length < MOST_PICKS ? "" : words.most(MOST_PICKS)))
-      .child(this.button("zoom-out", "−", t, () => this.zoom(-1)))
+      .when(Boolean(before?.length) && !this.picks, el => el.children(turn("version", `${tight ? "" : `${words.version} `}${at + 1} / ${before.length + 1}${age}`, (by, cx) => this.turnVersion(by, cx))))
+      .when(this.canCompare(item), el => el.child(this.bordered("compare", words.compare, t, cx => this.compare(cx), this.picks !== null, pad)))
+      .when(this.canMark(item), el => el.child(this.bordered("mark", words.mark, t, cx => this.markPart(cx), this.marking !== null, pad)))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(!this.picks ? !tight && this.marking && !this.marking.part ? words.drag : "" : !this.comparing() ? words.tick : this.picks.length < MOST_PICKS ? "" : words.most(MOST_PICKS)))
+      .child(this.button("zoom-out", "−", t, () => this.zoom(-1), false, pad))
       .child(this.button("zoom", `${Math.round(scale * 100)}%`, t, () => this.zoom("toggle"), this.look.scale !== null, 4))
-      .child(this.button("zoom-in", "+", t, () => this.zoom(1)));
+      .child(this.button("zoom-in", "+", t, () => this.zoom(1), false, pad));
   }
 
   /** Of one file, or of those that are ticked. */
@@ -872,14 +949,14 @@ export default class Showcase extends View {
       .child(svg("mods/showcase/other.svg").size(44).text_color(t.dim))
       .child(div().max_w_full().pt(6).text_center().child(baseName(item.path)))
       .child(div().text_size(12).text_color(t.muted).child(`${bytes(item.size)} · ${stamp(item.mtime)}`))
-      .child(h_flex().pt(6).gap(8).children(this.pathButtons(item, t, el => el.border(1).border_color(t.border))));
+      .child(h_flex().pt(6).gap(8).children(this.pathButtons(item, t)));
   }
 
-  pathButtons(item, t, also = el => el) {
+  pathButtons(item, t) {
     return [
-      this.button("copy", words.copy, t, cx => { cx.write_to_clipboard(native(item.path)); notify({ title: "Showcase", body: words.copied, level: "success", timeout: 2000 }); }),
-      this.button("reveal", window()?.platform === "macos" ? "Finder" : words.folder, t, cx => this.external("reveal", item.path, cx)),
-    ].map(also);
+      this.bordered("copy", words.copy, t, cx => { cx.write_to_clipboard(native(item.path)); notify({ title: "Showcase", body: words.copied, level: "success", timeout: 2000 }); }),
+      this.bordered("reveal", window()?.platform === "macos" ? "Finder" : words.folder, t, cx => this.external("reveal", item.path, cx)),
+    ];
   }
 
   /** A bar with a knob. The state knows where that is, also while it is dragged; `at` is where it belongs else. */
@@ -947,18 +1024,18 @@ export default class Showcase extends View {
     const size = seen?.w && (item.kind === "image" || item.kind === "video") ? (shown?.own ?? [seen.w, seen.h]).join("×") : null;
     const { size: length, mtime } = version ?? item;
     const facts = [size, shown?.firstOnly ? words.firstOnly : null, shown?.duration ? clock(shown.duration) : null, bytes(length), ago(mtime)];
-    return h_flex().h(DETAILS).flex_none().px(12).gap(4).items_center().border_t(1).border_color(t.border)
+    return h_flex().h(DETAILS).flex_none().px(12).gap(6).items_center().border_t(1).border_color(t.border)
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().child(baseName(item.path)))
         .child(div().truncate().text_size(11).text_color(t.dim).child(facts.filter(Boolean).join(" · "))))
-      .when(Boolean(this.partner()), el => el.child(this.button("hand", words.hand, t, cx => this.handOver(item, cx))))
+      .when(Boolean(this.partner()), el => el.child(this.mainButton("hand", this.marking?.part ? words.handPart : words.hand, t, cx => this.handOver(item, cx))))
       .when(!tight && !carded, el => el.children(this.pathButtons(item, t)))
-      .when(opens(item.path), el => el.child(this.button("app", words.open, t, cx => this.external("open", item.path, cx))));
+      .when(opens(item.path), el => el.child(this.bordered("app", words.open, t, cx => this.external("open", item.path, cx))));
   }
 
   row(row, t) {
     const { item } = row, on = this.chosen(row), thumb = this.thumbs[keyOf(item)];
-    const folder = this.root && item.path.startsWith(`${this.root}/`) ? item.path.slice(this.root.length + 1) : item.path;
+    const folder = within(this.root, item.path);
     const under = folder.includes("/") ? folder.slice(0, folder.lastIndexOf("/")) : "";
     return h_flex().id(`row-${item.path}`).h(ROW).flex_none().px(8).gap(10).items_center().rounded(6).cursor_pointer()
       .when(on, el => el.bg(t.selected)).when(!on, el => el.hover(s => s.bg(t.hover)))
@@ -1020,6 +1097,8 @@ export default class Showcase extends View {
         this.pressed = null;
         if (!this.inText) this.handle.focus();
       })
+      .on_window_mouse_up("left", () => { if (this.grab) this.grab.over = true; }) // the click comes before this or after it
+      .when(this.marking !== null, el => el.on_window_mouse_move((e, cx) => this.drawPart(e, cx)))
       .on_drop((e, cx) => cx.spawn(async cx => { for (const path of e.paths) await this.open(path, cx); }))
       .on_size_change((s, cx) => {
         const zoom = Number(settings()?.zoom) || 1;
@@ -1030,11 +1109,11 @@ export default class Showcase extends View {
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(narrow ? "" : this.root ? baseName(this.root) || "/" : "Showcase"))
         .child(h_flex().id("filters").flex_initial().min_w(0).gap(2).overflow_x_scroll()
           .children((["all", ...KINDS.map(k => k.id).filter(id => id === this.filter || have.has(id))])
-            .map(id => this.button(`filter-${id}`, words[id], t, cx => { this.filter = id; this.setPicks(null); this.settle(cx); }, this.filter === id, pad))))
+            .map(id => this.button(`filter-${id}`, words[id], t, cx => { this.filter = id; this.endAll(); this.settle(cx); }, this.filter === id, pad))))
         .child(div().w(1).h(16).mx(narrow ? 3 : 6).flex_none().bg(t.border))
         .child(this.button("follow", narrow ? words.followShort : words.follow, t, cx => {
           this.follow = !this.follow;
-          this.setPicks(null);
+          this.endAll();
           this.settle(cx);
         }, this.follow, pad))
         .when(Boolean(overlay), el => el.child(this.button("close", words.close, t, () => closeOverlay(overlay)))))

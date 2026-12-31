@@ -1,8 +1,10 @@
 // The app's view, in the stand-in for Herdr of herdr-app.ts.
 import assert from "node:assert/strict";
-import { utimesSync } from "node:fs";
+import { mkdirSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { typed } from "../herdr-app/src/common.ts";
 import { App } from "./herdr-app.ts";
 import { WINDOWS, pdf, png, read, until, wav, write } from "./helpers.ts";
 
@@ -171,6 +173,30 @@ test("up to four pictures are compared, and a fifth box does nothing", async () 
   await app.key("s");
   await app.lists("a.png", "b.png", "c.png", "d.png", ">e.png");
   await app.until(() => app.preview.pictures.length === 1);
+});
+
+test("compared pictures move together, but not by one that fits", async () => {
+  const app = new App();
+  app.make("tall.png", png(1000, 1000), 30);
+  app.make("flat.png", png(1000, 200), 60);
+  await app.open();
+  await app.until(() => app.about.includes("1000×1000"));
+  await app.key("s", "down", "x");
+  await app.until(() => app.preview.pictures.length === 2);
+  const shown = () => app.preview.all().filter(e => e.id.startsWith("preview-pick-")), at = (n: number, side: string) => Number(shown()[n]!.kids.filter(kid => typeof kid !== "string").find(kid => kid.tag === "image")!.calls[side]![0]);
+  const [flat, tall] = [0, 1], fits = (n: number) => at(n, "w") <= Number(shown()[n]!.calls.w![0]) && at(n, "h") <= Number(shown()[n]!.calls.h![0]);
+  assert.deepEqual([at(tall, "w") === at(tall, "h"), at(flat, "w") > at(flat, "h")], [true, true]);
+  for (let i = 0; i < 99 && fits(tall); i++) { // bit by bit
+    app.find(shown()[tall]!.id).on.on_scroll_wheel!({ delta: { x: 0, y: 10 }, modifiers: { control: true }, position: { x: 0, y: 0 }, local_position: { x: 100, y: 100 }, bounds: { width: Number(shown()[tall]!.calls.w![0]) } }, app.cx);
+    await app.drawn();
+  }
+  assert.deepEqual([fits(tall), fits(flat)], [false, true]);
+  await app.drag(shown()[tall]!.id, [100, 100], [100, 40]);
+  const top = at(tall, "top"), scale = at(tall, "w");
+  await app.drag(shown()[flat]!.id, [100, 100], [120, 90], [130, 80]);
+  assert.deepEqual([at(tall, "top"), at(tall, "w")], [top, scale]); // it was no click either
+  await app.drag(shown()[tall]!.id, [100, 40], [100, 100]);
+  assert.notEqual(at(tall, "top"), top);
 });
 
 test("while comparing, a new file neither takes over nor ends it, and one that is gone does without", async () => {
@@ -374,15 +400,186 @@ test("a file is handed to the agent as if it was dropped, and nothing is sent", 
   await app.click("hand");
   assert.equal(app.focus, "agent");
   const path = join(app.project, "a picture.png");
-  assert.deepEqual(app.pasted, [["agent", WINDOWS ? `"${path}" ` : `${path.replaceAll(" ", "\\ ")} `]]);
   await app.until(() => app.clipboard === "a text of mine");
+  // The path alone is taken for the picture. Which file that is follows.
+  assert.deepEqual(app.pasted.splice(0), [["agent", WINDOWS ? `"${path}" ` : `${path.replaceAll(" ", "\\ ")} `], ["agent", "(a picture.png) "]]);
+  Object.assign(app.panes[0]!, { status: null, program: { agent: null } }); // a shell has no use for that
+  await app.key("a");
+  await app.until(() => app.clipboard === "a text of mine");
+  assert.equal(app.pasted.splice(0).length, 1);
   app.panes[0]!.status = "blocked"; // the path could answer what it asks
   await app.key("a");
-  assert.equal(app.pasted.length, 1);
+  assert.equal(app.pasted.length, 0);
   assert.match(app.notes.at(-1)!, /waiting for an answer/);
   app.panes[0]!.terminal = null;
   app.cx.notify();
   await app.until(() => !app.has("hand"));
+});
+
+test("what happens while a file is on its way to the agent neither goes wrong nor gets lost", async () => {
+  const app = await pictures("two.png", "one.png"), agent = app.panes[0]!, path = (name: string) => typed(join(app.project, name), WINDOWS)!;
+  const got = async () => { await app.until(() => app.clipboard === "mine"); return app.pasted.splice(0).map(([pane, text]) => { assert.equal(pane, "agent"); return text; }); };
+  const first = async (...keys: string[]) => { app.clipboard = "mine"; await app.key(...keys); await app.until(() => app.pasted.length === 1); };
+  await first("a", "a", "down", "a"); // twice the same, and another one
+  assert.deepEqual(await got(), [path("one.png"), "(one.png) ", path("two.png"), "(two.png) "]);
+
+  app.panes.push({ ...agent, pane: "shell", terminal: "2", status: null, program: { agent: null } });
+  await first("a");
+  app.focus = "shell"; // the person goes on there
+  assert.deepEqual(await got(), [path("two.png"), "(two.png) "]);
+  assert.equal(app.focus, "shell");
+  app.panes.pop();
+  app.focus = "agent";
+
+  await first("a");
+  agent.status = "blocked"; // it asks something meanwhile
+  assert.deepEqual(await got(), [path("two.png")]);
+  agent.status = "idle";
+  assert.deepEqual(app.notes, []);
+
+  await first("a");
+  app.clipboard = undefined; // a picture was copied
+  await sleep(700);
+  assert.deepEqual([app.pasted.splice(0).length, app.clipboard], [1, undefined]);
+
+  await app.key("m");
+  await app.drag("preview-picture", [100, 200], [200, 300]);
+  await first("a");
+  agent.status = "blocked";
+  assert.deepEqual(await got(), [path("two.png")]);
+  assert.match(app.notes.splice(0).join(), /Couldn't hand/); // the part is what was meant
+  agent.status = "idle";
+
+  await first("a", "up", "a");
+  app.panes.shift(); // it is closed
+  await app.until(() => app.notes.length);
+  await sleep(500);
+  app.panes.unshift(agent);
+  app.pasted = [];
+  await first("a");
+  assert.deepEqual(await got(), [path("one.png"), "(one.png) "]);
+});
+
+test("a part of a picture is marked, and the agent is told where it is", async () => {
+  const app = new App(), path = join(app.project, "shot.png"), named = typed(path, WINDOWS)!;
+  // The path alone, as only then an agent takes it for the picture. The clipboard is given back after the last one.
+  const asked = async () => { await app.until(() => app.clipboard === "mine"); return app.pasted.splice(0).map(([pane, text]) => { assert.equal(pane, "agent"); return text; }); };
+  app.clipboard = "mine";
+  app.make("shot.png", png(792, 396), 60); // half as large on the screen: 396 × 198
+  await app.open();
+  await app.until(() => app.about.includes("792×396"));
+  const room = Number(app.find("preview-picture").calls.h![0]), top = (room - 198) / 2;
+  await app.drag("preview-picture", [10, top + 10], [50, top + 30]);
+  assert.ok(!app.has("part")); // nobody asked for that
+  assert.equal(app.find("zoom").text, "50%"); // and it was no click
+  await app.key("m");
+  assert.match(app.preview.text, /Drag over a part/);
+  await app.drag("preview-picture", [110, top + 60], [90, top + 40], [10, top + 10]); // also from the lower right
+  assert.deepEqual(["left", "top", "w", "h"].map(side => app.find("part").calls[side]![0]), [10, top + 10, 100, 50]);
+  assert.equal(app.find("hand").text, "Part to agent");
+  await app.key("a");
+  await app.key("a"); // too soon, and typed only once
+  assert.deepEqual(await asked(), [named, "(shot.png: the part at x 20-220, y 20-120 of 792x396) "]);
+  assert.ok(!app.has("part"));
+  await app.key("a");
+  assert.deepEqual(await asked(), [named, "(shot.png) "]); // that was for one time
+
+  await app.click("mark");
+  await app.key("space"); // in actual size: its middle is seen
+  await app.drag("preview-picture", [0, room / 2], [100, room / 2 + 50]);
+  await app.click("hand");
+  assert.deepEqual(await asked(), [named, "(shot.png: the part at x 198-298, y 198-248 of 792x396) "]);
+  await app.key("0", "m");
+  await app.drag("preview-picture", [200, top + 100], [390, top + 150], [440, top + 700]); // let go out of the picture
+  app.moveMouse({ position: { x: 20, y: 60 }, pressed_button: "left" }); // on the way to something else that is pressed
+  mkdirSync(app.panes[0]!.cwd = join(app.project, "art")); // the same project, but the file isn't in there
+  await app.key("a");
+  assert.deepEqual(await asked(), [named, `(${path}: the part at x 400-792, y 200-396 of 792x396) `]);
+  app.panes[0]!.cwd = app.project;
+
+  await app.key("m", "space");
+  await app.drag("preview-picture", [100, room / 2], [110, room / 2 + 10], // the start stays where it is on the picture
+    () => app.find("preview-picture").on.on_scroll_wheel!({ delta: { x: -50, y: 0 }, modifiers: {} }, app.cx), [150, room / 2 + 20]);
+  await app.key("a");
+  app.clipboard = "copied meanwhile";
+  await app.until(() => app.pasted.length === 2);
+  await app.until(() => app.clipboard === "copied meanwhile"); // and not what was there before that
+  app.clipboard = "mine";
+  assert.deepEqual(await asked(), [named, "(shot.png: the part at x 298-398, y 198-218 of 792x396) "]);
+
+  await app.key("0", "m");
+  await app.drag("preview-picture", [10, top + 10], [50, top + 30]);
+  await app.drag("preview-picture", [60, top + 60], [61, top + 60]); // a click takes it away
+  assert.ok(!app.has("part"));
+  assert.equal(app.find("zoom").text, "50%");
+  await app.key("m");
+  assert.doesNotMatch(app.preview.text, /Drag/);
+});
+
+test("while a part is marked no other file takes over, and it is gone when the picture is another", async () => {
+  const app = new App(), marked = () => app.has("part"), mark = async () => { await app.key("m"); await app.drag("preview-picture", [100, 200], [200, 300]); assert.ok(marked()); };
+  app.make("shot.png", png(400, 400), 60);
+  await app.open();
+  await app.until(() => app.has("mark"));
+  await mark();
+  app.make("new.png", png(300, 300), 30);
+  await app.lists("new.png", ">shot.png");
+  assert.ok(marked());
+  await app.key("m");
+  await app.lists(">new.png", "shot.png"); // Latest is still on
+  await app.until(() => app.about.includes("300×300"));
+  await mark();
+  app.make("new.png", png(310, 310), 10); // what was there may be elsewhere now
+  await app.until(() => app.about.includes("310×310"));
+  assert.ok(!marked());
+  await app.until(() => app.has("version-prev"));
+  await mark();
+  await app.click("version-prev");
+  await app.until(() => app.about.includes("300×300"));
+  assert.ok(!marked() && !app.has("mark")); // an agent can't find that one
+  await app.click("version-next");
+  await app.until(() => app.has("mark"));
+  await mark();
+  await app.key("s");
+  assert.ok(!marked() && !app.has("mark"));
+  await app.key("s", "down");
+  await app.until(() => app.about.includes("400×400") && app.has("mark"));
+  app.panes[0]!.terminal = null; // nobody to tell
+  app.cx.notify();
+  await app.until(() => !app.has("mark"));
+});
+
+test("what waited while a part was marked comes up, however that ends", async () => {
+  const app = await remade(2), mark = async () => { await app.until(() => app.has("mark")); await app.key("m"); await app.drag("preview-picture", [100, 200], [200, 300]); assert.ok(app.has("part")); };
+  await app.until(() => app.has("version-prev"));
+  await mark();
+  app.make("b.png", png(300, 50), 20);
+  await app.lists("b.png", ">a.png", "other.png");
+  await app.key("right"); // there is no newer version, so nothing ends
+  assert.ok(app.has("part"));
+  await app.lists("b.png", ">a.png", "other.png");
+  await app.key("left"); // another version ends it
+  await app.lists(">b.png", "a.png", "other.png");
+  await app.until(() => app.about.includes("300×50"));
+
+  await mark();
+  app.make("c.png", png(310, 50), 15);
+  await app.lists("c.png", ">b.png", "a.png", "other.png");
+  app.make("b.png", png(301, 50), 17); // the picture itself is made again
+  await app.lists(">c.png", "b.png", "a.png", "other.png");
+
+  await mark();
+  const box = join(app.home, "data/showcase/open"), given = write(join(app.dir, "elsewhere/given.png"), png(80, 40));
+  write(join(box, "t1"), `${given.replaceAll("\\", "/")}\n`); // an agent shows one
+  app.watched.get(box.replaceAll("\\", "/"))!.tell!([join(box, "t1")]);
+  await app.lists("given.png", ">c.png", "b.png", "a.png", "other.png");
+  assert.ok(app.has("part"));
+  app.panes[0]!.terminal = null; // nobody to tell any more
+  app.cx.notify();
+  await app.until(() => !app.has("hand"));
+  await app.click("mark");
+  await app.lists(">given.png", "c.png", "b.png", "a.png", "other.png");
+  await app.until(() => app.about.includes("80×40") && !app.has("mark"));
 });
 
 test("a file is opened, shown in its folder, or its path copied", async () => {

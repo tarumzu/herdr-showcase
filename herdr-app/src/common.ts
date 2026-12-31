@@ -50,7 +50,9 @@ export const SOURCE = /\.([cm]?[jt]sx?|json|css|scss|vue|svelte|py|rb|rs|go|java
 export const WORDS = {
   en: {
     all: "All", image: "Images", sound: "Audio", video: "Video", doc: "Docs", other: "Other", follow: "Latest", followShort: "Latest", close: "Close",
-    hand: "To agent", asking: "The agent is waiting for an answer. Give it one first.", cantHand: "Couldn't hand this file over",
+    hand: "To agent", handPart: "Part to agent", mark: "Mark", drag: "Drag over a part",
+    part: (file: string, [left, top, right, bottom]: number[], [width, height]: number[]) => `(${file}: the part at x ${left}-${right}, y ${top}-${bottom} of ${width}x${height})`,
+    asking: "The agent is waiting for an answer. Give it one first.", cantHand: "Couldn't hand this file over",
     version: "Version", compare: "Compare", tick: "Tick pictures in the list", most: (n: number) => `Up to ${n}`, current: "Now",
     copy: "Copy path", open: "Open", copied: "Path copied", folder: "Folder", firstOnly: "start only",
     now: "just now", minutes: (n: number) => `${n} min ago`, hours: (n: number) => `${n} h ago`, days: (n: number) => `${n} d ago`,
@@ -65,7 +67,9 @@ export const WORDS = {
   },
   ja: {
     all: "すべて", image: "画像", sound: "音声", video: "動画", doc: "文書", other: "その他", follow: "最新を追う", followShort: "最新", close: "閉じる",
-    hand: "AI に渡す", asking: "AI が返事を待っています。先に答えてください", cantHand: "このファイルは渡せませんでした",
+    hand: "AI に渡す", handPart: "囲んだ所を渡す", mark: "囲む", drag: "ドラッグで囲んでください",
+    part: (file: string, [left, top, right, bottom]: number[], [width, height]: number[]) => `(${file}: ${width}x${height} のうち x ${left}-${right}, y ${top}-${bottom} の部分)`,
+    asking: "AI が返事を待っています。先に答えてください", cantHand: "このファイルは渡せませんでした",
     version: "バージョン", compare: "比べる", tick: "一覧で画像にチェックしてください", most: (n: number) => `${n}枚まで`, current: "今",
     copy: "パスをコピー", open: "開く", copied: "パスをコピーしました", folder: "フォルダ", firstOnly: "先頭だけ表示",
     now: "たった今", minutes: (n: number) => `${n}分前`, hours: (n: number) => `${n}時間前`, days: (n: number) => `${n}日前`,
@@ -170,6 +174,19 @@ export function zoomed(own: Box, box: Box, look: Look, to: number, at: Point = {
   const x = part(was.left, was.width, at.x) + (box.width / 2 - at.x) / (own.width * scale), y = part(was.top, was.height, at.y) + (box.height / 2 - at.y) / (own.height * scale);
   return moved(own, box, { scale, x, y }, { x: 0, y: 0 });
 }
+/** Which point of a picture is at that point of the box, 0 to 1. What is beside the picture counts as its edge. */
+export function pointIn(own: Box, box: Box, look: Look, at: Point): Point {
+  const { left, top, width, height } = laid(own, box, look);
+  return { x: clamp((at.x - left) / width, 0, 1), y: clamp((at.y - top) / height, 0, 1) };
+}
+/** A part of a picture, from one corner to the one across. */
+export type Part = [from: Point, to: Point];
+/** Its left, top, right and bottom in pixels of a picture of that size. All that it touches is in it. */
+export function edges([a, b]: Part, [width = 1, height = 1]: number[]): [left: number, top: number, right: number, bottom: number] {
+  const low = (p: number, q: number, size: number) => Math.min(Math.floor(Math.min(p, q) * size), size - 1), high = (p: number, q: number, size: number) => Math.ceil(Math.max(p, q) * size);
+  const left = low(a.x, b.x, width), top = low(a.y, b.y, height);
+  return [left, top, Math.max(high(a.x, b.x, width), left + 1), Math.max(high(a.y, b.y, height), top + 1)];
+}
 /** The columns and the size of each when so many pictures share a box, with a caption above each. `large` says how large
  *  they get in a cell of that size: the most of it wins, and then fewer rows. */
 export function tiled(count: number, box: Box, gap: number, caption: number, large: (cell: Box) => number) {
@@ -198,11 +215,16 @@ export function typed(path: string, windows: boolean) {
   if (windows) return `${/[^\p{L}\p{M}\p{N}_.\\/:~-]/u.test(path) ? `"${path}"` : path} `;
   return `${path.replace(/[^\p{L}\p{M}\p{N}_./:@%+,=~-]/gu, "\\$&")} `;
 }
+/** What follows a picture that is given to an agent. The agent takes a path that is pasted alone for the picture itself,
+ *  and Codex tells its model no more than where a copy is. So this says which file it is. */
+export const named = (file: string, folder: string | null) => kindOf(file) === "image" && !SVG.test(file) ? `(${within(folder, file)}) ` : null;
 /** Which terminal gets a file: the one that was used last if an agent runs in it, or else the first with an agent. */
 export const partner = <P>(all: P[], last: P | undefined, agent: (pane: P) => boolean): P | null => last && agent(last) ? last : all.find(agent) ?? last ?? null;
 
 /** Paths on Windows, where the programs asked for them and the views write them with "/". */
 export const slashes = (path: string) => path.replace(/^\\\\\?\\(UNC\\)?/, (_, share: string | undefined) => share ? "//" : "").replaceAll("\\", "/");
+/** What a file is called in that folder, or its whole path if it is elsewhere. */
+export const within = (folder: string | null, path: string) => folder && path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : path;
 export const backslashes = (path: string) => path.replaceAll("/", "\\");
 
 /** What media.sh is elsewhere. On Windows, which has no sh, platform/windows/showcase.exe takes its place.

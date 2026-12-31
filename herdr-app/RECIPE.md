@@ -18,7 +18,8 @@ One column, all colors from `theme()`, 13px text. From top to bottom:
 2. **Preview**, the space that is left, with 12px padding:
    - *Picture:* fitted and centered, not enlarged by itself. Below it a 32px row: on the right −, the scale in
      percent and +. If the picture was made again, on the left ‹, `Version 2 / 3 · 5 min ago` and ›. Then a Compare
-     button, if there is another picture in the list or an earlier version is shown.
+     button, if there is another picture in the list or an earlier version is shown, and Mark. These two have a 1px
+     border, as the buttons in 3 do. All of it moves closer together below 340px.
    - *Compared:* two to four pictures, drawn as if they were as wide as the widest, each under an 11px caption in `dim`: its name,
      or "Version 1" with its age and "Now" for versions of one file. The oldest is first. They are in one row or in several,
      whichever makes them largest.
@@ -32,12 +33,12 @@ One column, all colors from `theme()`, 13px text. From top to bottom:
    - *Markdown:* rendered. *Text, CSV, TSV:* a code block. Both can be selected and scrolled.
    - *HTML, Word, Excel, PowerPoint, RTF:* a picture of it, on white. HTML on Linux and Windows: its source.
    - *apk, aab, ipa, zip, dmg (Other):* a 44px box icon, the name, the size with the date and time,
-     and bordered Copy path and Finder (on Linux and Windows, Folder) buttons. Any other file that is dropped or
+     and the Copy path and Finder (on Linux and Windows, Folder) buttons. Any other file that is dropped or
      given by an agent is shown as text, else as Quick Look's picture, else like this.
 3. **Details, 44px**, with a border above. The file name over an 11px line in `dim`: pixel size for
    pictures and videos, "start only" for Office and RTF files, length, file size, age; those of the
-   version that is shown. On the right To agent, if there is a terminal in the tab, Copy path, Finder and
-   Open. Copy path and Finder aren't here if the preview has them, and Open isn't for apk, aab and ipa,
+   version that is shown. On the right To agent, filled with `solid`, if there is a terminal in the tab, then Copy path,
+   Finder and Open with a 1px border. Copy path and Finder aren't here if the preview has them, and Open isn't for apk, aab and ipa,
    which nothing on a computer opens, nor for programs and scripts, which it would run.
 4. **List**, up to 36% of the height, scrolling. Rows are 48px: a 36px thumbnail, or an icon for
    sounds, text and Other; the name over its folder; the age on the right. The chosen row has `selected`
@@ -70,7 +71,7 @@ be previewed, and a program that has to be installed first.
   the speaker brings back the volume from before.
 - **Keys:** up/down or k/j step through the list. Space plays or pauses a sound, opens a video, or
   switches between fitted and actual size. Left/right move 5 seconds in a sound, one page in a PDF or one
-  version of a picture. Minus and plus change the volume by 10, or zoom a picture. M mutes, 0 fits the picture,
+  version of a picture. Minus and plus change the volume by 10, or zoom a picture. M mutes, or is Mark for a picture, 0 fits the picture,
   S is Compare, X ticks the chosen picture and A is To agent.
 - **Zoom:** from 10% to 800%, in steps with the buttons, freely with a pinch or the wheel with Ctrl or Cmd, around
   the pointer. The wheel or a drag moves a picture that is larger than its space, up to its edges. Another file
@@ -80,8 +81,19 @@ be previewed, and a program that has to be installed first.
 - **Comparing:** nothing is compared by itself, as a name may have been used again for something else. Compare ticks
   the picture that is shown; with an earlier version, that and the file as it is now. All zoom and move together. A
   filter, Latest or a file from an agent ends it.
-- **To agent:** types the path into the terminal of the tab where an agent runs, preferably the one used last, and moves
-  the keyboard there. It never presses Enter, and does nothing but say so while the agent waits for an answer.
+- **To agent:** pastes the path into the terminal of the tab where an agent runs, preferably the one used last, and
+  moves the keyboard there. Agents take a path that is pasted alone for the picture itself, and Codex tells its model
+  only where a copy of it is. So for a picture, but not SVG, `(art/harbor.png)` is pasted 0.2 seconds later: the file as
+  it is called in the terminal's folder, or its whole path. A shell only gets the path, unless a part is
+  marked. It never presses Enter, and does
+  nothing but say so while the agent waits for an answer.
+- **Mark:** only if there is a terminal in the tab, for a picture as it is now, but not for SVG, whose size isn't known.
+  While it is on, a drag over the picture draws a frame of 2px `accent` and 1px white, also from the lower right and up
+  to the picture's edge if the mouse goes past it. A click takes the frame away. It stays where it is when the picture
+  is zoomed. To agent is then Part to agent, and pastes `(art/harbor.png: the part at x 20-220, y 20-120 of 792x396)`
+  after the path, in pixels of the picture as it is seen, turned upright. That ends marking, and so does another file,
+  version, filter, or the file made again. Meanwhile new files, also from an agent, are listed but don't take over the
+  preview until it ends.
 - **Volume:** one for all sounds, kept for the next time.
 - **Filters:** choosing one moves the preview to a file of that kind, unless a sound is playing.
 - **Dragging:** a file dropped from another app is shown. Rows can be dragged out as file paths.
