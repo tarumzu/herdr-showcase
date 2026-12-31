@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after } from "node:test";
@@ -90,6 +90,16 @@ export async function keptWhileWritten(program: string, before: string[], cache:
     assert.ok(content, said);
     assert.deepEqual([Number(w), Number(h)], [content.readUInt32BE(16), content.readUInt32BE(20)]);
     if (drawn) assert.deepEqual(size(join(cache, file)), [4096, Math.round(Number(h) * 4096 / 5000)]);
+  }
+  // One that is never left alone is shown as well, but not as a version.
+  for (const [name, w, h] of [["plot", 50, 20], ["render", 5000, 20]] as const) {
+    let said = "";
+    const src = join(dir, `${name}.png`), all = readdirSync(cache).length;
+    write(src, png(w, h));
+    void ask("full", src, `${cache}/${name}-1-1`).then(out => { said = out; }, () => { said = "failed"; });
+    for (let n = 0; !said; n++) { renameSync(write(`${src}.part`, Buffer.concat([png(w, h), Buffer.alloc(n)])), src); await sleep(5); }
+    assert.equal(said, `${name}-1-1.now${w > 4096 ? ".s" : ""}.png ${w} ${h}\n`);
+    assert.equal(readdirSync(cache).length, all + 1);
   }
   const kept = readdirSync(cache).flatMap(file => { const [, name, long] = file.match(/^(\w+)-\d+-(\d+)\.png$/) ?? []; return name ? [{ file, content: written.get(`${name} ${long}`) }] : []; });
   assert.ok(kept.length);

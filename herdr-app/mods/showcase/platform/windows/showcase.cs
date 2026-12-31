@@ -430,20 +430,21 @@ static class Showcase {
 
   /// <summary>When a file was changed and how long it is, as its key ends: 1700000000-1234.</summary>
   static string Stamp(string file) { return string.Join("-", (Fact(file) ?? "\t").Split('\t').Take(2)); }
-  /// <summary>There is none if the file is written meanwhile: it has to be this stamp still, or a mix of the old and the new would stay as a version.</summary>
+  /// <summary>There is none if the file is written meanwhile: it has to be this stamp still, if there is one, or a mix of the old and the new would stay as a version.</summary>
   static void Keep(string from, string to, string stamp) {
     Place(to, part => {
       using (var a = Reading(from)) using (var b = File.Create(part)) a.CopyTo(b);
-      if (Stamp(from) != stamp) throw new Failure("changed while it was read");
+      if (stamp != null && Stamp(from) != stamp) throw new Failure("changed while it was read");
     });
   }
 
-  /// <summary>An agent may be writing it right now, or another call puts the same copy there: then it is tried again.</summary>
+  /// <summary>An agent may be writing it right now, or the copy is in use: then it is tried again. If that goes on, it is
+  /// shown as it happens to be, but not under a name that counts as a version.</summary>
   static void Full(string from, string to) {
-    foreach (var wait in new[] { 100, 300, 1000, 0 }) {
-      var now = Stamp(from);
-      try { Console.WriteLine(Full(from, to, now)); return; }
-      catch (Exception e) { if (wait == 0 || (Stamp(from) == now && !(e is IOException || e is UnauthorizedAccessException || e is Win32Exception))) throw; }
+    foreach (var wait in new[] { 100, 300, 1000, 0, -1 }) {
+      var now = wait >= 0 ? Stamp(from) : null;
+      try { Console.WriteLine(Full(from, wait >= 0 ? to : to + ".now", now)); return; }
+      catch (Exception e) { if (wait < 0 || (Stamp(from) == now && !(e is IOException || e is UnauthorizedAccessException || e is Win32Exception))) throw; }
       Thread.Sleep(wait);
     }
   }
@@ -464,22 +465,21 @@ static class Showcase {
       if (!made) Keep(from, copy, now);
       return Path.GetFileName(to) + ".svg 0 0";
     }
-    return Picture(from, d => {
-      var size = new Size(d.OrientedPixelWidth, d.OrientedPixelHeight);
-      bool turned = false;
+    bool turned = false;
+    var size = Picture(from, d => {
       if (type == "jpg" || type == "jpeg") turned = Turned(d);
-      if (native && !turned && Math.Max(size.W, size.H) <= MaxEdge) {
-        if (!made) Keep(from, copy, now);
-        return Path.GetFileName(copy) + " " + size;
-      } else {
-        string drawn = to + (type == "png" ? ".s.png" : ".png"); // beside a copy as it is
-        Place(drawn, part => {
-          Png(d, part, MaxEdge);
-          if (!made && Stamp(from) != now) throw new Failure("changed while it was read");
-        });
-        return Path.GetFileName(drawn) + " " + size;
-      }
+      return new Size(d.OrientedPixelWidth, d.OrientedPixelHeight);
     });
+    if (native && !turned && Math.Max(size.W, size.H) <= MaxEdge) {
+      if (!made) Keep(from, copy, now);
+      return Path.GetFileName(copy) + " " + size;
+    }
+    string drawn = to + (type == "png" ? ".s.png" : ".png"); // beside a copy as it is
+    Place(drawn, part => {
+      Picture(from, d => Png(d, part, MaxEdge));
+      if (!made && now != null && Stamp(from) != now) throw new Failure("changed while it was read");
+    });
+    return Path.GetFileName(drawn) + " " + size;
   }
   /// <summary>A copy to compare with, once the file has changed.</summary>
   static void Stash(string from, string to) {

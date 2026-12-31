@@ -57,9 +57,9 @@ real_document() {
 # When a file was changed and how long it is, as its key ends: 1700000000-1234.
 stamp() { printf '%s\0' "$1" | facts | awk -F'\t' '{ print $1 "-" $2 }'; }
 # A copy that can be replaced, also if the file itself is read-only. There is none if the file is written meanwhile: it
-# has to be <stamp> still, or a mix of the old and the new would stay as a version.
-keep() { if clone "$1" "$2.$$" && [ "$(stamp "$1")" = "$3" ] && chmod u+w "$2.$$" && touch "$2.$$"; then mv -f "$2.$$" "$2"; else rm -f "$2.$$"; return 1; fi; }
-# A picture as it can be shown, made of a file that is <now>: <file> <name>. Says what it is called, and how large the file's is.
+# has to be <stamp> still, if there is one, or a mix of the old and the new would stay as a version.
+keep() { if clone "$1" "$2.$$" && { [ -z "$3" ] || [ "$(stamp "$1")" = "$3" ]; } && chmod u+w "$2.$$" && touch "$2.$$"; then mv -f "$2.$$" "$2"; else rm -f "$2.$$"; return 1; fi; }
+# A picture as it can be shown, made of a file that has to be $now still, if that is set: <file> <name>. Says what it is called, and how large the file's is.
 full() (
   mkdir -p "$(dirname "$2")"
   ext=$(lower_ext "$1")
@@ -96,7 +96,7 @@ EOF
     if [ "$big" = 1 ]; then edge=$MAX_EDGE; else edge=; fi
     part "$out"
     picture "$src" "$part" $edge || rm -f "$part"
-    if [ "$src" = "$1" ] && [ "$(stamp "$1")" != "$now" ]; then rm -f "$part"; fi
+    if [ "$src" = "$1" ] && [ -n "$now" ] && [ "$(stamp "$1")" != "$now" ]; then rm -f "$part"; fi
     place "$out" || exit 1
   fi
   echo "$(basename "$out") $w $h"
@@ -202,11 +202,12 @@ bitmap)
   bitmap "$2" "$3" "$4" "$5"
   ;;
 full)
-  # An agent may be writing it right now: then it is tried again.
-  for wait in 0.1 0.3 1 0; do
-    now=$(stamp "$2")
-    if said=$(full "$2" "$3"); then echo "$said"; exit 0; else code=$?; fi
-    [ "$(stamp "$2")" != "$now" ] || break
+  # An agent may be writing it right now: then it is tried again. If that goes on, it is shown as it happens to be, but
+  # not under a name that counts as a version.
+  for wait in 0.1 0.3 1 0 ''; do
+    if [ -n "$wait" ]; then now=$(stamp "$2") name=$3; else now='' name=$3.now; fi
+    if said=$(full "$2" "$name"); then echo "$said"; exit 0; else code=$?; fi
+    if [ -z "$wait" ] || [ "$(stamp "$2")" = "$now" ]; then break; fi
     sleep "$wait"
   done
   exit "$code"
