@@ -411,8 +411,12 @@ static class Showcase {
     bool native = new[] { "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg" }.Contains(type);
     // A copy that was made for this name stays as it is: the file may have changed since, and gets another name then.
     string copy = to + "." + type;
+    // Only if it was written twice in one second, and as long, the name is the same.
     bool made = native && Ready(copy);
-    if (made) from = copy;
+    if (made) {
+      var fact = (Fact(from) ?? "\t").Split('\t');
+      if (to.EndsWith("-" + fact[0] + "-" + fact[1]) && !Same(Native(from), Native(copy))) made = false; else from = copy;
+    }
     if (type == "svg") {
       if (!made) Place(copy, part => File.Copy(from, part, true));
       Console.WriteLine(Path.GetFileName(to) + ".svg 0 0");
@@ -439,9 +443,19 @@ static class Showcase {
     OnDisk(from);
     Place(to, part => File.Copy(from, part, true));
     var cache = Path.GetDirectoryName(Native(to));
-    foreach (var old in Copies(cache, Path.GetFileName(to), Type(to)).Reverse().Skip(12))
+    var all = Copies(cache, Path.GetFileName(to), Type(to));
+    // First those go that aren't versions of their own.
+    var some = all.Where((f, i) => i + 1 < all.Length && !Real(f, all[i + 1])).Concat(all).Where(f => f.Name != Path.GetFileName(to)).Distinct().Take(Math.Max(0, all.Length - 12)).ToArray();
+    foreach (var old in some)
       foreach (var file in new[] { old.Name, Path.ChangeExtension(old.Name, ".thumb.png"), Path.ChangeExtension(old.Name, ".s.png") }) // not what is shown of an earlier one
         try { File.Delete(Path.Combine(cache, file)); } catch (Exception) { } // in use
+  }
+  /// <summary>Not one that was only half written, or only saved again.</summary>
+  static bool Real(FileInfo copy, FileInfo next) {
+    return Time(next.Name) - Time(copy.Name) >= 2 && !Same(copy.FullName, next.FullName);
+  }
+  static bool Same(string a, string b) {
+    return new FileInfo(a).Length == new FileInfo(b).Length && File.ReadAllBytes(a).SequenceEqual(File.ReadAllBytes(b));
   }
   /// <summary>The copies of one picture, oldest first. A key is name-time-size.</summary>
   static FileInfo[] Copies(string cache, string key, string type) {
@@ -452,15 +466,9 @@ static class Showcase {
   /// <summary>Earlier copies of the same picture, oldest first.</summary>
   static void Before(string cache, string key, string type) {
     if (!Directory.Exists(cache)) return;
-    var all = Copies(cache, key, type);
-    var found = new List<string>();
-    for (int i = 0; i + 1 < all.Length && Time(all[i + 1].Name) <= Time(key); i++) {
-      // Not one that was only half written, or only saved again.
-      if (Time(all[i + 1].Name) - Time(all[i].Name) < 2) continue;
-      if (all[i].Length == all[i + 1].Length && File.ReadAllBytes(all[i].FullName).SequenceEqual(File.ReadAllBytes(all[i + 1].FullName))) continue;
-      found.Add(Time(all[i].Name) + "\t" + all[i].Name);
-    }
-    foreach (var line in found.Skip(found.Count - 10)) Print(line);
+    var all = Copies(cache, key, type).Where(f => Time(f.Name) <= Time(key)).ToArray();
+    var found = all.Where((f, i) => i + 1 < all.Length && Real(f, all[i + 1])).ToArray();
+    foreach (var copy in found.Skip(found.Length - 10)) Print(Time(copy.Name) + "\t" + copy.Name);
   }
   static bool Turned(BitmapDecoder picture) {
     try {

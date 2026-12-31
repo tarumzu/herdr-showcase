@@ -175,7 +175,7 @@ export default class Showcase extends View {
   leave(status, cx, root = null) {
     this.root = root;
     this.items = [];
-    this.picks = null;
+    this.setPicks(null);
     this.status = status;
     this.watch?.cancel();
     this.held = this.before = null; // a bar that is no longer drawn isn't let go
@@ -214,13 +214,17 @@ export default class Showcase extends View {
 
   // Files from outside the list aren't watched: see which still exist, and as what.
   async recheck() {
-    const asked = this.extra.map(e => e.path);
+    const asked = [...this.extra, ...this.picks ?? []].map(e => e.path);
     if (!asked.length) return;
     const out = await media("facts", ...asked).catch(() => null);
     if (out === null) return;
     const found = new Map(files(out).map(f => [f.path, f]));
     // Others may have come in meanwhile: they stay.
     this.extra = this.extra.filter(e => found.has(e.path) || !asked.includes(e.path)).map(e => { const f = found.get(e.path); return f ? { ...e, mtime: f.mtime, size: f.size } : e; });
+    if (!this.picks?.length) return;
+    const picks = this.picks.filter(p => p.version || found.has(p.path) || !asked.includes(p.path));
+    for (const pick of picks) { const f = found.get(pick.path); if (f) pick.item = { ...pick.item, mtime: f.mtime, size: f.size }; }
+    this.setPicks(picks.length ? picks : null);
   }
 
   // Shows what should be shown now. Never takes a sound away while it plays.
@@ -301,7 +305,7 @@ export default class Showcase extends View {
     if (!first) return;
     this.given = { path: first, at };
     this.follow = true;
-    this.picks = null;
+    this.setPicks(null);
     this.filter = "all";
     this.settle(cx);
     this.reveal();
@@ -365,7 +369,7 @@ export default class Showcase extends View {
     if (!found) { notify({ title: "Showcase", body: words.missing(path), level: "error" }); return; }
     this.extra = [found, ...this.extra.filter(e => e.path !== found.path)].slice(0, 20);
     this.filter = "all";
-    this.picks = null;
+    this.setPicks(null);
     this.select(found, cx);
     this.reveal();
     this.drawThumbs(cx);
@@ -375,11 +379,12 @@ export default class Showcase extends View {
   // ---- choosing
 
   all() {
-    const listed = new Set(this.items.map(i => i.path));
-    return [...this.extra.filter(e => !listed.has(e.path)), ...this.items];
+    const known = new Set(this.items.map(i => i.path)), rest = [];
+    for (const item of [...this.extra, ...this.picks?.map(p => p.item) ?? []]) if (!known.has(item.path)) { known.add(item.path); rest.push(item); }
+    return [...rest, ...this.items];
   }
-  passes(item) { return this.filter === "all" || item.kind === this.filter; }
-  visible() { return this.all().filter(i => this.picks ? this.tickable(i) : this.passes(i)); }
+  passes(item) { return this.picks ? this.tickable(item) : this.filter === "all" || item.kind === this.filter; }
+  visible() { return this.all().filter(i => this.passes(i)); }
   reveal() { const at = this.visible().findIndex(i => i.path === this.selected); if (at >= 0) this.listScroll.scroll_to_item(at); }
   latest() {
     const top = this.items.find(i => this.passes(i));
@@ -439,29 +444,32 @@ export default class Showcase extends View {
 
   tickable(item) { return item.kind === "image" || Boolean(this.picks?.some(p => p.path === item.path)); }
   comparing() { return (this.picks?.length ?? 0) > 1; }
+  setPicks(picks) {
+    const was = this.comparing();
+    this.picks = picks;
+    if (was !== this.comparing()) this.look = FITTED; // its scale was that of other pictures
+  }
   canCompare(item) { return this.picks !== null || versionShown(this.shown) !== null || (item.kind === "image" && this.all().filter(i => i.kind === "image").length > 1); }
   /** Starts with what is shown. If that is an earlier version, the file as it is now goes next to it. */
   compare(cx) {
     const item = this.current(), version = versionShown(this.shown);
-    this.look = FITTED;
-    if (this.picks || !item || !this.canCompare(item)) { this.picks = null; this.reveal(); return; }
+    if (this.picks || !item || !this.canCompare(item)) { this.setPicks(null); this.reveal(); return; }
     this.follow = false;
-    this.picks = [];
+    this.setPicks([]);
     if (version) this.pick(item, cx, version);
     this.pick(item, cx);
     this.reveal();
   }
   pick(item, cx, version) {
-    const pick = { path: item.path, key: version?.file ?? keyOf(item), mtime: (version ?? item).mtime, version };
-    this.picks = [...this.picks ?? [], pick].sort((a, b) => a.mtime - b.mtime);
+    const pick = { path: item.path, item, key: version?.file ?? keyOf(item), mtime: (version ?? item).mtime, version };
+    this.setPicks([...this.picks ?? [], pick].sort((a, b) => a.mtime - b.mtime));
     this.fill(pick, item, cx);
   }
   mark(item, cx) {
     if (!this.picks || !this.tickable(item)) return;
-    const was = this.comparing(), has = this.picks.find(p => p.path === item.path && !p.version);
-    if (has) this.picks = this.picks.filter(p => p !== has);
+    const has = this.picks.find(p => p.path === item.path && !p.version);
+    if (has) this.setPicks(this.picks.filter(p => p !== has));
     else if (this.picks.length < MOST_PICKS) this.pick(item, cx);
-    if (was !== this.comparing()) this.look = FITTED;
   }
   fill(pick, item, cx) {
     const { key, version } = pick;
@@ -473,18 +481,15 @@ export default class Showcase extends View {
       cx.notify();
     });
   }
-  /** After a look at the folder: a file that was made again is loaded again, and one that is gone leaves. */
+  /** After a look at the folder: a file that was made again is loaded again. */
   refreshPicks(cx) {
-    if (!this.picks?.length) return;
-    const all = new Map(this.all().map(i => [i.path, i]));
-    this.picks = this.picks.filter(p => p.version || all.has(p.path));
-    for (const pick of this.picks) {
-      const item = all.get(pick.path);
-      if (pick.version || !item || pick.key === keyOf(item)) continue;
+    for (const pick of this.picks ?? []) {
+      const { item } = pick;
+      if (pick.version || pick.key === keyOf(item)) continue;
       Object.assign(pick, { key: keyOf(item), mtime: item.mtime });
       this.fill(pick, item, cx);
     }
-    if (!this.picks.length) this.picks = null;
+    this.picks?.sort((a, b) => a.mtime - b.mtime);
   }
 
   async copyToShow(path, name) {
@@ -746,8 +751,8 @@ export default class Showcase extends View {
 
   /** The ticked pictures, next to each other or in rows, however they get largest. */
   compared(picks, box, t) {
-    // All count as being as wide as the newest: then one scale does for all of them.
-    const width = picks.findLast(p => p.seen?.w)?.seen?.w, gap = 8;
+    // All count as being as wide as the widest: then one scale does for all of them.
+    const width = Math.max(...picks.map(p => p.seen?.w ?? 0)), gap = 8;
     const size = ({ seen }, cell) => !width ? cell : { width, height: seen?.w && seen.h ? seen.h * width / seen.w : cell.height * width / cell.width };
     const { columns, cell } = tiled(picks.length, box, gap, CAPTION, cell => width ? Math.min(...picks.map(p => laid(size(p, cell), cell, FITTED).width)) : Math.min(cell.width, cell.height));
     this.framed = { size: size(picks.at(-1), cell), box: cell };
@@ -769,7 +774,7 @@ export default class Showcase extends View {
       .when((shown?.pages ?? 0) > 1, el => el.children(turn("page", `${shown.page} / ${shown.pages}`, (by, cx) => this.turnPage(by, cx))))
       .when(Boolean(before?.length) && !this.picks, el => el.children(turn("version", `${box.width >= 340 ? `${words.version} ` : ""}${at + 1} / ${before.length + 1}${age}`, (by, cx) => this.turnVersion(by, cx))))
       .when(this.canCompare(item), el => el.child(this.button("compare", words.compare, t, cx => this.compare(cx), this.picks !== null)))
-      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(this.picks && !this.comparing() ? words.tick : ""))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(!this.picks ? "" : !this.comparing() ? words.tick : this.picks.length < MOST_PICKS ? "" : words.most(MOST_PICKS)))
       .child(this.button("zoom-out", "−", t, () => this.zoom(-1)))
       .child(this.button("zoom", `${Math.round(scale * 100)}%`, t, () => this.zoom("toggle"), this.look.scale !== null, 4))
       .child(this.button("zoom-in", "+", t, () => this.zoom(1)));
@@ -911,8 +916,8 @@ export default class Showcase extends View {
   /** The box to tick, with room around it to hit it. */
   tickBox(item, t) {
     const on = Boolean(this.picks?.some(p => p.path === item.path && !p.version)), full = !on && (this.picks?.length ?? 0) >= MOST_PICKS;
-    return div().id(`tick-${item.path}`).size(32).mr(-6).flex_none().flex().items_center().justify_center().opacity(full ? 0.4 : 1)
-      .on_click((_e, cx) => { cx.stop_propagation(); this.select(item, cx); this.mark(item, cx); cx.notify(); })
+    return div().id(`tick-${item.path}`).size(32).mr(-6).flex_none().flex().items_center().justify_center().when(full, el => el.opacity(0.4).cursor_not_allowed())
+      .on_click((_e, cx) => { cx.stop_propagation(); if (full) return; this.select(item, cx); this.mark(item, cx); cx.notify(); })
       .child(div().size(16).flex().items_center().justify_center().rounded(4).border(1).text_size(11)
         .border_color(on ? t.solid : t.dim).when(on, el => el.bg(t.solid).text_color(t.solid_foreground).child("✓")));
   }
@@ -953,11 +958,11 @@ export default class Showcase extends View {
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(narrow ? "" : this.root ? baseName(this.root) || "/" : "Showcase"))
         .child(h_flex().id("filters").flex_initial().min_w(0).gap(2).overflow_x_scroll()
           .children((["all", ...KINDS.map(k => k.id).filter(id => id === this.filter || have.has(id))])
-            .map(id => this.button(`filter-${id}`, words[id], t, cx => { this.filter = id; this.picks = null; this.settle(cx); }, this.filter === id, pad))))
+            .map(id => this.button(`filter-${id}`, words[id], t, cx => { this.filter = id; this.setPicks(null); this.settle(cx); }, this.filter === id, pad))))
         .child(div().w(1).h(16).mx(narrow ? 3 : 6).flex_none().bg(t.border))
         .child(this.button("follow", narrow ? words.followShort : words.follow, t, cx => {
           this.follow = !this.follow;
-          this.picks = null;
+          this.setPicks(null);
           this.settle(cx);
         }, this.follow, pad))
         .when(Boolean(overlay), el => el.child(this.button("close", words.close, t, () => closeOverlay(overlay)))))

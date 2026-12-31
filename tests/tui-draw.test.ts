@@ -223,5 +223,6 @@ test("pictures that are compared get as large as they can, and names that tell t
   assert.deepEqual(name({ path: "/p/a.png", version: old }, { path: "/p/a.png" }), ["Before · 1 min ago", "Now"]);
   assert.deepEqual(name({ path: "/p/a.png" }, { path: "/p/b.png" }), ["a.png", "b.png"]);
   assert.deepEqual(name({ path: "/p/x/a.png" }, { path: "/p/y/a.png" }), ["x/a.png", "y/a.png"]);
+  assert.deepEqual(name({ path: "/p/v1/out/a.png" }, { path: "/p/v2/out/a.png" }, { path: "/p/b.png" }), ["v1/out/a.png", "v2/out/a.png", "b.png"]);
   assert.deepEqual(name({ path: "/p/a.png", version: old }, { path: "/p/a.png" }, { path: "/p/b.png" }), ["a.png · Before · 1 min ago", "a.png · Now", "b.png"]);
 });

@@ -28,7 +28,7 @@ export const WORDS = {
   en: {
     all: "All", image: "Images", sound: "Audio", video: "Video", doc: "Docs", other: "Other", follow: "Latest", followShort: "Latest", close: "Close",
     hand: "To agent", asking: "The agent is waiting for an answer. Give it one first.", cantHand: "Couldn't hand this file over",
-    version: "Version", compare: "Compare", tick: "Tick pictures in the list", then: "Before", current: "Now",
+    version: "Version", compare: "Compare", tick: "Tick pictures in the list", most: (n) => `Up to ${n}`, then: "Before", current: "Now",
     copy: "Copy path", open: "Open", copied: "Path copied", folder: "Folder", firstOnly: "start only",
     now: "just now", minutes: (n) => `${n} min ago`, hours: (n) => `${n} h ago`, days: (n) => `${n} d ago`,
     looking: "Looking for files…", loading: "Loading…",
@@ -43,7 +43,7 @@ export const WORDS = {
   ja: {
     all: "すべて", image: "画像", sound: "音声", video: "動画", doc: "文書", other: "その他", follow: "最新を追う", followShort: "最新", close: "閉じる",
     hand: "AI に渡す", asking: "AI が返事を待っています。先に答えてください", cantHand: "このファイルは渡せませんでした",
-    version: "バージョン", compare: "比べる", tick: "一覧で画像にチェックしてください", then: "前", current: "今",
+    version: "バージョン", compare: "比べる", tick: "一覧で画像にチェックしてください", most: (n) => `${n}枚まで`, then: "前", current: "今",
     copy: "パスをコピー", open: "開く", copied: "パスをコピーしました", folder: "フォルダ", firstOnly: "先頭だけ表示",
     now: "たった今", minutes: (n) => `${n}分前`, hours: (n) => `${n}時間前`, days: (n) => `${n}日前`,
     looking: "探しています…", loading: "読み込み中…",
@@ -146,7 +146,10 @@ export function tiled(count, box, gap, caption, large) {
 }
 /** What to call each of the pictures that are compared: no more than it takes to tell them apart. */
 export const captions = (picks, words, age) => picks.map(({ path, version }) => {
-  const others = picks.filter(p => p.path !== path), name = others.some(p => baseName(p.path) === baseName(path)) ? path.split("/").slice(-2).join("/") : baseName(path);
+  const others = picks.filter(p => p.path !== path), end = (path, parts) => path.split("/").slice(-parts).join("/");
+  let parts = 1;
+  while (parts < path.split("/").length && others.some(p => end(p.path, parts) === end(path, parts))) parts++;
+  const name = end(path, parts);
   return [others.length ? name : null, version ? `${words.then} · ${age(version)}` : picks.some(p => p.path === path && p.version) ? words.current : null].filter(Boolean).join(" · ");
 });
 /** The next round scale. */
