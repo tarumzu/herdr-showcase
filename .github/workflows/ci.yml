@@ -45,10 +45,15 @@ jobs:
       # What README.md asks for on Linux, but for LibreOffice.
       - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg jq librsvg2-bin poppler-utils
       - run: npm test
-      # The oldest line of versions that README.md allows, to see that the TUI still runs with it.
+      # The TUI runs with the Node.js that people have. 24 is in `npm test`; these are the oldest line of
+      # versions that README.md allows, and the newest one with long-term support.
       - uses: actions/setup-node@v7.2.0
         with:
           node-version: 22
+      - run: node --test tests/tui-draw.test.ts tests/tui-pane.test.ts
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26
       - run: node --test tests/tui-draw.test.ts tests/tui-pane.test.ts
 
   mac:
