@@ -39,8 +39,7 @@ const element = (tag: string, source?: string, text?: string): Styled => {
         if (name === "when") { if (args[0]) (args[1] as Call)(styled as never); }
         else if (name === "child") el.kids.push(read(args[0]));
         else if (name === "children") el.kids.push(...(args[0] as unknown[]).map(read));
-        else if (name === "on_mouse_down") el.on[name] = args[1] as Handler;
-        else if (name.startsWith("on_")) el.on[name] = args[0] as Handler;
+        else if (name.startsWith("on_")) el.on[name] = args.at(-1) as Handler; // after the button, if it is for one
         else el.calls[name] = args;
         return styled;
       };
@@ -260,18 +259,27 @@ export class App {
     }
     await this.drawn();
   }
-  /** Presses the mouse at one point of an element, moves on to others and lets go there. It may leave the element. */
-  async drag(id: string, from: [number, number], ...to: [number, number][]) {
+  /** Presses the mouse at one point of an element, moves on to others and lets go there. It may leave the element.
+   *  What is given between two points is done with the button still down. */
+  async drag(id: string, from: [number, number], ...to: ([number, number] | (() => unknown))[]) {
     const el = this.find(id), width = Number(el.calls.w![0]), height = Number(el.calls.h![0]);
     const at = ([x, y]: [number, number]) => ({ position: { x: x + 12, y: y + 52 }, local_position: { x, y }, bounds: { width }, pressed_button: "left" });
+    let last = from;
+    const inside = () => last[0] >= 0 && last[1] >= 0 && last[0] <= width && last[1] <= height;
     el.on.on_mouse_down?.(at(from), this.cx);
     for (const point of to) {
-      const [x, y] = point, inside = x >= 0 && y >= 0 && x <= width && y <= height;
-      for (const now of [inside ? this.find(id) : null, this.screen]) now?.on.on_mouse_move?.(at(point), this.cx);
+      if (typeof point === "function") { await point(); continue; }
+      last = point;
+      this.moveMouse(at(point), inside() ? id : null);
       await this.drawn();
-      if (inside && point === to.at(-1)) this.find(id).on.on_click?.(at(point), this.cx);
     }
+    this.screen.on.on_window_mouse_up?.(at(last), this.cx);
+    if (inside() && this.has(id)) this.find(id).on.on_click?.(at(last), this.cx);
     await this.drawn();
+  }
+  moveMouse(e: Event, over: string | null = null) {
+    if (over && this.has(over)) this.find(over).on.on_mouse_move?.(e, this.cx);
+    this.screen.on.on_window_mouse_move?.(e, this.cx);
   }
   async key(...keys: string[]) {
     for (const keystroke of keys) this.view.key({ keystroke, modifiers: {} }, this.cx);

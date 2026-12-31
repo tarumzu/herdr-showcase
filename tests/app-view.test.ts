@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { typed } from "../herdr-app/src/common.ts";
 import { App } from "./herdr-app.ts";
 import { WINDOWS, pdf, png, read, until, wav, write } from "./helpers.ts";
 
@@ -386,7 +387,7 @@ test("a file is handed to the agent as if it was dropped, and nothing is sent", 
 });
 
 test("a part of a picture is marked, and the agent is told where it is", async () => {
-  const app = new App(), path = join(app.project, "shot.png"), named = `${WINDOWS ? path : path.replace(/[^\w./-]/g, "\\$&")} `, asked = () => app.pasted.at(-1)![1];
+  const app = new App(), path = join(app.project, "shot.png"), named = typed(path, WINDOWS)!, asked = () => app.pasted.at(-1)![1];
   app.make("shot.png", png(792, 396), 60); // half as large on the screen: 396 × 198
   await app.open();
   await app.until(() => app.about.includes("792×396"));
@@ -411,11 +412,18 @@ test("a part of a picture is marked, and the agent is told where it is", async (
   await app.click("hand");
   assert.equal(asked(), `${named}(the part at x 198-298, y 198-248 of 792x396) `);
   await app.key("0", "m");
-  await app.drag("preview-picture", [200, top + 100], [390, top + 150], [440, top + 700]); // out of the picture
+  await app.drag("preview-picture", [200, top + 100], [390, top + 150], [440, top + 700]); // let go out of the picture
+  app.moveMouse({ position: { x: 20, y: 60 }, pressed_button: "left" }); // on the way to something else that is pressed
   await app.key("a");
   assert.equal(asked(), `${named}(the part at x 400-792, y 200-396 of 792x396) `);
 
-  await app.key("m");
+  await app.key("m", "space");
+  await app.drag("preview-picture", [100, room / 2], [110, room / 2 + 10], // the start stays where it is on the picture
+    () => app.find("preview-picture").on.on_scroll_wheel!({ delta: { x: -50, y: 0 }, modifiers: {} }, app.cx), [150, room / 2 + 20]);
+  await app.key("a");
+  assert.equal(asked(), `${named}(the part at x 298-398, y 198-218 of 792x396) `);
+
+  await app.key("0", "m");
   await app.drag("preview-picture", [10, top + 10], [50, top + 30]);
   await app.drag("preview-picture", [60, top + 60], [61, top + 60]); // a click takes it away
   assert.ok(!app.has("part"));
@@ -455,6 +463,36 @@ test("while a part is marked no other file takes over, and it is gone when the p
   app.panes[0]!.terminal = null; // nobody to tell
   app.cx.notify();
   await app.until(() => !app.has("mark"));
+});
+
+test("what waited while a part was marked comes up, however that ends", async () => {
+  const app = await remade(2), mark = async () => { await app.until(() => app.has("mark")); await app.key("m"); await app.drag("preview-picture", [100, 200], [200, 300]); assert.ok(app.has("part")); };
+  await app.until(() => app.has("version-prev"));
+  await mark();
+  app.make("b.png", png(300, 50), 20);
+  await app.lists("b.png", ">a.png", "other.png");
+  await app.key("left"); // another version ends it
+  await app.lists(">b.png", "a.png", "other.png");
+  await app.until(() => app.about.includes("300×50"));
+
+  await mark();
+  app.make("c.png", png(310, 50), 15);
+  await app.lists("c.png", ">b.png", "a.png", "other.png");
+  app.make("b.png", png(301, 50), 17); // the picture itself is made again
+  await app.lists(">c.png", "b.png", "a.png", "other.png");
+
+  await mark();
+  const box = join(app.home, "data/showcase/open"), given = write(join(app.dir, "elsewhere/given.png"), png(80, 40));
+  write(join(box, "t1"), `${given.replaceAll("\\", "/")}\n`); // an agent shows one
+  app.watched.get(box.replaceAll("\\", "/"))!.tell!([join(box, "t1")]);
+  await app.lists("given.png", ">c.png", "b.png", "a.png", "other.png");
+  assert.ok(app.has("part"));
+  app.panes[0]!.terminal = null; // nobody to tell any more
+  app.cx.notify();
+  await app.until(() => !app.has("hand"));
+  await app.click("mark");
+  await app.lists(">given.png", "c.png", "b.png", "a.png", "other.png");
+  await app.until(() => app.about.includes("80×40") && !app.has("mark"));
 });
 
 test("a file is opened, shown in its folder, or its path copied", async () => {

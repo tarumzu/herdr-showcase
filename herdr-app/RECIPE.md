@@ -18,8 +18,8 @@ One column, all colors from `theme()`, 13px text. From top to bottom:
 2. **Preview**, the space that is left, with 12px padding:
    - *Picture:* fitted and centered, not enlarged by itself. Below it a 32px row: on the right −, the scale in
      percent and +. If the picture was made again, on the left ‹, `Version 2 / 3 · 5 min ago` and ›. Then a Compare
-     button, if there is another picture in the list or an earlier version is shown, and Mark. The buttons move closer
-     together below 340px.
+     button, if there is another picture in the list or an earlier version is shown, and Mark. These two have a 1px
+     border, as the buttons in 3 do. All of it moves closer together below 340px.
    - *Compared:* two to four pictures, drawn as if they were as wide as the widest, each under an 11px caption in `dim`: its name,
      or "Version 1" with its age and "Now" for versions of one file. The oldest is first. They are in one row or in several,
      whichever makes them largest.
@@ -33,12 +33,12 @@ One column, all colors from `theme()`, 13px text. From top to bottom:
    - *Markdown:* rendered. *Text, CSV, TSV:* a code block. Both can be selected and scrolled.
    - *HTML, Word, Excel, PowerPoint, RTF:* a picture of it, on white. HTML on Linux and Windows: its source.
    - *apk, aab, ipa, zip, dmg (Other):* a 44px box icon, the name, the size with the date and time,
-     and bordered Copy path and Finder (on Linux and Windows, Folder) buttons. Any other file that is dropped or
+     and the Copy path and Finder (on Linux and Windows, Folder) buttons. Any other file that is dropped or
      given by an agent is shown as text, else as Quick Look's picture, else like this.
 3. **Details, 44px**, with a border above. The file name over an 11px line in `dim`: pixel size for
    pictures and videos, "start only" for Office and RTF files, length, file size, age; those of the
    version that is shown. On the right To agent, filled with `solid`, if there is a terminal in the tab, then Copy path,
-   Finder and Open. Copy path and Finder aren't here if the preview has them, and Open isn't for apk, aab and ipa,
+   Finder and Open with a 1px border. Copy path and Finder aren't here if the preview has them, and Open isn't for apk, aab and ipa,
    which nothing on a computer opens, nor for programs and scripts, which it would run.
 4. **List**, up to 36% of the height, scrolling. Rows are 48px: a 36px thumbnail, or an icon for
    sounds, text and Other; the name over its folder; the age on the right. The chosen row has `selected`
@@ -88,7 +88,7 @@ be previewed, and a program that has to be installed first.
   and up to the picture's edge if the mouse goes past it. A click takes the frame away. It stays where it is when the
   picture is zoomed. To agent is then Part to agent, and types `(the part at x 20-220, y 20-120 of 792x396)` after the
   path, in pixels of the file. That ends it, and so does another file, version, filter, or the file made again.
-  Meanwhile new files are listed but don't take over the preview.
+  Meanwhile new files, also from an agent, are listed but don't take over the preview until it ends.
 - **Volume:** one for all sounds, kept for the next time.
 - **Filters:** choosing one moves the preview to a file of that kind, unless a sound is playing.
 - **Dragging:** a file dropped from another app is shown. Rows can be dragged out as file paths.
