@@ -186,6 +186,8 @@ Change the TypeScript, not them.
   `show.sh` opens a second pane.
 - Codex runs each command in a login shell (`zsh -lc`), where macOS puts `/usr/bin` first in `PATH`
   again, so `bin` has to be added in `~/.zprofile` too. Its sandbox can't reach Herdr; its hooks can.
+- Without `--no-daemon`, Codex 0.180 runs hooks and commands in a server that its sessions share. There
+  `HC_TERMINAL_ID` is empty, so neither the hook nor `bin/open` shows anything in Showcase.
 - `bin/open` leaves alone what a person types: its output is on the terminal. Gemini CLI gives
   commands a terminal of their own, so look for a second one among the parent processes.
 - The view's own Open must call `/usr/bin/open` by its full path, or `bin/open` sends the file back.
