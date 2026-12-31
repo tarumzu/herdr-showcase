@@ -96,7 +96,7 @@ export async function keptWhileWritten(program: string, before: string[], cache:
     let said = "";
     const src = join(dir, `${name}.png`), all = readdirSync(cache).length;
     write(src, png(w, h));
-    void ask("full", src, `${cache}/${name}-1-1`).then(out => { said = out; }, () => { said = "failed"; });
+    void ask("full", src, `${cache}/${name}-1-1`).then(out => { said = out; }, (error: Error) => { said = error.message; });
     for (let n = 0; !said; n++) {
       const content = Buffer.concat([png(w, h), Buffer.alloc(n)]);
       written.set(`${name} ${content.length}`, content);
