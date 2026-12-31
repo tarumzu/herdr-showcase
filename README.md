@@ -88,8 +88,8 @@ done
 ```
 
 With bash, use `~/.bashrc` and `~/.bash_profile`. What you type yourself still goes to the real `open`, and so do links, folders, web
-pages, zip and dmg files, and calls with options. Codex asks for your permission here, because of its sandbox, and has to be
-started with `codex --no-daemon`.
+pages, zip and dmg files, and calls with options. Codex asks for your permission here, because of its sandbox, and needs
+`--no-daemon` when you start it by typing: `codex --no-daemon`.
 
 </details>
 
@@ -166,8 +166,8 @@ done
 ```
 
 If you have `~/.bash_profile`, use it in place of `~/.profile`. With zsh, use `~/.zshrc` and `~/.zprofile`. What you type yourself still goes to the real `xdg-open`, and so do links, folders, web
-pages, zip and dmg files, and calls with options. Codex asks for your permission here, because of its sandbox, and has to be
-started with `codex --no-daemon`.
+pages, zip and dmg files, and calls with options. Codex asks for your permission here, because of its sandbox, and needs
+`--no-daemon` when you start it by typing: `codex --no-daemon`.
 
 </details>
 
@@ -352,11 +352,11 @@ Open the part for your agent. If the file exists already, add the new part to wh
 }
 ```
 
-Then start Codex with `codex --no-daemon`, enter `/hooks`, and trust the new hook. Codex skips it until you do.
+Then start Codex, enter `/hooks`, and trust the new hook. Codex skips it until you do.
 
-In Herdr, always start it that way, also when you go on with a conversation: `codex resume --no-daemon`. Otherwise a server
-that all your Codex sessions share runs the hooks and commands, and it doesn't know which terminal you are in. A Codex that
-you start from Herdr's menu is fine already.
+**In Herdr, Codex needs `--no-daemon`.** Herdr's **+** button adds it for you. When you type the command, add it yourself:
+`codex --no-daemon`, or `codex resume --no-daemon`. Without it, a server that all your Codex sessions share runs the hooks and
+commands. It doesn't know which terminal you are in, so nothing comes up in Showcase.
 
 </details>
 
