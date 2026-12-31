@@ -37,6 +37,50 @@ test("it is made once, and again when the source has changed", () => {
   assert.equal(media([`=${copy("platform", join(home, "update"))}/windows/showcase.cs`, "language"]).code, 9); // the plugin moved
 });
 
+test("earlier copies of a picture are found again", () => {
+  const dir = folder(), cache = `${slashes(dir)}/the cache`, src = join(dir, "a b.PNG"), key = (n: number) => `x1-${n}-5`;
+  for (const [n, text] of [[100, "one"], [200, "two"], [300, "two"], [400, "half"], [401, "three"], [500, "four"]] as const) { write(src, text); good("stash", cache, src, key(n), join(dir, "gone.png"), "y-1-1"); }
+  write(src, "changed since"); good("stash", cache, src, key(500)); // what is there stays
+  assert.equal(read(join(cache, `${key(500)}.png`)), "four");
+  for (const other of ["x1-450-5.thumb.png", "x1-450-5.jpg", "x12-450-5.png", "x1-450-5.png.77", "ax1-450-5.png"]) write(join(cache, other), "other");
+  // Not 200, which was only saved again, and not 400, which was only half written.
+  assert.equal(good("before", cache, key(500), "png"), "100\tx1-100-5.png\n300\tx1-300-5.png\n401\tx1-401-5.png\n");
+  assert.equal(good("before", cache, key(100), "png"), "");
+  assert.equal(good("before", join(dir, "no cache"), key(1), "png"), "");
+  write(src, Buffer.alloc(10000001)); good("stash", cache, src, key(600));
+  assert.ok(!existsSync(join(cache, `${key(600)}.png`)));
+});
+
+test("a copy keeps what it was, and only the newest stay", () => {
+  const dir = folder(), cache = `${slashes(dir)}/the cache`, src = write(join(dir, "a.png"), png(30, 20)), key = (n: number) => `x1-${n}-5`;
+  good("stash", cache, src, key(100));
+  write(src, png(60, 40)); // changed before anybody has looked again
+  assert.equal(good("full", src, `${cache}/${key(100)}`), `${key(100)}.png 30 20\n`);
+  assert.equal(good("full", src, `${cache}/${key(200)}`), `${key(200)}.png 60 40\n`);
+  write(join(cache, `${key(100)}.thumb.png`), "x");
+  for (let n = 202; n < 226; n += 2) { write(src, png(n, 40)); good("stash", cache, src, key(n)); }
+  assert.deepEqual(readdirSync(cache).sort(), Array.from({ length: 12 }, (_, i) => `${key(202 + 2 * i)}.png`));
+});
+
+test("which copies stay, and which are replaced", () => {
+  const dir = folder(), cache = `${slashes(dir)}/the cache`, src = join(dir, "a.png"), names = () => readdirSync(cache).sort();
+  for (const n of [100, 200]) { write(src, png(n, 20)); good("stash", cache, src, `x1-${n}-5`); }
+  for (let n = 300; n < 330; n += 2) good("stash", cache, src, `x1-${n}-5`); // saved again and again
+  assert.equal(names().length, 12);
+  assert.equal(good("before", cache, "x1-328-5", "png"), "100\tx1-100-5.png\n");
+  for (let n = 400; n < 440; n += 2) { write(src, png(n, 20)); good("stash", cache, src, `x1-${n}-5`); }
+  good("stash", cache, src, "x1-50-5"); // an old file was put back: its copy is needed now
+  assert.equal(names().length, 12);
+  assert.ok(names().includes("x1-50-5.png"));
+
+  const key = () => { const { mtimeMs, size } = statSync(src); return `${cache}/x2-${Math.floor(mtimeMs / 1000)}-${size}`; };
+  write(src, "<svg/>1"); utimesSync(src, 1.7e9, 1.7e9); write(join(dir, "b.svg"), "<svg/>1"); utimesSync(join(dir, "b.svg"), 1.7e9, 1.7e9);
+  good("full", join(dir, "b.svg"), key());
+  write(join(dir, "b.svg"), "<svg/>2"); utimesSync(join(dir, "b.svg"), 1.7e9, 1.7e9); // in the same second, and as long
+  good("full", join(dir, "b.svg"), key());
+  assert.equal(read(`${key()}.svg`), "<svg/>2");
+});
+
 test("root is the repository's folder, and never a whole home folder or disk", () => {
   const dir = folder(), sub = join(dir, "Repo/src/in");
   mkdirSync(sub, { recursive: true }); mkdirSync(join(dir, "Repo/.git"));
@@ -84,7 +128,7 @@ test("pictures: a thumbnail, a copy to show, and an exact bitmap", () => {
   assert.equal(good("thumbs", 90, src, join(dir, "out/1.png"), join(dir, "gone.png"), join(dir, "out/2.png"), src, join(dir, "out/3.png")), "1\n0\n1\n");
   assert.deepEqual([size(join(dir, "out/3.png")), existsSync(join(dir, "out/2.png"))], [[90, 60], false]);
   good("full", write(join(dir, "big.png"), png(5000, 10)), join(dir, "out/big"));
-  assert.deepEqual(size(join(dir, "out/big.png")), [4096, 8]);
+  assert.deepEqual(size(join(dir, "out/big.s.png")), [4096, 8]);
   assert.equal(good("full", write(join(dir, "a.svg"), "<svg/>"), out), "x.svg 0 0\n");
   assert.match(bad("full", write(join(dir, "bad.png"), "x"), join(dir, "out/bad")), /not a readable image/);
   assert.ok(!existsSync(join(dir, "out/bad.png")));

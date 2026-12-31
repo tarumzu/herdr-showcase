@@ -9,6 +9,9 @@
 #   media.sh folder <path>...                 succeeds if one of them is a folder
 #   media.sh thumb <src> <out.png> <edge>     small picture for the list
 #   media.sh full  <src> <out-without-ext>    copy to show: "<file name> <width> <height>"
+#   media.sh stash <cache> (<src> <key>)...   copies to compare with later, <cache>/<key>.<type>; not of big files
+#   media.sh before <cache> <key> <type>      earlier copies of the same picture, oldest first: "mtime<TAB>name".
+#                                             A key is "<name>-<mtime>-<size>"
 #   media.sh bitmap <src> <out.bmp> <width> <height>  exactly that size, uncompressed
 #   media.sh look  <src> <out.png> <edge> [seconds]  a picture of a video or document:
 #                                             "<width> <height>", and of a video its seconds and own size.
@@ -32,6 +35,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 LIMIT=30
 MAX_EDGE=4096
 MAX_TEXT=65536
+MAX_STASH=10000000
+MOST_COPIES=12
 tmp=
 
 # shellcheck source=herdr-app/mods/showcase/platform/macos/tools.sh
@@ -50,7 +55,32 @@ real_document() {
   esac
 }
 # A copy that can be replaced, also if the file itself is read-only.
-keep() { if cp "$1" "$2.$$" && chmod u+w "$2.$$"; then mv -f "$2.$$" "$2"; else rm -f "$2.$$"; return 1; fi; }
+keep() { if clone "$1" "$2.$$" && chmod u+w "$2.$$" && touch "$2.$$"; then mv -f "$2.$$" "$2"; else rm -f "$2.$$"; return 1; fi; }
+# The copies of one picture, whatever their times are: <cache> <key> <type>.
+# shellcheck disable=SC2010
+copies() { LC_ALL=C ls "$1" | LC_ALL=C grep -E "^${2%%-*}-[0-9]+-[0-9]+\\.$3\$" | sort -t- -k2,2n; }
+# Says of each, oldest first, whether it is a version of its own: "real x-1-2.png". Those that were only half written or
+# only saved again are "same". The last is always real.
+judge() {
+  while [ $# -gt 1 ]; do
+    copy=$1
+    shift
+    this=${copy#*-} next=${1#*-}
+    if [ $((${next%%-*} - ${this%%-*})) -ge 2 ] && ! cmp -s "$copy" "$1"; then echo "real $copy"; else echo "same $copy"; fi
+  done
+  if [ $# = 1 ]; then echo "real $1"; fi
+}
+# Leaves so many copies of the picture that a new one, <cache> <key> <type>, belongs to. First those go that aren't versions.
+thin() (
+  cd "$1" || exit
+  # shellcheck disable=SC2046
+  set -- "$2.$3" $(copies . "$2" "$3")
+  new=$1
+  shift
+  [ $# -gt "$MOST_COPIES" ] || exit 0
+  { judge "$@" | sed -n 's/^same //p'; printf '%s\n' "$@"; } | grep -vxF "$new" | awk '!seen[$0]++' | head -n $(($# - MOST_COPIES)) |
+    while read -r old; do rm -f "$old" "${old%.*}.thumb.png" "${old%.*}.s.png"; done # not what is shown of an earlier one
+)
 png_size() { LC_ALL=C od -An -tu1 -j16 -N8 "$1" | awk 'NF { print ($1 * 256 + $2) * 65536 + $3 * 256 + $4, ($5 * 256 + $6) * 65536 + $7 * 256 + $8 }'; }
 
 case "$1" in
@@ -118,29 +148,61 @@ bitmap)
 full)
   mkdir -p "$(dirname "$3")"
   ext=$(lower_ext "$2")
+  case "$ext" in png | jpg | jpeg | gif | webp | bmp | svg) native=1 ;; *) native=0 ;; esac
+  # A copy that was made for this name stays as it is: the file may have changed since, and gets another name then.
+  # Only if it was written twice in one second, and as long, the name is the same.
+  src=$2 copy=$3.$ext
+  if [ "$native" = 1 ] && [ -s "$copy" ]; then
+    case "$3" in *-"$(printf '%s\0' "$2" | facts | awk -F'\t' '{ print $1 "-" $2 }')") cmp -s "$2" "$copy" || keep "$2" "$copy" ;; esac
+    src=$copy
+    touch "$copy"
+  fi
   if [ "$ext" = svg ]; then
-    keep "$2" "$3.svg" && echo "$(basename "$3").svg 0 0"
+    if [ "$src" = "$2" ]; then keep "$2" "$copy" || exit 1; fi
+    echo "$(basename "$copy") 0 0"
     exit
   fi
-  size=$(picture_size "$2") || exit
+  size=$(picture_size "$src") || exit
   read -r w h turned <<EOF
 $size
 EOF
   if [ "$w" -eq 0 ] || [ "$h" -eq 0 ]; then echo "not a readable image" >&2; exit 1; fi
   big=0
   if [ "$w" -gt "$MAX_EDGE" ] || [ "$h" -gt "$MAX_EDGE" ]; then big=1; fi
-  case "$ext" in png | jpg | jpeg | gif | webp | bmp) native=1 ;; *) native=0 ;; esac
   if [ "$native" = 1 ] && [ "$big" = 0 ] && [ "${turned:-0}" = 0 ]; then
-    out=$3.$ext
-    keep "$2" "$out" || exit 1
+    out=$copy
+    if [ "$src" = "$2" ]; then keep "$2" "$out" || exit 1; fi
   else
     out=$3.png
+    if [ "$ext" = png ]; then out=$3.s.png; fi # beside a copy as it is
     if [ "$big" = 1 ]; then edge=$MAX_EDGE; else edge=; fi
     part "$out"
-    picture "$2" "$part" $edge || rm -f "$part"
+    picture "$src" "$part" $edge || rm -f "$part"
     place "$out" || exit 1
   fi
   echo "$(basename "$out") $w $h"
+  ;;
+stash)
+  to=$2
+  shift 2
+  mkdir -p "$to"
+  while [ $# -gt 1 ]; do
+    type=$(lower_ext "$1")
+    copy=$to/$2.$type
+    if [ ! -s "$copy" ] && [ -r "$1" ] && on_disk "$1" && [ "$(wc -c <"$1")" -le "$MAX_STASH" ] && keep "$1" "$copy"; then
+      thin "$to" "$2" "$type"
+    fi
+    shift 2
+  done
+  exit 0
+  ;;
+before)
+  cd "$2" 2>/dev/null || exit 0
+  now=${3#*-}
+  # The names hold nothing that a shell would split.
+  # shellcheck disable=SC2046
+  set -- $(copies . "$3" "$4" | awk -F- -v now="${now%%-*}" '$2 <= now')
+  judge "$@" | sed '$d' | awk -F'[ -]' '$1 == "real" { print $3 "\t" substr($0, 6) }' | tail -n 10
   ;;
 look)
   [ "$4" -gt 160 ] || on_disk "$2" || exit 1 # for the list, which shouldn't make iCloud download everything
@@ -249,5 +311,5 @@ sweep)
   mkdir -p "$@" && find "$@" -type f -mtime +2 -delete 2>/dev/null
   exit 0
   ;;
-*) echo "usage: media.sh root|scan|facts|locate|folder|thumb|bitmap|full|look|page|text|wave|play|stop|volume|hush|open|reveal|copy|language|inbox|sweep" >&2; exit 2 ;;
+*) echo "usage: media.sh root|scan|facts|locate|folder|thumb|stash|before|bitmap|full|look|page|text|wave|play|stop|volume|hush|open|reveal|copy|language|inbox|sweep" >&2; exit 2 ;;
 esac

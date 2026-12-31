@@ -163,3 +163,47 @@ test("open starts one pane per tab, and then goes back to it", { skip: WINDOWS }
   const fresh = "plugin pane open --plugin tarumzu.showcase --entrypoint view --target-pane w1:p1 --direction right --no-focus";
   assert.deepEqual(read(log).trim().split("\n"), [fresh, "plugin pane focus w1:p2", fresh]);
 });
+
+test("a file is typed into the agent's pane, without Enter, unless it waits for an answer", { skip: WINDOWS }, async t => {
+  const dir = folder(), project = join(dir, "my project"), log = join(dir, "log"), list = join(dir, "panes.json"), file = write(join(project, "one.png"), png(4, 4));
+  const herdr = write(join(dir, "herdr"), `#!/bin/sh\nif [ "$1 $2" = "pane list" ]; then cat "${list}"; else printf '<%s>' "$@" >> "${log}"; echo >> "${log}"; fi\n`, 0o755);
+  const panes = (status: string, agent: string | null) => write(list, JSON.stringify({ result: { panes: [
+    { pane_id: "w1:p1", tab_id: "w1:t1", cwd: project }, { pane_id: "w1:p2", tab_id: "w1:t1", cwd: project }, { pane_id: "w1:p3", tab_id: "w1:t1", cwd: project, agent, agent_status: status }, { pane_id: "w2:p4", tab_id: "w1:t2", cwd: project, agent: "codex", agent_status: "idle" }] } }));
+  panes("blocked", "claude");
+  const v = start(project, join(dir, "state"), { HERDR_BIN_PATH: herdr, HERDR_TAB_ID: "w1:t1", HERDR_PANE_ID: "w1:p2", HERDR_PLUGIN_CONTEXT_JSON: JSON.stringify({ focused_pane_id: "w1:p1" }) });
+  t.after(() => v.child.kill());
+  await v.shows(/one\.png/);
+  v.type("a");
+  await v.shows(/waiting for an answer/);
+  assert.equal(read(log), "");
+  panes("idle", "claude");
+  v.type("a");
+  const path = file.replaceAll(" ", "\\ ");
+  assert.ok(await until(() => read(log).includes("focus")), read(log));
+  assert.equal(read(log), `<pane><send-text><w1:p3><\x1b[200~${path} \x1b[201~>\n<agent><focus><w1:p3>\n`);
+  write(log, "");
+  panes("unknown", null); // no agent: the shell that was used last
+  v.type("a");
+  assert.ok(await until(() => read(log)));
+  await sleep(300);
+  assert.equal(read(log), `<pane><send-text><w1:p1><${path} >\n`);
+});
+
+test("a picture that was made again can be compared with what it was", async t => {
+  const dir = folder(), project = join(dir, "project"), file = write(join(project, "one.png"), png(40, 20));
+  utimesSync(file, 1.7e9, 1.7e9);
+  const state = join(dir, "state"), v = start(project, state), cached = () => readdirSync(join(state, "cache")).filter(f => /^[0-9a-z]+-1700000000-\d+\.png$/.test(f)).length;
+  t.after(() => v.child.kill());
+  await v.shows(/40×20/);
+  assert.ok(await until(cached));
+  await sleep(1000); // the watcher takes a moment to start
+  v.type("");
+  write(file, png(60, 30));
+  await v.shows(/version 2 \/ 2/i);
+  await v.shows(/60×30/);
+  v.type("\x1b[D "); // Space does nothing here, but draws again before the picture is ready
+  await v.shows(/version 1 \/ 2[\s\S]*40×20/i);
+  assert.ok(await until(() => readdirSync(join(state, "cache")).some(f => /-1700000000-\d+\.v\.png\.\d+x\d+/.test(f))), "the earlier picture wasn't drawn");
+  v.type("\x1b[C");
+  await v.shows(/version 2 \/ 2[\s\S]*60×30/i);
+});

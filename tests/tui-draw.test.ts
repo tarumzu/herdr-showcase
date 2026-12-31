@@ -2,10 +2,11 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { stripVTControlCharacters as plain } from "node:util";
 import type { Item, Kind, Shown } from "../herdr-app/src/common.ts";
-import { WORDS, volumeAt, volumeFrom, volumeStep, volumeText } from "../herdr-app/src/common.ts";
+import { FITTED, captions, WORDS, findVersions, laid, moved, nextScale, partner, showVersion, tiled, typed, volumeAt, volumeFrom, volumeStep, volumeText, zoomed } from "../herdr-app/src/common.ts";
 import type { View } from "../herdr-tui/draw.ts";
 import { blocks, clean, cut, frame, kitty, read as parse, slider, waveform, width, wrap } from "../herdr-tui/draw.ts";
 import { REPO, WINDOWS, folder, read, sh, write } from "./helpers.ts";
@@ -159,4 +160,69 @@ test("the volume comes back as it was, also after muting", () => {
   assert.deepEqual(volumeStep({ level: 10, muted: false }, -10), { level: 10, muted: true });
   assert.deepEqual(volumeStep({ level: 10, muted: true }, 10), { level: 10, muted: false });
   assert.deepEqual(volumeStep({ level: 10, muted: true }, -10), { level: 10, muted: true });
+});
+
+test("a path is typed as one word, and never as a line of its own", () => {
+  assert.equal(typed("/p/plain-1.png", false), "/p/plain-1.png ");
+  assert.equal(typed("/p/写真 (1)'s $x.png", false), "/p/写真\\ \\(1\\)\\'s\\ \\$x.png ");
+  assert.equal(typed("C:\\p\\one.png", true), "C:\\p\\one.png ");
+  assert.equal(typed("C:\\p q\\one.png", true), '"C:\\p q\\one.png" ');
+  for (const odd of ["/p/a\nrm b.png", "/p/a\x1b[201~.png", "/p/a\rb.png"]) assert.equal(typed(odd, false), null);
+  if (process.platform !== "win32") for (const path of ["/p/a b;c&d|e.png", "/p/#x `y` \"z\" \\w *?.png", "/p/{a,b} ~ ！é.png"])
+    assert.equal(execFileSync("/bin/sh", ["-c", `printf %s ${typed(path, false)}`], { encoding: "utf8" }), path);
+});
+
+test("a file goes to the agent, and to the last terminal if there is none", () => {
+  const pane = (id: string, agent: boolean) => ({ id, agent }), a = pane("a", true), b = pane("b", true), shell = pane("shell", false), isAgent = (p: { agent: boolean }) => p.agent;
+  assert.equal(partner([a, b, shell], b, isAgent), b);
+  assert.equal(partner([shell, a, b], shell, isAgent), a);
+  assert.equal(partner([shell], shell, isAgent), shell);
+  assert.equal(partner([], undefined, isAgent), null);
+});
+
+test("a picture is zoomed around a point, and moved up to its edges", () => {
+  const own = { width: 1000, height: 500 }, box = { width: 400, height: 400 }, fitted = laid(own, box, FITTED);
+  assert.deepEqual(fitted, { fit: 0.4, scale: 0.4, width: 400, height: 200, left: 0, top: 100 });
+  const at = { x: 100, y: 150 }, look = zoomed(own, box, FITTED, 2, at), after = laid(own, box, look); // the picture's point 0.25, 0.25
+  assert.ok(Math.abs(after.left + 0.25 * after.width - at.x) <= 1 && Math.abs(after.top + 0.25 * after.height - at.y) <= 1);
+  const corner = laid(own, box, moved(own, box, look, { x: 9999, y: 9999 }));
+  assert.deepEqual([corner.left, corner.top], [0, 0]);
+  const other = moved(own, box, look, { x: -9999, y: -9999 }), end = laid(own, box, other);
+  assert.deepEqual([end.left + end.width, end.top + end.height], [400, 400]);
+  const back = laid(own, box, moved(own, box, other, { x: 10, y: 0 })); // it turns at once
+  assert.equal(back.left, end.left + 10);
+  assert.deepEqual(laid(own, box, zoomed(own, box, look, 0.2)), { fit: 0.4, scale: 0.2, width: 200, height: 100, left: 100, top: 150 });
+  assert.equal(zoomed(own, box, look, 99).scale, 8);
+  assert.equal(zoomed({ width: 100000, height: 10 }, box, FITTED, 0).scale, 0.004); // never smaller than it fits
+  assert.deepEqual([nextScale(0.4, 1), nextScale(0.4, -1), nextScale(1, 1), nextScale(1, -1), nextScale(8, 1), nextScale(0.004, -1)], [0.5, 0.25, 1.5, 0.75, 8, 0.004]); // smaller never makes it larger
+});
+
+test("earlier versions are found, turned to, and left out once they are gone", async () => {
+  const asked: string[] = [], shown: Shown = { key: "x-30-3", status: "ready", file: "c/x-30-3.png", w: 9, h: 9 };
+  const media = async (...args: (string | number)[]) => { asked.push(args.join(" ")); return args[0] === "before" ? "10\tx-10-1.png\n20\tx-20-2.png\n" : ""; };
+  await findVersions(media, "c", item("a.png", "image"), shown);
+  assert.deepEqual([asked, shown.at, shown.before?.map(v => v.size)], [["before c x-30-3 png"], 2, [1, 2]]);
+  const draw = async (file: string, name: string) => { if (file === "x-10-1.png") throw new Error("gone"); return { file: name, w: 1, h: 1 }; };
+  await showVersion(shown, 1, draw);
+  assert.deepEqual([shown.file, shown.w, shown.at], ["x-20-2.v", 1, 1]);
+  await showVersion(shown, 0, draw); // that one is gone: the next is the first now
+  assert.deepEqual([shown.file, shown.at, shown.before?.length], ["x-20-2.v", 0, 1]);
+  await showVersion(shown, 5, draw);
+  assert.deepEqual([shown.file, shown.w, shown.at], ["c/x-30-3.png", 9, 1]);
+  await findVersions(media, "c", item("a.jpg", "image"), { key: "y-1-1", status: "ready", file: "c/y-1-1.png" }); // turned upright: the copy is made first
+  assert.equal(asked[1], "stash c /p/a.jpg y-1-1");
+});
+
+test("pictures that are compared get as large as they can, and names that tell them apart", () => {
+  const wide = (cell: { width: number; height: number }) => Math.min(cell.width, cell.height * 1.6), box = { width: 400, height: 900 };
+  assert.deepEqual(tiled(2, box, 10, 20, wide), { columns: 1, cell: { width: 400, height: 425 }, size: 400 });
+  assert.deepEqual(tiled(2, { width: 900, height: 300 }, 10, 20, wide), { columns: 2, cell: { width: 445, height: 280 }, size: 445 });
+  assert.equal(tiled(4, { width: 900, height: 600 }, 10, 20, wide).columns, 2);
+  assert.equal(tiled(3, { width: 2000, height: 300 }, 10, 20, wide).columns, 3);
+  const old = { file: "x", mtime: 1, size: 1 }, name = (...picks: { path: string; version?: typeof old }[]) => captions(picks, { then: "Before", current: "Now" }, () => "1 min ago");
+  assert.deepEqual(name({ path: "/p/a.png", version: old }, { path: "/p/a.png" }), ["Before · 1 min ago", "Now"]);
+  assert.deepEqual(name({ path: "/p/a.png" }, { path: "/p/b.png" }), ["a.png", "b.png"]);
+  assert.deepEqual(name({ path: "/p/x/a.png" }, { path: "/p/y/a.png" }), ["x/a.png", "y/a.png"]);
+  assert.deepEqual(name({ path: "/p/v1/out/a.png" }, { path: "/p/v2/out/a.png" }, { path: "/p/b.png" }), ["v1/out/a.png", "v2/out/a.png", "b.png"]);
+  assert.deepEqual(name({ path: "/p/a.png", version: old }, { path: "/p/a.png" }, { path: "/p/b.png" }), ["a.png · Before · 1 min ago", "a.png · Now", "b.png"]);
 });

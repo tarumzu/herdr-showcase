@@ -16,28 +16,35 @@ One column, all colors from `theme()`, 13px text. From top to bottom:
    filter for each kind that has files: Images, Audio, Video, Docs, Other. A 1px divider, then
    Latest. In a dialog, also Close.
 2. **Preview**, the space that is left, with 12px padding:
-   - *Picture:* fitted and centered, never enlarged.
+   - *Picture:* fitted and centered, not enlarged by itself. Below it a 32px row: on the right −, the scale in
+     percent and +. If the picture was made again, on the left ‹, `Version 2 / 3 · 5 min ago` and ›. Then a Compare
+     button, if there is another picture in the list or an earlier version is shown.
+   - *Compared:* two to four pictures, drawn as if they were as wide as the widest, each under an 11px caption in `dim`: its name,
+     or "Before" with its age and "Now" for versions of one file. The oldest is first. They are in one row or in several,
+     whichever makes them largest.
    - *Sound:* 72 bars, up to 560px wide and 24–120px tall, `accent` up to the playhead and `border`
      after it. Below them, just as wide, the position, a seek bar and the length. Below that a 40px round
      play/pause button in `solid` in the middle, and on the right a speaker that mutes and an 88px volume bar.
      Both bars are 4px high, `accent` up to a 12px knob and `border` after it.
    - *Video:* a still with a 48px round play button in the middle.
-   - *PDF:* one page on white with a 1px border. With more than one page, a 32px row below it with
-     ‹, `2 / 5` and ›.
+   - *PDF:* one page on white with a 1px border. With more than one page, ‹, `2 / 5` and ›
+     on the left of the row below it.
    - *Markdown:* rendered. *Text, CSV, TSV:* a code block. Both can be selected and scrolled.
    - *HTML, Word, Excel, PowerPoint, RTF:* a picture of it, on white. HTML on Linux and Windows: its source.
    - *apk, aab, ipa, zip, dmg (Other):* a 44px box icon, the name, the size with the date and time,
      and bordered Copy path and Finder (on Linux and Windows, Folder) buttons. Any other file that is dropped or
      given by an agent is shown as text, else as Quick Look's picture, else like this.
 3. **Details, 44px**, with a border above. The file name over an 11px line in `dim`: pixel size for
-   pictures and videos, "start only" for Office and RTF files, length, file size, age. On the right
-   Copy path, Finder and Open; not the first two if the preview has them, and not Open for apk, aab
-   and ipa, which nothing on a computer opens, nor for programs and scripts, which it would run.
+   pictures and videos, "start only" for Office and RTF files, length, file size, age; those of the
+   version that is shown. On the right To agent, if there is a terminal in the tab, Copy path, Finder and
+   Open. Copy path and Finder aren't here if the preview has them, and Open isn't for apk, aab and ipa,
+   which nothing on a computer opens, nor for programs and scripts, which it would run.
 4. **List**, up to 36% of the height, scrolling. Rows are 48px: a 36px thumbnail, or an icon for
    sounds, text and Other; the name over its folder; the age on the right. The chosen row has `selected`
-   behind it.
+   behind it. While comparing, only pictures are listed, each with a 16px box to tick on the right.
+   With four ticked, the other boxes are faint and do nothing, and "Up to 4" is next to Compare.
 
-Narrower than 340px, the folder name, Copy path and Finder go away. Below 380px the header's buttons
+Narrower than 340px, the folder name goes away, and below 400px Copy path and Finder. Below 380px the header's buttons
 move closer together, so that they fit down to about 300px. The filters scroll sideways below that.
 
 All wording exists in English and Japanese. Japanese is used if it is the first of the
@@ -56,13 +63,23 @@ be previewed, and a program that has to be installed first.
   plays; it catches up when the sound ends or is paused and something changes. Choosing a file by
   hand turns following off.
 - **Changed files:** a file rewritten on disk is loaded again. A deleted one leaves the list.
-- **Clicks:** a row shows that file. A picture or page switches between fitted and actual size, and
-  scrolls when larger than its space. A video opens in the default app. The waveform seeks. The
+- **Clicks:** a row shows that file. A picture or page switches between fitted and actual size. A video opens in the default app. The waveform seeks. The
   seek bar moves the position when it is let go, the volume bar is heard at once. Dragged to nothing it mutes, and
   the speaker brings back the volume from before.
 - **Keys:** up/down or k/j step through the list. Space plays or pauses a sound, opens a video, or
-  switches between fitted and actual size. Left/right move 5 seconds in a sound or one page in a PDF.
-  Minus and plus change the volume by 10, and M mutes.
+  switches between fitted and actual size. Left/right move 5 seconds in a sound, one page in a PDF or one
+  version of a picture. Minus and plus change the volume by 10, or zoom a picture. M mutes, 0 fits the picture,
+  S is Compare, X ticks the chosen picture and A is To agent.
+- **Zoom:** from 10% to 800%, in steps with the buttons, freely with a pinch or the wheel with Ctrl or Cmd, around
+  the pointer. The wheel or a drag moves a picture that is larger than its space, up to its edges. Another file
+  starts fitted; the same file made again keeps the zoom.
+- **Versions:** each picture in the list up to 10 MB is copied when it is seen, and what is drawn of a document when it is
+  looked at. Up to ten earlier ones are offered, without those that were the same as the next or replaced within two seconds.
+- **Comparing:** nothing is compared by itself, as a name may have been used again for something else. Compare ticks
+  the picture that is shown; with an earlier version, that and the file as it is now. All zoom and move together. A
+  filter, Latest or a file from an agent ends it.
+- **To agent:** types the path into the terminal of the tab where an agent runs, preferably the one used last, and moves
+  the keyboard there. It never presses Enter, and does nothing but say so while the agent waits for an answer.
 - **Volume:** one for all sounds, kept for the next time.
 - **Filters:** choosing one moves the preview to a file of that kind, unless a sound is playing.
 - **Dragging:** a file dropped from another app is shown. Rows can be dragged out as file paths.

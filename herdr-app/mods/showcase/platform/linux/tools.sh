@@ -41,6 +41,7 @@ plain() {
   name=$tmp/picture.${1##*.}
   ln -sf "$1" "$name"
 }
+clone() { cp "$1" "$2"; }
 picture_size() {
   need ffprobe ffmpeg
   plain "$1"

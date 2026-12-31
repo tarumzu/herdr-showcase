@@ -12,7 +12,7 @@ Linux and Windows.
 
 | | Files | In Showcase |
 |---|---|---|
-| **Pictures** | png, jpg, gif, webp, svg, bmp, tiff, heic, avif | Click for actual size |
+| **Pictures** | png, jpg, gif, webp, svg, bmp, tiff, heic, avif | Zoom in, and compare up to four side by side |
 | **Sounds** | mp3, wav, m4a, aac, aiff, flac, caf, ogg, opus | A player with a waveform, a seek bar and a volume that stays as you set it |
 | **Videos** | mp4, mov, m4v, webm | A still. Click to play in your default app |
 | **Documents** | pdf, md, txt, csv, tsv, html, Word, Excel, PowerPoint, rtf | PDF page by page, and text you can select |
@@ -238,6 +238,16 @@ Press `Ctrl+Shift+P` (`Cmd+Shift+P` on macOS), type `showcase`, and choose one:
 
 You can drop a file on Showcase to see it, and drag one from the list into a terminal.
 
+- **To agent** types the file's path into your agent's input, so that you can go on with what should change.
+  It isn't sent until you press `Enter`. The path passes through the clipboard: a text you had copied is put back,
+  a picture isn't.
+- **Zoom** with a pinch, with `Ctrl` or `Cmd` and the mouse wheel, or with **−** and **+**. Drag the picture to move it.
+  A click switches between fitted and actual size.
+- **Compare** adds a box to each picture in the list. The ones you tick, up to four, are shown side by side and zoom
+  together.
+- **‹ Version 2 / 3 ›** appears once a file with the same name and place was made again. Go back to an earlier version, and
+  **Compare** puts it next to the file as it is now.
+
 ### In the TUI
 
 ![Herdr's TUI with Showcase beside a terminal: a picture, its size and age, and the list of files](screenshots/tui.png)
@@ -246,15 +256,21 @@ Press the key you set, or run `herdr plugin action invoke` with the command you 
 or move to it. Pictures are sharp in terminals with the Kitty graphics protocol, such as Ghostty and kitty.
 Others get blocks of color.
 
+`a` types the file's path into your agent's input, without sending it. Once a picture was made again, `←` and `→` go
+through its versions.
+
 ### Keys
 
 | Key | | Where |
 |---|---|---|
 | `↑` `↓` or `k` `j` | Previous or next file | Both |
+| `a` | Type the file's path into the agent's input | Both |
 | `Space` | Play or pause a sound, or open a video. In the app also: a picture fitted or in actual size | Both |
-| `←` `→` | Back or forward 5 seconds in a sound, or one page in a PDF | Both |
-| `-` `+` | Quieter or louder | Both |
+| `←` `→` | Back or forward 5 seconds in a sound, one page in a PDF, or one version of a picture | Both |
+| `-` `+` | Quieter or louder. In the app also: zoom a picture | Both |
 | `m` | Mute | Both |
+| `0` | Fit the picture again | App |
+| `s` `x` | Compare, and tick the chosen picture | App |
 | `PgUp` `PgDn` | Scroll a text | TUI |
 | `o` `r` `c` | Open the file, show it in its folder, or copy its path | TUI |
 | `f` `l` | Show one kind of file, or turn **Latest** on or off | TUI |
@@ -437,6 +453,8 @@ documentation but haven't been tried yet, and none has been tried on Windows.
 - Source code and settings files aren't listed, because every edit would come up as the newest file.
 - It lists the newest 30 files of each kind, up to eight folders deep, and skips folders such as
   `node_modules`. In a home folder or at the top of a disk it only looks at the folder itself.
+- Earlier versions are the ones Showcase saw while it was open, of pictures up to 10 MB and of documents you looked at.
+  It keeps up to ten of each, for about two days.
 - Text is shown up to 64 KB. What is inside a package isn't shown.
 - A program or script that an agent shows you can be read, but not opened from here, as that would run it.
 - A file that is only in iCloud or OneDrive has no small picture in the list until it is downloaded.
@@ -446,7 +464,7 @@ documentation but haven't been tried yet, and none has been tried on Windows.
 
 **What it touches.** Showcase doesn't use the network. It reads the files it lists, plus any you or an agent open in
 it, and runs programs of your system, the ones named under [Set up](#set-up), and Herdr's own. Copies for display
-are kept in `~/.config/herdr-app/data/showcase`, or for the TUI in the plugin's state folder. Those older than two days are deleted the next time it opens.
+and for comparing are kept in `~/.config/herdr-app/data/showcase`, or for the TUI in the plugin's state folder. Those older than two days are deleted the next time it opens.
 
 **To remove it** from the desktop app, delete `~/.config/herdr-app/mods/showcase` and
 `~/.config/herdr-app/data/showcase`. From the TUI, run `herdr plugin uninstall tarumzu.showcase`. Then take out

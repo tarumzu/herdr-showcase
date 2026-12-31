@@ -1,7 +1,7 @@
 // media.sh with the tools of the system the tests run on: macOS, or Linux with what README.md lists.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, utimesSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -50,10 +50,65 @@ test("pictures: a thumbnail, and a copy to show", () => {
   assert.equal(good("full", src, join(dir, "out/f")), "f.png 300 200\n");
   assert.match(bad("full", broken, join(dir, "out/b")), /not a readable image/);
   assert.equal(good("full", write(join(dir, "v.svg"), "<svg/>"), join(dir, "out/v")), "v.svg 0 0\n");
-  assert.equal(good("full", write(join(dir, "huge.png"), png(5000, 10)), join(dir, "out/h")), "h.png 5000 10\n");
-  assert.equal(size(join(dir, "out/h.png"))[0], 4096);
+  assert.equal(good("full", write(join(dir, "huge.png"), png(5000, 10)), join(dir, "out/h")), "h.s.png 5000 10\n");
+  assert.equal(size(join(dir, "out/h.s.png"))[0], 4096);
   convert(src, join(dir, "c.tiff"));
   assert.equal(good("full", join(dir, "c.tiff"), join(dir, "out/c")), "c.png 300 200\n");
+});
+
+test("earlier copies of a picture are found again", () => {
+  const dir = folder(), cache = join(dir, "the cache"), src = join(dir, "a b.PNG"), key = (n: number) => `x1-${n}-5`;
+  for (const [n, text] of [[100, "one"], [200, "two"], [300, "two"], [400, "half"], [401, "three"], [500, "four"]] as const) { write(src, text); good("stash", cache, src, key(n), join(dir, "gone.png"), "y-1-1"); }
+  write(src, "changed since"); good("stash", cache, src, key(500)); // what is there stays
+  assert.equal(read(join(cache, `${key(500)}.png`)), "four");
+  for (const other of ["x1-450-5.thumb.png", "x1-450-5.jpg", "x12-450-5.png", "x1-450-5.png.77", "ax1-450-5.png"]) write(join(cache, other), "other");
+  // Not 200, which was only saved again, and not 400, which was only half written.
+  assert.equal(good("before", cache, key(500), "png"), "100\tx1-100-5.png\n300\tx1-300-5.png\n401\tx1-401-5.png\n");
+  assert.equal(good("before", cache, key(300), "png"), "100\tx1-100-5.png\n");
+  assert.equal(good("before", cache, key(100), "png"), "");
+  assert.equal(good("before", join(dir, "no cache"), key(1), "png"), "");
+  write(src, Buffer.alloc(10000001)); good("stash", cache, src, key(600));
+  assert.ok(!existsSync(join(cache, `${key(600)}.png`)));
+  assert.ok(Date.now() - statSync(join(cache, `${key(100)}.png`)).mtimeMs < 60000); // or it would be swept at once
+});
+
+test("a copy keeps what it was, and only the newest stay", () => {
+  const dir = folder(), cache = join(dir, "the cache"), src = write(join(dir, "a.png"), png(30, 20)), key = (n: number) => `x1-${n}-5`;
+  good("stash", cache, src, key(100));
+  write(src, png(60, 40)); // changed before anybody has looked again
+  assert.equal(good("full", src, `${cache}/${key(100)}`), `${key(100)}.png 30 20\n`);
+  assert.equal(good("full", src, `${cache}/${key(200)}`), `${key(200)}.png 60 40\n`);
+  write(join(cache, `${key(100)}.thumb.png`), "x");
+  for (let n = 202; n < 226; n += 2) { write(src, png(n, 40)); good("stash", cache, src, key(n)); }
+  assert.deepEqual(readdirSync(cache).sort(), Array.from({ length: 12 }, (_, i) => `${key(202 + 2 * i)}.png`));
+});
+
+test("which copies stay, and which are replaced", () => {
+  const dir = folder(), cache = join(dir, "the cache"), src = join(dir, "a.png"), names = () => readdirSync(cache).sort();
+  for (const n of [100, 200]) { write(src, png(n, 20)); good("stash", cache, src, `x1-${n}-5`); }
+  for (let n = 300; n < 330; n += 2) good("stash", cache, src, `x1-${n}-5`); // saved again and again
+  assert.equal(names().length, 12);
+  assert.equal(good("before", cache, "x1-328-5", "png"), "100\tx1-100-5.png\n");
+  for (let n = 400; n < 440; n += 2) { write(src, png(n, 20)); good("stash", cache, src, `x1-${n}-5`); }
+  good("stash", cache, src, "x1-50-5"); // an old file was put back: its copy is needed now
+  assert.equal(names().length, 12);
+  assert.ok(names().includes("x1-50-5.png"));
+
+  const key = () => { const { mtimeMs, size } = statSync(src); return `${cache}/x2-${Math.floor(mtimeMs / 1000)}-${size}`; };
+  write(src, "<svg/>1"); utimesSync(src, 1.7e9, 1.7e9); write(join(dir, "b.svg"), "<svg/>1"); utimesSync(join(dir, "b.svg"), 1.7e9, 1.7e9);
+  good("full", join(dir, "b.svg"), key());
+  write(join(dir, "b.svg"), "<svg/>2"); utimesSync(join(dir, "b.svg"), 1.7e9, 1.7e9); // in the same second, and as long
+  good("full", join(dir, "b.svg"), key());
+  assert.equal(read(`${key()}.svg`), "<svg/>2");
+});
+
+test("a picture that is locked in Finder can be shown", { skip: !mac }, () => {
+  const dir = folder(), src = write(join(dir, "a.png"), png(30, 20));
+  execFileSync("chflags", ["uchg", src]);
+  try {
+    assert.equal(good("full", src, join(dir, "out/f")), "f.png 30 20\n");
+    assert.deepEqual(readdirSync(join(dir, "out")), ["f.png"]);
+  } finally { execFileSync("chflags", ["-R", "nouchg", dir]); }
 });
 
 test("bitmap has exactly the size that is asked for", () => {

@@ -81,6 +81,10 @@ static class Showcase {
         for (int i = 1; i + 1 < a.Length; i += 2)
           try { Thumb(a[i], a[i + 1], int.Parse(a[0])); Console.WriteLine("1"); } catch (Exception) { Console.WriteLine("0"); }
         break;
+      case "stash":
+        for (int i = 1; i + 1 < a.Length; i += 2) try { Stash(a[i], a[0] + "/" + a[i + 1] + "." + Type(a[i])); } catch (Exception) { } // it is gone, or in use
+        break;
+      case "before": Before(a[0], a[1], a[2]); break;
       case "bitmap": Bitmap(a[0], a[1], uint.Parse(a[2]), uint.Parse(a[3])); break;
       case "full": Full(a[0], a[1]); break;
       case "look": Look(a[0], a[1], int.Parse(a[2]), int.Parse(Arg(a, 3, "30"))); break;
@@ -112,7 +116,7 @@ static class Showcase {
       case "sweep": Sweep(a); break;
       case "show": return Show(a);
       case "on-read": OnRead(a); break;
-      default: throw new Failure("usage: showcase.exe root|scan|facts|locate|folder|thumb|thumbs|bitmap|full|look|page|text|wave|play|stop|volume|hush|open|reveal|copy|language|inbox|sweep|show|on-read", 2);
+      default: throw new Failure("usage: showcase.exe root|scan|facts|locate|folder|thumb|thumbs|stash|before|bitmap|full|look|page|text|wave|play|stop|volume|hush|open|reveal|copy|language|inbox|sweep|show|on-read", 2);
     }
     return 0;
   }
@@ -404,24 +408,67 @@ static class Showcase {
 
   static void Full(string from, string to) {
     var type = Type(from);
+    bool native = new[] { "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg" }.Contains(type);
+    // A copy that was made for this name stays as it is: the file may have changed since, and gets another name then.
+    string copy = to + "." + type;
+    // Only if it was written twice in one second, and as long, the name is the same.
+    bool made = native && Ready(copy);
+    if (made) {
+      var fact = (Fact(from) ?? "\t").Split('\t');
+      if (to.EndsWith("-" + fact[0] + "-" + fact[1]) && !Same(Native(from), Native(copy))) made = false; else from = copy;
+    }
     if (type == "svg") {
-      Place(to + ".svg", part => File.Copy(from, part, true));
+      if (!made) Place(copy, part => File.Copy(from, part, true));
       Console.WriteLine(Path.GetFileName(to) + ".svg 0 0");
       return;
     }
     Picture(from, d => {
       var size = new Size(d.OrientedPixelWidth, d.OrientedPixelHeight);
-      bool native = new[] { "png", "jpg", "jpeg", "gif", "webp", "bmp" }.Contains(type), turned = false;
+      bool turned = false;
       if (type == "jpg" || type == "jpeg") turned = Turned(d);
       if (native && !turned && Math.Max(size.W, size.H) <= MaxEdge) {
-        Place(to + "." + type, part => File.Copy(from, part, true));
-        Console.WriteLine(Path.GetFileName(to) + "." + type + " " + size);
+        if (!made) Place(copy, part => File.Copy(from, part, true));
+        Console.WriteLine(Path.GetFileName(copy) + " " + size);
       } else {
-        Place(to + ".png", part => Png(d, part, MaxEdge));
-        Console.WriteLine(Path.GetFileName(to) + ".png " + size);
+        string drawn = to + (type == "png" ? ".s.png" : ".png"); // beside a copy as it is
+        Place(drawn, part => Png(d, part, MaxEdge));
+        Console.WriteLine(Path.GetFileName(drawn) + " " + size);
       }
       return 0;
     });
+  }
+  /// <summary>A copy to compare with, once the file has changed.</summary>
+  static void Stash(string from, string to) {
+    if (File.Exists(to) || new FileInfo(from).Length > 10000000) return;
+    OnDisk(from);
+    Place(to, part => File.Copy(from, part, true));
+    var cache = Path.GetDirectoryName(Native(to));
+    var all = Copies(cache, Path.GetFileName(to), Type(to));
+    // First those go that aren't versions of their own.
+    var some = all.Where((f, i) => i + 1 < all.Length && !Real(f, all[i + 1])).Concat(all).Where(f => f.Name != Path.GetFileName(to)).Distinct().Take(Math.Max(0, all.Length - 12)).ToArray();
+    foreach (var old in some)
+      foreach (var file in new[] { old.Name, Path.ChangeExtension(old.Name, ".thumb.png"), Path.ChangeExtension(old.Name, ".s.png") }) // not what is shown of an earlier one
+        try { File.Delete(Path.Combine(cache, file)); } catch (Exception) { } // in use
+  }
+  /// <summary>Not one that was only half written, or only saved again.</summary>
+  static bool Real(FileInfo copy, FileInfo next) {
+    return Time(next.Name) - Time(copy.Name) >= 2 && !Same(copy.FullName, next.FullName);
+  }
+  static bool Same(string a, string b) {
+    return new FileInfo(a).Length == new FileInfo(b).Length && File.ReadAllBytes(a).SequenceEqual(File.ReadAllBytes(b));
+  }
+  /// <summary>The copies of one picture, oldest first. A key is name-time-size.</summary>
+  static FileInfo[] Copies(string cache, string key, string type) {
+    return new DirectoryInfo(cache).GetFiles(key.Split('-')[0] + "-*." + type).Where(f => Regex.IsMatch(f.Name, "^[0-9a-z]+-[0-9]+-[0-9]+\\." + type + "$"))
+      .OrderBy(f => Time(f.Name)).ThenBy(f => f.Name, StringComparer.Ordinal).ToArray();
+  }
+  static long Time(string key) { return long.Parse(key.Split('-')[1]); }
+  /// <summary>Earlier copies of the same picture, oldest first.</summary>
+  static void Before(string cache, string key, string type) {
+    if (!Directory.Exists(cache)) return;
+    var all = Copies(cache, key, type).Where(f => Time(f.Name) <= Time(key)).ToArray();
+    var found = all.Where((f, i) => i + 1 < all.Length && Real(f, all[i + 1])).ToArray();
+    foreach (var copy in found.Skip(found.Length - 10)) Print(Time(copy.Name) + "\t" + copy.Name);
   }
   static bool Turned(BitmapDecoder picture) {
     try {
