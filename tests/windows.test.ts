@@ -37,6 +37,20 @@ test("it is made once, and again when the source has changed", () => {
   assert.equal(media([`=${copy("platform", join(home, "update"))}/windows/showcase.cs`, "language"]).code, 9); // the plugin moved
 });
 
+test("earlier copies of a picture are found again", () => {
+  const dir = folder(), cache = `${slashes(dir)}/the cache`, src = join(dir, "a b.PNG"), key = (n: number) => `x1-${n}-5`;
+  for (const [n, text] of [[100, "one"], [200, "two"], [300, "two"], [400, "half"], [401, "three"], [500, "four"]] as const) { write(src, text); good("stash", cache, src, key(n), join(dir, "gone.png"), "y-1-1"); }
+  write(src, "changed since"); good("stash", cache, src, key(500)); // what is there stays
+  assert.equal(read(join(cache, `${key(500)}.png`)), "four");
+  for (const other of ["x1-450-5.thumb.png", "x1-450-5.jpg", "x12-450-5.png", "x1-450-5.png.77", "ax1-450-5.png"]) write(join(cache, other), "other");
+  // Not 200, which was only saved again, and not 400, which was only half written.
+  assert.equal(good("before", cache, key(500), "png"), "100\tx1-100-5.png\n300\tx1-300-5.png\n401\tx1-401-5.png\n");
+  assert.equal(good("before", cache, key(100), "png"), "");
+  assert.equal(good("before", join(dir, "no cache"), key(1), "png"), "");
+  write(src, Buffer.alloc(10000001)); good("stash", cache, src, key(600));
+  assert.ok(!existsSync(join(cache, `${key(600)}.png`)));
+});
+
 test("root is the repository's folder, and never a whole home folder or disk", () => {
   const dir = folder(), sub = join(dir, "Repo/src/in");
   mkdirSync(sub, { recursive: true }); mkdirSync(join(dir, "Repo/.git"));

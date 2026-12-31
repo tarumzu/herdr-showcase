@@ -9,6 +9,9 @@
 #   media.sh folder <path>...                 succeeds if one of them is a folder
 #   media.sh thumb <src> <out.png> <edge>     small picture for the list
 #   media.sh full  <src> <out-without-ext>    copy to show: "<file name> <width> <height>"
+#   media.sh stash <cache> (<src> <key>)...   copies to compare with later, <cache>/<key>.<type>; not of big files
+#   media.sh before <cache> <key> <type>      earlier copies of the same picture, oldest first: "mtime<TAB>name".
+#                                             A key is "<name>-<mtime>-<size>"
 #   media.sh bitmap <src> <out.bmp> <width> <height>  exactly that size, uncompressed
 #   media.sh look  <src> <out.png> <edge> [seconds]  a picture of a video or document:
 #                                             "<width> <height>", and of a video its seconds and own size.
@@ -32,6 +35,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 LIMIT=30
 MAX_EDGE=4096
 MAX_TEXT=65536
+MAX_STASH=10000000
 tmp=
 
 # shellcheck source=herdr-app/mods/showcase/platform/macos/tools.sh
@@ -50,7 +54,7 @@ real_document() {
   esac
 }
 # A copy that can be replaced, also if the file itself is read-only.
-keep() { if cp "$1" "$2.$$" && chmod u+w "$2.$$"; then mv -f "$2.$$" "$2"; else rm -f "$2.$$"; return 1; fi; }
+keep() { if clone "$1" "$2.$$" && chmod u+w "$2.$$" && touch "$2.$$"; then mv -f "$2.$$" "$2"; else rm -f "$2.$$"; return 1; fi; }
 png_size() { LC_ALL=C od -An -tu1 -j16 -N8 "$1" | awk 'NF { print ($1 * 256 + $2) * 65536 + $3 * 256 + $4, ($5 * 256 + $6) * 65536 + $7 * 256 + $8 }'; }
 
 case "$1" in
@@ -141,6 +145,35 @@ EOF
     place "$out" || exit 1
   fi
   echo "$(basename "$out") $w $h"
+  ;;
+stash)
+  to=$2
+  shift 2
+  mkdir -p "$to"
+  while [ $# -gt 1 ]; do
+    copy=$to/$2.$(lower_ext "$1")
+    if [ ! -s "$copy" ] && [ -r "$1" ] && on_disk "$1" && [ "$(wc -c <"$1")" -le "$MAX_STASH" ]; then keep "$1" "$copy"; fi
+    shift 2
+  done
+  exit 0
+  ;;
+before)
+  cd "$2" 2>/dev/null || exit 0
+  name=${3%%-*} rest=${3#*-} type=$4
+  time_of() { time=${1#*-}; time=${time%%-*}; }
+  # The names hold nothing that a shell would split.
+  # shellcheck disable=SC2010,SC2046
+  set -- $(LC_ALL=C ls | LC_ALL=C grep -E "^$name-[0-9]+-[0-9]+\\.$type\$" | sort -t- -k2,2n)
+  now=${rest%%-*}
+  while [ $# -gt 1 ]; do
+    copy=$1
+    shift
+    time_of "$1" && next=$time
+    time_of "$copy"
+    [ "$next" -le "$now" ] || break
+    # Not one that was only half written, or only saved again.
+    if [ $((next - time)) -ge 2 ] && ! cmp -s "$copy" "$1"; then printf '%s\t%s\n' "$time" "$copy"; fi
+  done | tail -n 10
   ;;
 look)
   [ "$4" -gt 160 ] || on_disk "$2" || exit 1 # for the list, which shouldn't make iCloud download everything
@@ -249,5 +282,5 @@ sweep)
   mkdir -p "$@" && find "$@" -type f -mtime +2 -delete 2>/dev/null
   exit 0
   ;;
-*) echo "usage: media.sh root|scan|facts|locate|folder|thumb|bitmap|full|look|page|text|wave|play|stop|volume|hush|open|reveal|copy|language|inbox|sweep" >&2; exit 2 ;;
+*) echo "usage: media.sh root|scan|facts|locate|folder|thumb|stash|before|bitmap|full|look|page|text|wave|play|stop|volume|hush|open|reveal|copy|language|inbox|sweep" >&2; exit 2 ;;
 esac

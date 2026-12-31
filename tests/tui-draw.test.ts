@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { stripVTControlCharacters as plain } from "node:util";
 import type { Item, Kind, Shown } from "../herdr-app/src/common.ts";
-import { WORDS, partner, typed, volumeAt, volumeFrom, volumeStep, volumeText } from "../herdr-app/src/common.ts";
+import { FITTED, WORDS, findVersions, laid, moved, nextScale, partner, showVersion, typed, volumeAt, volumeFrom, volumeStep, volumeText, zoomed } from "../herdr-app/src/common.ts";
 import type { View } from "../herdr-tui/draw.ts";
 import { blocks, clean, cut, frame, kitty, read as parse, slider, waveform, width, wrap } from "../herdr-tui/draw.ts";
 import { REPO, WINDOWS, folder, read, sh, write } from "./helpers.ts";
@@ -178,4 +178,37 @@ test("a file goes to the agent, and to the last terminal if there is none", () =
   assert.equal(partner([shell, a, b], shell, isAgent), a);
   assert.equal(partner([shell], shell, isAgent), shell);
   assert.equal(partner([], undefined, isAgent), null);
+});
+
+test("a picture is zoomed around a point, and moved up to its edges", () => {
+  const own = { width: 1000, height: 500 }, box = { width: 400, height: 400 }, fitted = laid(own, box, FITTED);
+  assert.deepEqual(fitted, { fit: 0.4, scale: 0.4, width: 400, height: 200, left: 0, top: 100 });
+  const at = { x: 100, y: 150 }, look = zoomed(own, box, FITTED, 2, at), after = laid(own, box, look); // the picture's point 0.25, 0.25
+  assert.ok(Math.abs(after.left + 0.25 * after.width - at.x) <= 1 && Math.abs(after.top + 0.25 * after.height - at.y) <= 1);
+  const corner = laid(own, box, moved(own, box, look, { x: 9999, y: 9999 }));
+  assert.deepEqual([corner.left, corner.top], [0, 0]);
+  const other = moved(own, box, look, { x: -9999, y: -9999 }), end = laid(own, box, other);
+  assert.deepEqual([end.left + end.width, end.top + end.height], [400, 400]);
+  const back = laid(own, box, moved(own, box, other, { x: 10, y: 0 })); // it turns at once
+  assert.equal(back.left, end.left + 10);
+  assert.deepEqual(laid(own, box, zoomed(own, box, look, 0.2)), { fit: 0.4, scale: 0.2, width: 200, height: 100, left: 100, top: 150 });
+  assert.equal(zoomed(own, box, look, 99).scale, 8);
+  assert.equal(zoomed({ width: 100000, height: 10 }, box, FITTED, 0).scale, 0.004); // never smaller than it fits
+  assert.deepEqual([nextScale(0.4, 1), nextScale(0.4, -1), nextScale(1, 1), nextScale(1, -1), nextScale(8, 1), nextScale(0.004, -1)], [0.5, 0.25, 1.5, 0.75, 8, 0.1]);
+});
+
+test("earlier versions are found, turned to, and left out once they are gone", async () => {
+  const asked: string[] = [], shown: Shown = { key: "x-30-3", status: "ready", file: "c/x-30-3.png", w: 9, h: 9 };
+  const media = async (...args: (string | number)[]) => { asked.push(args.join(" ")); return args[0] === "before" ? "10\tx-10-1.png\n20\tx-20-2.png\n" : ""; };
+  await findVersions(media, "c", item("a.png", "image"), shown);
+  assert.deepEqual([asked, shown.at, shown.before?.map(v => v.size)], [["before c x-30-3 png"], 2, [1, 2]]);
+  const draw = async (file: string, name: string) => { if (file === "x-10-1.png") throw new Error("gone"); return { file: name, w: 1, h: 1 }; };
+  await showVersion(shown, 1, draw);
+  assert.deepEqual([shown.file, shown.w, shown.at], ["x-20-2.v", 1, 1]);
+  await showVersion(shown, 0, draw); // that one is gone: the next is the first now
+  assert.deepEqual([shown.file, shown.at, shown.before?.length], ["x-20-2.v", 0, 1]);
+  await showVersion(shown, 5, draw);
+  assert.deepEqual([shown.file, shown.w, shown.at], ["c/x-30-3.png", 9, 1]);
+  await findVersions(media, "c", item("a.jpg", "image"), { key: "y-1-1", status: "ready", file: "c/y-1-1.png" }); // turned upright: the copy is made first
+  assert.equal(asked[1], "stash c /p/a.jpg y-1-1");
 });

@@ -28,6 +28,7 @@ export const WORDS = {
   en: {
     all: "All", image: "Images", sound: "Audio", video: "Video", doc: "Docs", other: "Other", follow: "Latest", followShort: "Latest", close: "Close",
     hand: "To agent", asking: "The agent is waiting for an answer. Give it one first.", cantHand: "Couldn't hand this file over",
+    version: "Version", beside: "Side by side", then: "Before", current: "Now",
     copy: "Copy path", open: "Open", copied: "Path copied", folder: "Folder", firstOnly: "start only",
     now: "just now", minutes: (n) => `${n} min ago`, hours: (n) => `${n} h ago`, days: (n) => `${n} d ago`,
     looking: "Looking for files…", loading: "Loading…",
@@ -42,6 +43,7 @@ export const WORDS = {
   ja: {
     all: "すべて", image: "画像", sound: "音声", video: "動画", doc: "文書", other: "その他", follow: "最新を追う", followShort: "最新", close: "閉じる",
     hand: "AI に渡す", asking: "AI が返事を待っています。先に答えてください", cantHand: "このファイルは渡せませんでした",
+    version: "バージョン", beside: "並べて比べる", then: "前", current: "今",
     copy: "パスをコピー", open: "開く", copied: "パスをコピーしました", folder: "フォルダ", firstOnly: "先頭だけ表示",
     now: "たった今", minutes: (n) => `${n}分前`, hours: (n) => `${n}時間前`, days: (n) => `${n}日前`,
     looking: "探しています…", loading: "読み込み中…",
@@ -78,6 +80,62 @@ export function volumeFrom(text, other = { level: 100, muted: false }) {
 export const volumeAt = (to, before) => to >= 1 ? { level: Math.min(100, Math.round(to)), muted: false } : { level: before, muted: true };
 /** One step up or down; the first one up from muted only brings the sound back. */
 export const volumeStep = ({ level, muted }, by) => muted ? { level, muted: by < 0 } : volumeAt(level + by, level);
+
+// Pictures that are kept as they are, to compare with once they change. What is drawn of any other file is a PNG.
+const KEPT = /\.(png|jpe?g|gif|webp|bmp|svg)$/i;
+export const isKept = (path) => KEPT.test(path);
+export const keptType = (path) => KEPT.test(path) ? typeOf(path) : "png";
+/** Looks in the cache for earlier copies of what is shown, a picture or what was drawn of a document, and notes them there. */
+export async function findVersions(media, cache, item, shown) {
+  const { key, file, w, h } = shown, type = keptType(item.path);
+  if (!file || shown.pages || item.kind === "video") return;
+  if (isKept(item.path) && baseName(file) !== `${key}.${type}`) await media("stash", cache, item.path, key); // what is shown was made from it
+  const before = (await media("before", cache, key, type)).split("\n").filter(Boolean).map((line) => {
+    const [mtime, name = ""] = line.split("\t");
+    return { file: name, mtime: Number(mtime), size: parseInt(name.split("-")[2], 10) };
+  });
+  if (before.length) Object.assign(shown, { before, at: before.length, now: { file, w, h } });
+}
+/** Shows one of them, counted from the oldest; the last is the file as it is now. `draw(file, name)` makes what can be shown. */
+export async function showVersion(shown, n, draw) {
+  const { before, now } = shown;
+  if (!before || !now) return;
+  n = clamp(n, 0, before.length);
+  if (n === shown.at) return;
+  shown.at = n;
+  const version = before[n], seen = version ? await draw(version.file, `${version.file.replace(/\.\w+$/, "")}.v`).catch(() => null) : now;
+  if (shown.at !== n) return; // turned again meanwhile
+  if (seen) { Object.assign(shown, seen); return; }
+  before.splice(n, 1); // swept away, or damaged
+  shown.at = undefined;
+  await showVersion(shown, n, draw);
+}
+/** The earlier version that is shown, if it isn't the file as it is now. */
+export const versionShown = (shown) => shown?.before?.[shown.at ?? 0] ?? null;
+
+export const FITTED = { scale: null, x: 0.5, y: 0.5 };
+const SCALES = [0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8];
+/** Where a picture of that size goes in the box. */
+export function laid(own, box, look) {
+  const fit = Math.min(1, box.width / own.width, box.height / own.height), scale = look.scale ?? fit;
+  const width = Math.max(1, Math.round(own.width * scale)), height = Math.max(1, Math.round(own.height * scale));
+  const along = (size, room, at) => Math.round(size <= room ? (room - size) / 2 : clamp(room / 2 - at * size, room - size, 0));
+  return { fit, scale, width, height, left: along(width, box.width, look.x), top: along(height, box.height, look.y) };
+}
+/** The same, moved by so many pixels. It stops at the picture's edges. */
+export function moved(own, box, look, by) {
+  const at = laid(own, box, look), middle = (size, room, from) => size <= room ? 0.5 : clamp((room / 2 - from) / size, room / 2 / size, 1 - room / 2 / size);
+  return { scale: look.scale, x: middle(at.width, box.width, at.left + by.x), y: middle(at.height, box.height, at.top + by.y) };
+}
+/** The same at another scale. What is at that point of the box stays there. */
+export function zoomed(own, box, look, to, at = { x: box.width / 2, y: box.height / 2 }) {
+  const was = laid(own, box, look), scale = clamp(to, Math.min(SCALES[0], was.fit), Math.max(...SCALES));
+  const part = (from, size, p) => clamp((p - from) / size, 0, 1);
+  const x = part(was.left, was.width, at.x) + (box.width / 2 - at.x) / (own.width * scale), y = part(was.top, was.height, at.y) + (box.height / 2 - at.y) / (own.height * scale);
+  return moved(own, box, { scale, x, y }, { x: 0, y: 0 });
+}
+/** The next round scale. */
+export const nextScale = (scale, by) => by > 0 ? SCALES.find(s => s > scale * 1.01) ?? SCALES.at(-1) : SCALES.findLast(s => s < scale * 0.99) ?? SCALES[0];
 
 /** A path as it is typed when a file is dropped on a terminal, and a space to write on after it. Null if the name holds
  *  what a terminal acts on: a line break in it would run what comes next. */

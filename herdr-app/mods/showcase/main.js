@@ -7,12 +7,12 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, Slider, SliderIndicator, SliderState, SliderThumb, SliderTrack, TextView } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, nextCommand, notify, panes, props, run, settings, spaces, theme, watchFolder, window } from "herdr";
-import { HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, clamp, clock, copied, drawnAs, errorText, kindOf, missingFrom, opens, partner, since, slashes, stamp, typed, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia } from "./common.js";
+import { FITTED, HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, clamp, clock, copied, drawnAs, errorText, findVersions, isKept, kindOf, laid, missingFrom, moved, nextScale, opens, partner, showVersion, since, slashes, stamp, typed, versionShown, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia, zoomed } from "./common.js";
 
 const CACHE = "data/showcase/cache";
 const OPEN = "data/showcase/open"; // see inboxLoop
 const BARS = 72;
-const HEADER = 40, DETAILS = 44, ROW = 48, PAGER = 32;
+const HEADER = 40, DETAILS = 44, ROW = 48, PAGER = 32, CAPTION = 20;
 const PLAYER_START = 250; // ms from asking for a player until it is heard
 
 let words = WORDS.en;
@@ -26,6 +26,9 @@ const fenced = (text) => {
   const fence = "`".repeat(Math.max(3, ...(text.match(/`+/g) ?? []).map(run => run.length + 1)));
   return `${fence}\n${text}\n${fence}`;
 };
+
+/** SVG doesn't say how large it is: then it fills the box. */
+const sizeOf = (seen, box) => seen.w && seen.h ? { width: seen.w, height: seen.h } : box;
 
 const ago = (mtime) => since(mtime, words);
 
@@ -88,7 +91,10 @@ export default class Showcase extends View {
     this.from = p.from;    // the terminal pane an agent opened this beside
     this.selected = null;
     this.shown = null;    // what the preview holds: { key, status, ... }
-    this.actual = false;  // picture at 100% instead of fitted
+    this.look = FITTED;   // how large a picture is, and which part of it is seen
+    this.grab = null;     // where the mouse has it
+    this.both = false;    // an earlier version beside the file as it is now
+    this.stashed = new Set(); // keys of the pictures that are copied, to compare with later
     this.sound = { pid: null, from: 0, startedAt: 0, playing: false, turn: 0 };
     this.seen = "";
     this.held = null;     // where the seek bar is while it is dragged, in seconds
@@ -201,6 +207,7 @@ export default class Showcase extends View {
     this.settle(cx);
     if (first) this.reveal();
     this.drawThumbs(cx);
+    this.stash(cx);
     cx.notify();
   }
 
@@ -299,6 +306,14 @@ export default class Showcase extends View {
     cx.notify();
   }
 
+  /** Keeps a copy of each picture, to compare it with once it has changed. */
+  stash(cx) {
+    const todo = this.all().filter(i => i.kind === "image" && isKept(i.path) && !this.stashed.has(keyOf(i)));
+    if (!todo.length) return;
+    for (const item of todo) this.stashed.add(keyOf(item));
+    cx.spawn(async () => { for (let i = 0; i < todo.length; i += 10) await media("stash", `${own()}/${CACHE}`, ...todo.slice(i, i + 10).flatMap(item => [item.path, keyOf(item)])).catch(() => null); });
+  }
+
   drawThumbs(cx) {
     if (this.drawing) { this.drawAgain = true; return; }
     this.drawing = true;
@@ -371,7 +386,7 @@ export default class Showcase extends View {
 
   select(item, cx, byHand = true) {
     if (byHand) this.follow = false;
-    if (this.selected !== item.path) this.actual = false;
+    if (this.selected !== item.path) { this.look = FITTED; this.both = false; }
     if (this.inText && this.selected !== item.path) { // the text goes away, and the keyboard with it
       this.inText = false;
       if (props()?.overlay || focused()?.pane === this.pane) this.handle.focus();
@@ -401,15 +416,37 @@ export default class Showcase extends View {
         Object.assign(shown, await this.load(item, key), { status: "ready" });
       } catch (error) { Object.assign(shown, { status: "error", needs: missingFrom(error) }); }
       cx.notify();
+      await findVersions(media, `${own()}/${CACHE}`, item, shown).catch(() => null);
+      if (!shown.before) return;
+      if (this.both && this.shown === shown) this.toVersion(shown.before.length, cx);
+      cx.notify();
     });
+  }
+
+  toVersion(n, cx) {
+    const shown = this.shown;
+    if (!shown?.before) return;
+    const most = shown.before.length - Number(this.both); // next to the file as it is now, only another makes sense
+    cx.spawn(async cx => {
+      await showVersion(shown, Math.min(n, most), (file, name) => this.copyToShow(`${own()}/${CACHE}/${file}`, name));
+      cx.notify();
+    });
+  }
+  turnVersion(by, cx) { this.toVersion((this.shown?.at ?? 0) + by, cx); }
+  compare(cx) {
+    if (!this.shown?.before?.length) return;
+    this.both = !this.both;
+    this.toVersion(this.shown.before.length, cx);
+  }
+
+  async copyToShow(path, name) {
+    const [, file, w, h] = (await media("full", path, `${own()}/${CACHE}/${name}`)).trim().match(/^(.*) (\d+) (\d+)$/);
+    return { file: `${CACHE}/${file}`, w: Number(w), h: Number(h) };
   }
 
   async load(item, key) {
     const out = `${CACHE}/${key}`;
-    if (item.kind === "image") {
-      const [, file, w, h] = (await media("full", item.path, `${own()}/${out}`)).trim().match(/^(.*) (\d+) (\d+)$/);
-      return { file: `${CACHE}/${file}`, w: Number(w), h: Number(h) };
-    }
+    if (item.kind === "image") return this.copyToShow(item.path, key);
     if (item.kind === "sound") {
       // macOS decodes Ogg but its player won't play it, so that plays from a WAV copy.
       const copy = copied(item.path, windows()) ? `${own()}/${out}.wav` : null;
@@ -537,16 +574,22 @@ export default class Showcase extends View {
   }
 
   key(e, cx) {
-    const item = this.current(), sound = item?.kind === "sound", pages = (this.shown?.pages ?? 0) > 1;
+    const item = this.current(), sound = item?.kind === "sound", pages = (this.shown?.pages ?? 0) > 1, old = Boolean(this.shown?.before?.length), picture = this.hasPicture(item);
     const { control, alt, platform } = e.modifiers ?? {}, plain = !control && !alt && !platform, typed = e.key_char ?? e.keystroke; // + is elsewhere on every keyboard
     if (e.keystroke === "down" || e.keystroke === "j") this.step(1, cx);
     else if (e.keystroke === "up" || e.keystroke === "k") this.step(-1, cx);
-    else if (e.keystroke === "space") { if (sound) this.toggle(cx); else if (item?.kind === "video") this.external("open", item.path, cx); else this.actual = !this.actual; }
+    else if (e.keystroke === "space") { if (sound) this.toggle(cx); else if (item?.kind === "video") this.external("open", item.path, cx); else if (picture) this.zoom("toggle"); }
     else if (sound && e.keystroke === "left") this.seek(this.position() - 5, cx);
     else if (sound && e.keystroke === "right") this.seek(this.position() + 5, cx);
     else if (sound && e.keystroke === "m") this.setVolume({ ...volume, muted: !volume.muted }, cx);
     else if (sound && plain && (typed === "+" || typed === "=")) this.setVolume(volumeStep(volume, 10), cx);
     else if (sound && plain && typed === "-") this.setVolume(volumeStep(volume, -10), cx);
+    else if (picture && plain && (typed === "+" || typed === "=")) this.zoom(1);
+    else if (picture && plain && typed === "-") this.zoom(-1);
+    else if (picture && plain && typed === "0") this.look = FITTED;
+    else if (old && plain && e.keystroke === "s") this.compare(cx);
+    else if (old && e.keystroke === "left") this.turnVersion(-1, cx);
+    else if (old && e.keystroke === "right") this.turnVersion(1, cx);
     else if (item && plain && e.keystroke === "a") this.handOver(item, cx);
     else if (pages && e.keystroke === "left") this.turnPage(-1, cx);
     else if (pages && e.keystroke === "right") this.turnPage(1, cx);
@@ -602,16 +645,91 @@ export default class Showcase extends View {
       .when(Boolean(hint), el => el.child(div().text_size(12).text_color(t.dim).text_center().child(hint ?? "")));
   }
 
-  picture(shown, box, t) {
-    const { w: width, h: height } = shown, unknown = !width || !height; // SVG: let it fill the box
-    const fit = unknown ? 1 : Math.min(1, box.width / width, box.height / height);
-    const scale = this.actual ? 1 : fit;
-    const w = unknown ? box.width : Math.round(width * scale), h = unknown ? box.height : Math.round(height * scale);
-    const pic = image(shown.file).flex_none().w(w).h(h)
-      .when(Boolean(shown.paper), el => el.bg("#ffffff").border(1).border_color(t.border)); // a page may have no background
-    const area = div().id("preview-picture").size_full().cursor_pointer().on_click((_e, cx) => { this.actual = !this.actual; cx.notify(); });
-    return this.actual && fit < 1 ? area.overflow_scroll().child(pic)
-      : area.flex().items_center().justify_center().overflow_hidden().child(pic);
+  hasPicture(item) { return Boolean(item && item.kind !== "video" && this.shown?.status === "ready" && this.shown.file); }
+
+  /** By one step, or between fitted and actual size, around the middle. */
+  zoom(by) {
+    const { seen, box } = this.framed ?? {};
+    if (!seen || !box) return;
+    const size = sizeOf(seen, box), { scale, fit } = laid(size, box, this.look);
+    if (by === "toggle") this.look = this.look.scale === null && fit < 1 ? zoomed(size, box, this.look, 1) : FITTED;
+    else this.look = zoomed(size, box, this.look, nextScale(scale, by));
+  }
+
+  /** A picture in a box: the wheel or a drag moves it, and a pinch or the wheel with Ctrl or Cmd zooms. `by` is how much
+   *  larger than its own scale says it is drawn. */
+  picture(id, seen, box, t, by = 1) {
+    const size = sizeOf(seen, box), look = by === 1 || !this.look.scale ? this.look : { ...this.look, scale: this.look.scale * by };
+    const at = laid(size, box, look), large = at.width > box.width || at.height > box.height;
+    const set = (to) => { this.look = by === 1 || !to.scale ? to : { ...to, scale: to.scale / by }; };
+    const inside = (e) => { // events count the window's pixels
+      const k = box.width / (e.bounds?.width || box.width);
+      return { k, x: (e.local_position?.x ?? 0) * k, y: (e.local_position?.y ?? 0) * k };
+    };
+    return div().id(`preview-${id}`).relative().flex_none().w(box.width).h(box.height).overflow_hidden().cursor_pointer()
+      .on_mouse_down("left", e => { this.grab = { x: e.position.x, y: e.position.y, at: inside(e), moved: false }; })
+      .on_mouse_move((e, cx) => {
+        const { grab } = this;
+        if (!grab || e.pressed_button !== "left") return;
+        const x = e.position.x - grab.x, y = e.position.y - grab.y, { k } = inside(e);
+        if (!large || (!grab.moved && Math.hypot(x, y) < 4)) return;
+        Object.assign(grab, { x: e.position.x, y: e.position.y, moved: true });
+        set(moved(size, box, look, { x: x * k, y: y * k }));
+        cx.notify();
+      })
+      .on_click((_e, cx) => {
+        const { grab } = this;
+        this.grab = null;
+        if (grab?.moved) return;
+        set(look.scale === null && at.fit < 1 ? zoomed(size, box, look, 1, grab?.at) : FITTED);
+        cx.notify();
+      })
+      .on_scroll_wheel((e, cx) => {
+        const p = inside(e);
+        if (e.modifiers.control || e.modifiers.platform) set(zoomed(size, box, look, at.scale * Math.exp(clamp(e.delta.y, -60, 60) / 200), p));
+        else if (large) set(moved(size, box, look, { x: e.delta.x * p.k, y: e.delta.y * p.k }));
+        else return;
+        cx.notify();
+      })
+      .on_pinch((e, cx) => { set(zoomed(size, box, look, at.scale * (1 + e.delta), inside(e))); cx.notify(); })
+      .child(image(seen.file).absolute().left(at.left).top(at.top).w(at.width).h(at.height)
+        .when(Boolean(seen.paper), el => el.bg("#ffffff").border(1).border_color(t.border))); // a page may have no background
+  }
+
+  /** The picture as it was, and the file as it is now: next to each other, or one above the other if they get larger so. */
+  compared(shown, now, box, t) {
+    const gap = 8, half = { width: Math.floor((box.width - gap) / 2), height: box.height - CAPTION }, flat = { width: box.width, height: Math.floor((box.height - gap) / 2) - CAPTION };
+    const fit = (to) => laid(sizeOf(now, to), to, FITTED).scale * (now.w ? 1 : to.width), row = fit(half) >= fit(flat), one = row ? half : flat, { paper } = shown;
+    this.framed = { seen: now, box: one };
+    const part = (id, caption, seen, by) => v_flex().flex_none().w(one.width)
+      .child(div().h(CAPTION).flex_none().text_size(11).text_color(t.dim).truncate().child(caption))
+      .child(this.picture(id, { ...seen, paper }, one, t, by));
+    const version = versionShown(shown), then = version ? `${words.then} · ${ago(version.mtime)}` : words.then;
+    return (row ? h_flex() : v_flex()).size_full().gap(gap)
+      .child(part("then", then, shown, shown.w && now.w ? now.w / shown.w : 1)).child(part("now", words.current, now, 1)); // equally wide, whatever their sizes are
+  }
+
+  /** What is below a picture: its pages or versions, and how large it is. */
+  controls(shown, box, t) {
+    const { seen, box: frame } = this.framed, { scale } = laid(sizeOf(seen, frame), frame, this.look), { before, at = 0 } = shown, version = versionShown(shown);
+    const turn = (id, text, by) => [
+      this.button(`${id}-prev`, "‹", t, cx => by(-1, cx)), div().min_w(0).truncate().text_size(12).text_color(t.muted).child(text), this.button(`${id}-next`, "›", t, cx => by(1, cx))];
+    const age = version && box.width >= 440 ? ` · ${ago(version.mtime)}` : "";
+    return h_flex().h(PAGER).pt(8).w(box.width).flex_none().items_center().gap(4)
+      .when((shown.pages ?? 0) > 1, el => el.children(turn("page", `${shown.page} / ${shown.pages}`, (by, cx) => this.turnPage(by, cx))))
+      .when(Boolean(before?.length), el => el.children(turn("version", `${box.width >= 340 ? `${words.version} ` : ""}${at + 1} / ${before.length + 1}${age}`, (by, cx) => this.turnVersion(by, cx)))
+        .child(this.button("beside", words.beside, t, cx => this.compare(cx), this.both)))
+      .child(div().flex_1())
+      .child(this.button("zoom-out", "−", t, () => this.zoom(-1)))
+      .child(this.button("zoom", `${Math.round(scale * 100)}%`, t, () => this.zoom("toggle"), this.look.scale !== null, 4))
+      .child(this.button("zoom-in", "+", t, () => this.zoom(1)));
+  }
+
+  pictures(shown, box, t) {
+    const room = { width: box.width, height: Math.max(40, box.height - PAGER) }, { now } = shown, both = this.both && now && shown.before?.length;
+    this.framed = { seen: shown, box: room };
+    const view = both ? this.compared(shown, now, room, t) : this.picture("picture", shown, room, t); // before the controls: they tell its size
+    return v_flex().size_full().min_h(0).child(div().w(room.width).h(room.height).flex_none().child(view)).child(this.controls(shown, box, t));
   }
 
   video(item, shown, box, t) {
@@ -646,15 +764,6 @@ export default class Showcase extends View {
       this.button("copy", words.copy, t, cx => { cx.write_to_clipboard(native(item.path)); notify({ title: "Showcase", body: words.copied, level: "success", timeout: 2000 }); }),
       this.button("reveal", window()?.platform === "macos" ? "Finder" : words.folder, t, cx => this.external("reveal", item.path, cx)),
     ].map(also);
-  }
-
-  pages(shown, box, t) {
-    return v_flex().size_full().min_h(0)
-      .child(div().flex_1().min_h(0).child(this.picture(shown, { width: box.width, height: box.height - PAGER }, t)))
-      .child(h_flex().h(PAGER).flex_none().items_center().justify_center().gap(8)
-        .child(this.button("page-prev", "‹", t, cx => this.turnPage(-1, cx)))
-        .child(div().text_size(12).text_color(t.muted).child(`${shown.page} / ${shown.pages}`))
-        .child(this.button("page-next", "›", t, cx => this.turnPage(1, cx))));
   }
 
   /** A bar with a knob. The state knows where that is, also while it is dragged; `at` is where it belongs else. */
@@ -705,7 +814,7 @@ export default class Showcase extends View {
     if (item.kind === "video") return this.video(item, shown, box, t);
     if (shown.text !== undefined) return this.text(shown, t);
     if (!shown.file) return this.card(item, t);
-    return (shown.pages ?? 0) > 1 ? this.pages(shown, box, t) : this.picture(shown, box, t);
+    return this.pictures(shown, box, t);
   }
 
   empty(t) {
@@ -718,7 +827,8 @@ export default class Showcase extends View {
   details(item, tight, t) {
     const shown = this.shown, carded = item.kind === "other" && shown?.status === "ready" && !shown.file && shown.text === undefined;
     const size = shown?.w && (item.kind === "image" || item.kind === "video") ? (shown.own ?? [shown.w, shown.h]).join("×") : null;
-    const facts = [size, shown?.firstOnly ? words.firstOnly : null, shown?.duration ? clock(shown.duration) : null, bytes(item.size), ago(item.mtime)];
+    const { size: length, mtime } = (!this.both && versionShown(shown)) || item;
+    const facts = [size, shown?.firstOnly ? words.firstOnly : null, shown?.duration ? clock(shown.duration) : null, bytes(length), ago(mtime)];
     return h_flex().h(DETAILS).flex_none().px(12).gap(4).items_center().border_t(1).border_color(t.border)
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().child(baseName(item.path)))

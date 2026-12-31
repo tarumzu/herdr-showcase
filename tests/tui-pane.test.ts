@@ -188,3 +188,22 @@ test("a file is typed into the agent's pane, without Enter, unless it waits for 
   await sleep(300);
   assert.equal(read(log), `<pane><send-text><w1:p1><${path} >\n`);
 });
+
+test("a picture that was made again can be compared with what it was", async t => {
+  const dir = folder(), project = join(dir, "project"), file = write(join(project, "one.png"), png(40, 20));
+  utimesSync(file, 1.7e9, 1.7e9);
+  const state = join(dir, "state"), v = start(project, state), cached = () => readdirSync(join(state, "cache")).filter(f => /^[0-9a-z]+-1700000000-\d+\.png$/.test(f)).length;
+  t.after(() => v.child.kill());
+  await v.shows(/40×20/);
+  assert.ok(await until(cached));
+  await sleep(1000); // the watcher takes a moment to start
+  v.type("");
+  write(file, png(60, 30));
+  await v.shows(/version 2 \/ 2/i);
+  await v.shows(/60×30/);
+  v.type("\x1b[D "); // Space does nothing here, but draws again before the picture is ready
+  await v.shows(/version 1 \/ 2[\s\S]*40×20/i);
+  assert.ok(await until(() => readdirSync(join(state, "cache")).some(f => /-1700000000-\d+\.v\.png\.\d+x\d+/.test(f))), "the earlier picture wasn't drawn");
+  v.type("\x1b[C");
+  await v.shows(/version 2 \/ 2[\s\S]*60×30/i);
+});

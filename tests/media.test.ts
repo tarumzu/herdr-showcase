@@ -56,6 +56,22 @@ test("pictures: a thumbnail, and a copy to show", () => {
   assert.equal(good("full", join(dir, "c.tiff"), join(dir, "out/c")), "c.png 300 200\n");
 });
 
+test("earlier copies of a picture are found again", () => {
+  const dir = folder(), cache = join(dir, "the cache"), src = join(dir, "a b.PNG"), key = (n: number) => `x1-${n}-5`;
+  for (const [n, text] of [[100, "one"], [200, "two"], [300, "two"], [400, "half"], [401, "three"], [500, "four"]] as const) { write(src, text); good("stash", cache, src, key(n), join(dir, "gone.png"), "y-1-1"); }
+  write(src, "changed since"); good("stash", cache, src, key(500)); // what is there stays
+  assert.equal(read(join(cache, `${key(500)}.png`)), "four");
+  for (const other of ["x1-450-5.thumb.png", "x1-450-5.jpg", "x12-450-5.png", "x1-450-5.png.77", "ax1-450-5.png"]) write(join(cache, other), "other");
+  // Not 200, which was only saved again, and not 400, which was only half written.
+  assert.equal(good("before", cache, key(500), "png"), "100\tx1-100-5.png\n300\tx1-300-5.png\n401\tx1-401-5.png\n");
+  assert.equal(good("before", cache, key(300), "png"), "100\tx1-100-5.png\n");
+  assert.equal(good("before", cache, key(100), "png"), "");
+  assert.equal(good("before", join(dir, "no cache"), key(1), "png"), "");
+  write(src, Buffer.alloc(10000001)); good("stash", cache, src, key(600));
+  assert.ok(!existsSync(join(cache, `${key(600)}.png`)));
+  assert.ok(Date.now() - statSync(join(cache, `${key(100)}.png`)).mtimeMs < 60000); // or it would be swept at once
+});
+
 test("bitmap has exactly the size that is asked for", () => {
   const dir = folder(), out = join(dir, "out/a.bmp");
   good("bitmap", write(join(dir, "a.png"), png(300, 200)), out, 30, 8);

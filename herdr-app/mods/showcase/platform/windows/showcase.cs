@@ -81,6 +81,10 @@ static class Showcase {
         for (int i = 1; i + 1 < a.Length; i += 2)
           try { Thumb(a[i], a[i + 1], int.Parse(a[0])); Console.WriteLine("1"); } catch (Exception) { Console.WriteLine("0"); }
         break;
+      case "stash":
+        for (int i = 1; i + 1 < a.Length; i += 2) try { Stash(a[i], a[0] + "/" + a[i + 1] + "." + Type(a[i])); } catch (Exception) { } // it is gone, or in use
+        break;
+      case "before": Before(a[0], a[1], a[2]); break;
       case "bitmap": Bitmap(a[0], a[1], uint.Parse(a[2]), uint.Parse(a[3])); break;
       case "full": Full(a[0], a[1]); break;
       case "look": Look(a[0], a[1], int.Parse(a[2]), int.Parse(Arg(a, 3, "30"))); break;
@@ -112,7 +116,7 @@ static class Showcase {
       case "sweep": Sweep(a); break;
       case "show": return Show(a);
       case "on-read": OnRead(a); break;
-      default: throw new Failure("usage: showcase.exe root|scan|facts|locate|folder|thumb|thumbs|bitmap|full|look|page|text|wave|play|stop|volume|hush|open|reveal|copy|language|inbox|sweep|show|on-read", 2);
+      default: throw new Failure("usage: showcase.exe root|scan|facts|locate|folder|thumb|thumbs|stash|before|bitmap|full|look|page|text|wave|play|stop|volume|hush|open|reveal|copy|language|inbox|sweep|show|on-read", 2);
     }
     return 0;
   }
@@ -422,6 +426,27 @@ static class Showcase {
       }
       return 0;
     });
+  }
+  /// <summary>A copy to compare with, once the file has changed.</summary>
+  static void Stash(string from, string to) {
+    if (File.Exists(to) || new FileInfo(from).Length > 10000000) return;
+    OnDisk(from);
+    Place(to, part => File.Copy(from, part, true));
+  }
+  /// <summary>Earlier copies of the same picture, oldest first. A key is name-time-size.</summary>
+  static void Before(string cache, string key, string type) {
+    if (!Directory.Exists(cache)) return;
+    Func<string, long> time = name => long.Parse(name.Split('-')[1]);
+    var all = new DirectoryInfo(cache).GetFiles(key.Split('-')[0] + "-*." + type).Where(f => Regex.IsMatch(f.Name, "^[0-9a-z]+-[0-9]+-[0-9]+\\." + type + "$"))
+      .OrderBy(f => time(f.Name)).ThenBy(f => f.Name, StringComparer.Ordinal).ToArray();
+    var found = new List<string>();
+    for (int i = 0; i + 1 < all.Length && time(all[i + 1].Name) <= time(key); i++) {
+      // Not one that was only half written, or only saved again.
+      if (time(all[i + 1].Name) - time(all[i].Name) < 2) continue;
+      if (all[i].Length == all[i + 1].Length && File.ReadAllBytes(all[i].FullName).SequenceEqual(File.ReadAllBytes(all[i + 1].FullName))) continue;
+      found.Add(time(all[i].Name) + "\t" + all[i].Name);
+    }
+    foreach (var line in found.Skip(found.Count - 10)) Print(line);
   }
   static bool Turned(BitmapDecoder picture) {
     try {

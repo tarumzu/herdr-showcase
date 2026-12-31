@@ -7,8 +7,8 @@ import { mkdirSync, readFileSync, statSync, watch, writeFileSync } from "node:fs
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { HTML, KINDS, MARKDOWN, SKIPPED, SVG, WORDS, backslashes, clamp, copied, drawnAs, errorText, kindOf, missingFrom, opens, partner, slashes, typed, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia } from "../herdr-app/src/common.ts";
-import type { Item, Lang, Loaded, Ran, Shown, Volume } from "../herdr-app/src/common.ts";
+import { HTML, KINDS, MARKDOWN, SKIPPED, SVG, WORDS, backslashes, clamp, copied, drawnAs, errorText, findVersions, isKept, kindOf, missingFrom, opens, partner, showVersion, slashes, typed, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia } from "../herdr-app/src/common.ts";
+import type { Item, Lang, Loaded, Ran, Seen, Shown, Volume } from "../herdr-app/src/common.ts";
 import type { Act, Filter, Frame, Hit, Place, TerminalEvent, View } from "./draw.ts";
 import { FILTERS, blocks, bold, dim, frame, kitty, read, rekitty, unkitty, wrap } from "./draw.ts";
 
@@ -83,7 +83,7 @@ async function view(folder?: string) {
     last = frame(v, W, H);
     v.scroll = clamp(v.scroll, 0, last.most ?? 0);
     let out = "";
-    const want = last.box && v.shown?.file ? `${v.shown.key} ${v.shown.page ?? ""} ${last.box.cols}x${last.box.rows}${coarse ? " blocks" : ""}` : null;
+    const want = last.box && v.shown?.file ? `${v.shown.key} ${v.shown.file} ${last.box.cols}x${last.box.rows}${coarse ? " blocks" : ""}` : null;
     if (picture && picture.key !== want) { if (picture.sent) out += unkitty(id); picture = null; if (v.blocks) { v.blocks = null; last = frame(v, W, H); } }
     last.rows.forEach((row, y) => { if (row !== drawn[y]) out += `\x1b[${y + 1};1H\x1b[K${row}\x1b[0m`; });
     drawn = last.rows;
@@ -146,11 +146,20 @@ async function view(folder?: string) {
         });
         v.status = "ready";
         settle();
+        stash();
       } while (again);
     } catch (error) { fail(error); } finally {
       scanning = false;
       restUntil = Date.now() + 3 * (Date.now() - start); // a big project isn't searched all the time
     }
+  }
+
+  /** Keeps a copy of each picture, to compare it with once it has changed. */
+  const stashed = new Set<string>();
+  function stash() {
+    const todo = v.all.filter(i => i.kind === "image" && isKept(i.path) && !stashed.has(keyOf(i)));
+    for (const item of todo) stashed.add(keyOf(item));
+    if (todo.length) media("stash", CACHE, ...todo.flatMap(item => [item.path, keyOf(item)])).catch(() => null);
   }
 
   /** Of a folder that is moved in or out only its own name is reported, not the files in it. */
@@ -204,7 +213,7 @@ async function view(folder?: string) {
 
   function show(item: Item | null) {
     v.item = item;
-    const key = item ? `${hash(item.path)}-${item.mtime}-${item.size}` : "";
+    const key = item ? keyOf(item) : "";
     if ((v.shown?.key ?? "") !== key) {
       stop();
       sound.from = 0;
@@ -212,7 +221,8 @@ async function view(folder?: string) {
       v.scroll = 0;
       const shown: Shown = { key, status: "loading" };
       v.shown = item ? shown : null;
-      if (item) load(item, key).then(got => { Object.assign(shown, got, { status: "ready" }); }, error => { Object.assign(shown, { status: "error", needs: missingFrom(error) }); }).then(draw);
+      if (item) load(item, key).then(got => { Object.assign(shown, got, { status: "ready" }); }, error => { Object.assign(shown, { status: "error", needs: missingFrom(error) }); })
+        .then(() => { draw(); return findVersions(media, CACHE, item, shown); }).then(draw, () => null);
     }
     draw();
   }
@@ -224,8 +234,7 @@ async function view(folder?: string) {
     if (item.kind === "image") {
       if (SVG.test(item.path) && !WINDOWS) return look();
       if (SVG.test(item.path)) return text(); // nothing on Windows draws it here
-      const [, file, w, h] = (await media("full", item.path, out)).trim().match(/^(.*) (\d+) (\d+)$/)!;
-      return { file: join(CACHE, file!), w: Number(w), h: Number(h) };
+      return copyToShow(item.path, key);
     }
     if (item.kind === "sound") {
       const copy = copied(item.path, WINDOWS) ? `${out}.wav` : null, [seconds, peaks = ""] = (await media("wave", item.path, 72, copy ?? "")).split("\n");
@@ -242,6 +251,13 @@ async function view(folder?: string) {
     return text();
   }
 
+  async function copyToShow(from: string, name: string): Promise<Seen> {
+    const out = join(CACHE, name);
+    if (SVG.test(from)) { const [w, h] = (await media("look", from, `${out}.png`, 1600, 30)).trim().split(" ").map(Number); return { file: `${out}.png`, w, h }; }
+    const [, file, w, h] = (await media("full", from, out)).trim().match(/^(.*) (\d+) (\d+)$/)!;
+    return { file: join(CACHE, file!), w: Number(w), h: Number(h) };
+  }
+
   async function page(item: Item, key: string, n: number): Promise<Loaded> {
     const file = join(CACHE, `${key}.p${n}.png`), [w, h, at, pages] = (await media("page", item.path, file, n)).trim().split(" ").map(Number);
     return { file, w, h, page: at, pages };
@@ -249,6 +265,7 @@ async function view(folder?: string) {
 
   async function turn(by: number) {
     const { shown, item } = v, now = shown?.want ?? shown?.page;
+    if (shown?.before) { await showVersion(shown, (shown.at ?? 0) + by, (file, name) => copyToShow(join(CACHE, file), name)); draw(); return; }
     if (!shown || !item || !now) return;
     const n = clamp(now + by, 1, shown.pages ?? 1);
     if (n === now) return;
@@ -335,7 +352,7 @@ async function view(folder?: string) {
     else if (what === "mute" && isSound) setVolume({ ...v.volume, muted: !v.volume.muted });
     else if (what === "volume" && isSound) setVolume(volumeAt(part * 100, before));
     else if ((what === "louder" || what === "quieter") && isSound) setVolume(volumeStep(v.volume, what === "louder" ? 10 : -10));
-    else if (what === "back" || what === "forth") { const way = what === "back" ? -1 : 1; if (isSound) seek(position() + way * 5); else if ((shown?.pages ?? 0) > 1) turn(way); }
+    else if (what === "back" || what === "forth") { const way = what === "back" ? -1 : 1; if (isSound) seek(position() + way * 5); else if ((shown?.pages ?? 0) > 1 || shown?.before) turn(way); }
     else if (what === "page") turn(by);
     else if (what === "scroll") v.scroll += by;
     else if (what === "open" && item) external(opens(item.path) ? "open" : "reveal", item.path);
@@ -430,4 +447,5 @@ async function view(folder?: string) {
   }, 250);
 }
 
+function keyOf(item: Item) { return `${hash(item.path)}-${item.mtime}-${item.size}`; }
 function hash(text: string) { let h = 5381; for (const c of text) h = ((h * 33) ^ c.codePointAt(0)!) >>> 0; return h.toString(36); }

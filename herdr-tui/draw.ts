@@ -1,5 +1,5 @@
 // What the pane shows, as rows of text. No input or output here: see showcase.ts.
-import { baseName, bytes, clamp, clock, since, stamp } from "../herdr-app/src/common.ts";
+import { baseName, bytes, clamp, clock, since, stamp, versionShown } from "../herdr-app/src/common.ts";
 import type { Item, Kind, Lang, Shown, Volume, Words } from "../herdr-app/src/common.ts";
 
 export type Filter = "all" | Kind;
@@ -29,8 +29,8 @@ export type TerminalEvent = { key: string } | ({ click: true } | { drop: true } 
 
 export const FILTERS: Filter[] = ["all", "image", "sound", "video", "doc", "other"];
 const HELP = {
-  en: { step: "file", play: "play", seek: "5 s", volume: "volume", mute: "mute", page: "page", scroll: "scroll", open: "open", hand: "to agent", copy: "copy path", filter: "filter", follow: "latest", quit: "close", small: "Make this pane larger" },
-  ja: { step: "ファイル", play: "再生", seek: "5秒", volume: "音量", mute: "消音", page: "ページ", scroll: "スクロール", open: "開く", hand: "AI に渡す", copy: "パスをコピー", filter: "絞り込み", follow: "最新", quit: "閉じる", small: "もう少し広げてください" },
+  en: { step: "file", play: "play", seek: "5 s", volume: "volume", mute: "mute", page: "page", version: "version", scroll: "scroll", open: "open", hand: "to agent", copy: "copy path", filter: "filter", follow: "latest", quit: "close", small: "Make this pane larger" },
+  ja: { step: "ファイル", play: "再生", seek: "5秒", volume: "音量", mute: "消音", page: "ページ", version: "前の版", scroll: "スクロール", open: "開く", hand: "AI に渡す", copy: "パスをコピー", filter: "絞り込み", follow: "最新", quit: "閉じる", small: "もう少し広げてください" },
 };
 
 const style = (on: number, off: number) => (s: string) => s && `\x1b[${on}m${s}\x1b[${off}m`;
@@ -157,7 +157,9 @@ function preview(view: View, W: number, P: number, words: Words, hits: Hit[], to
   }
   if (!shown.file) return { lines: middle([centered(clean(baseName(item.path)), W, bold), centered(`${bytes(item.size)} · ${stamp(item.mtime)}`, W, dim)]) };
   // A picture is laid over these rows, unless it is drawn with blocks.
-  const under = item.kind === "video" ? `▶  ${words.open}` : (shown.pages ?? 0) > 1 ? `‹  ${shown.page} / ${shown.pages}  ›` : null;
+  const { before, at = 0 } = shown, version = versionShown(shown);
+  const under = item.kind === "video" ? `▶  ${words.open}` : (shown.pages ?? 0) > 1 ? `‹  ${shown.page} / ${shown.pages}  ›`
+    : before?.length ? `‹  ${words.version} ${at + 1} / ${before.length + 1}${version ? ` · ${since(version.mtime, words)}` : ""}  ›` : null;
   const rows = under ? P - 1 : P, art: string[] & { cols?: number } = view.blocks ?? [];
   const above = Math.floor((rows - art.length) / 2), left = " ".repeat(Math.max(0, Math.floor((W - (art.cols ?? 0)) / 2)));
   const lines = [...blank(above), ...art.map(l => left + l), ...blank(rows - above - art.length)].slice(0, rows);
@@ -170,6 +172,7 @@ function help(view: View, W: number) {
   const h = HELP[view.lang], { item, shown, words } = view, keys: [key: string, what: string][] = [["↑↓", h.step]];
   if (item?.kind === "sound") keys.push(["space", h.play], ["←→", h.seek], ["-+", h.volume], ["m", h.mute]);
   else if ((shown?.pages ?? 0) > 1) keys.push(["←→", h.page]);
+  else if (shown?.before?.length) keys.push(["←→", h.version]);
   else if (shown?.text !== undefined) keys.push(["PgUp PgDn", h.scroll]);
   if (item) keys.push(["a", h.hand], ["o", h.open], ["r", view.mac ? "Finder" : words.folder.toLowerCase()], ["c", h.copy]);
   keys.push(["f", h.filter], ["l", h.follow], ["q", h.quit]);
@@ -196,7 +199,8 @@ export function frame(view: View, W: number, H: number): Frame {
   rows.push(...lines);
   if (item) {
     const size = shown?.w && (item.kind === "image" || item.kind === "video") ? (shown.own ?? [shown.w, shown.h]).join("×") : null;
-    const facts = [size, shown?.firstOnly ? words.firstOnly : null, shown?.duration ? clock(shown.duration) : null, bytes(item.size), since(item.mtime, words)];
+    const { size: length, mtime } = versionShown(shown) ?? item;
+    const facts = [size, shown?.firstOnly ? words.firstOnly : null, shown?.duration ? clock(shown.duration) : null, bytes(length), since(mtime, words)];
     rows.push(rule, ` ${bold(cut(clean(baseName(item.path)), W - 2))}`, ` ${dim(cut(facts.filter(Boolean).join(" · "), W - 2))}`);
   }
   if (L) {
