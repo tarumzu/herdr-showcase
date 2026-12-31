@@ -8,7 +8,7 @@ See and hear what your agents make, right beside the terminal. Showcase lists th
 your project, newest first, and previews each new one by itself: pictures, sounds, videos, PDFs, documents
 and app packages. It runs on macOS, Linux and Windows.
 
-![Files are made in a terminal, and Showcase beside it moves to each one: a picture, a sound that plays, and a PDF whose pages turn](../screenshots/demo.webp)
+![Files are made in a terminal, and Showcase beside it moves to each one: a picture, a sound that plays, a PDF whose pages turn, and three pictures that are compared](../screenshots/demo.webp)
 
 ## Install
 

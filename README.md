@@ -6,7 +6,7 @@ your project, newest first, and previews each new one by itself.
 It comes as a mod for the [Herdr](https://herdr.dev) desktop app and as a plugin for Herdr's TUI, for macOS,
 Linux and Windows.
 
-![Files are made in a terminal, and Showcase beside it moves to each one: a picture, a sound that plays, and a PDF whose pages turn](screenshots/demo.webp)
+![Files are made in a terminal, and Showcase beside it moves to each one: a picture, a sound that plays, a PDF whose pages turn, and three pictures that are compared](screenshots/demo.webp)
 
 *Small scripts stand in for an agent here. The timing is real.*
 
@@ -235,6 +235,8 @@ Press `Ctrl+Shift+P` (`Cmd+Shift+P` on macOS), type `showcase`, and choose one:
 
 - **Showcase: Open beside** opens it beside the terminal, to stay there.
 - **Showcase: Open in a dialog** opens it over the window. `Esc` closes it.
+
+<img src="screenshots/compare.png" width="420" alt="Three versions of a picture side by side, and the list where each has a box to tick">
 
 You can drop a file on Showcase to see it, and drag one from the list into a terminal.
 
