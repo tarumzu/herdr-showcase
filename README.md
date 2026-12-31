@@ -88,8 +88,8 @@ done
 ```
 
 With bash, use `~/.bashrc` and `~/.bash_profile`. What you type yourself still goes to the real `open`, and so do links, folders, web
-pages, zip and dmg files, and calls with options. Codex asks for your permission here, because of its sandbox, and needs
-`--no-daemon` when you start it by typing: `codex --no-daemon`.
+pages, zip and dmg files, and calls with options. Codex and Antigravity CLI may ask for your permission here, because of
+their sandboxes. Codex also needs `--no-daemon` when you start it by typing: `codex --no-daemon`.
 
 </details>
 
@@ -166,8 +166,8 @@ done
 ```
 
 If you have `~/.bash_profile`, use it in place of `~/.profile`. With zsh, use `~/.zshrc` and `~/.zprofile`. What you type yourself still goes to the real `xdg-open`, and so do links, folders, web
-pages, zip and dmg files, and calls with options. Codex asks for your permission here, because of its sandbox, and needs
-`--no-daemon` when you start it by typing: `codex --no-daemon`.
+pages, zip and dmg files, and calls with options. Codex and Antigravity CLI may ask for your permission here, because of
+their sandboxes. Codex also needs `--no-daemon` when you start it by typing: `codex --no-daemon`.
 
 </details>
 

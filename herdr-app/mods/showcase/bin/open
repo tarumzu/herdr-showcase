@@ -8,7 +8,7 @@
 # macOS puts /usr/bin first again.
 # On Linux linux/xdg-open runs this, and the real one is the next in PATH.
 
-# Some agents (Gemini CLI) run commands in a terminal of their own, inside the one in Herdr.
+# Some agents (Antigravity CLI, Gemini CLI) run commands in a terminal of their own, inside the one in Herdr.
 nested() {
   p=$$ own=
   while [ "${p:-1}" -gt 1 ]; do
