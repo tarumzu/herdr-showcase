@@ -99,10 +99,10 @@ export async function versionsOf(media, cache, items, keyOf) {
 /** Looks in the cache for earlier copies of what is shown, a picture or what was drawn of a document, and notes them there. */
 export async function findVersions(media, cache, item, shown) {
   const { key, file, w, h } = shown, type = keptType(item.path);
-  if (!file || shown.pages || item.kind === "video") return;
-  if (isKept(item.path) && baseName(file) !== `${key}.${type}`) await media("stash", cache, item.path, key); // what is shown was made from it
+  if ((!file && shown.status !== "error") || shown.pages || item.kind === "video") return;
+  if (file && isKept(item.path) && baseName(file) !== `${key}.${type}`) await media("stash", cache, item.path, key); // what is shown was made from it
   const before = versions(await media("before", cache, key, type));
-  if (before.length) Object.assign(shown, { before, at: before.length, now: { file, w, h } });
+  if (before.length && !shown.before) Object.assign(shown, { before, at: before.length, now: { file, w, h } });
 }
 /** Shows one of them, counted from the oldest; the last is the file as it is now. `draw(file, name)` makes what can be shown. */
 export async function showVersion(shown, n, draw) {

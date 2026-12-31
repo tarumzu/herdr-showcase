@@ -84,7 +84,9 @@ static class Showcase {
       case "stash":
         for (int i = 1; i + 1 < a.Length; i += 2) try { Stash(a[i], a[0] + "/" + a[i + 1] + "." + Type(a[i])); } catch (Exception) { } // it is gone, or in use
         break;
-      case "before": for (int i = 1; i + 1 < a.Length; i += 2) Before(a[0], a[i], a[i + 1]); break;
+      case "before":
+        for (int i = 1; i + 1 < a.Length; i += 2) try { Before(a[0], a[i], a[i + 1]); } catch (Exception) { } // one is gone, or in use
+        break;
       case "bitmap": Bitmap(a[0], a[1], uint.Parse(a[2]), uint.Parse(a[3])); break;
       case "full": Full(a[0], a[1]); break;
       case "look": Look(a[0], a[1], int.Parse(a[2]), int.Parse(Arg(a, 3, "30"))); break;
@@ -463,11 +465,11 @@ static class Showcase {
       .OrderBy(f => Time(f.Name)).ThenBy(f => f.Name, StringComparer.Ordinal).ToArray();
   }
   static long Time(string key) { return long.Parse(key.Split('-')[1]); }
-  /// <summary>Earlier copies of the same picture, oldest first.</summary>
+  /// <summary>Earlier copies of the same picture, oldest first, without the file as it is now. That one may have no copy yet.</summary>
   static void Before(string cache, string key, string type) {
     if (!Directory.Exists(cache)) return;
     var all = Copies(cache, key, type).Where(f => Time(f.Name) <= Time(key)).ToArray();
-    var found = all.Where((f, i) => i + 1 < all.Length && Real(f, all[i + 1])).ToArray();
+    var found = all.Where((f, i) => i + 1 < all.Length ? Real(f, all[i + 1]) : f.Name != key + "." + type && Time(key) - Time(f.Name) >= 2).ToArray();
     foreach (var copy in found.Skip(found.Length - 10)) Print(Time(copy.Name) + "\t" + copy.Name);
   }
   static bool Turned(BitmapDecoder picture) {

@@ -99,6 +99,7 @@ export default class Showcase extends View {
     this.grab = null;     // where the mouse has it
     this.picks = null;    // the pictures that are ticked in the list, to compare them
     this.older = {};      // while comparing: path -> its earlier versions, oldest first
+    this.lookups = 0;     // how often they were looked up
     this.wanted = null;   // the version that is shown as soon as its file is
     this.stashed = new Set(); // keys of the pictures that are copied, to compare with later
     this.sound = { pid: null, from: 0, startedAt: 0, playing: false, turn: 0 };
@@ -240,7 +241,11 @@ export default class Showcase extends View {
     if (!now && !top) this.stop(cx); // its file is gone, and there is nothing else
     this.late = !this.sound.playing && (this.held !== null || this.before !== null); // the bars stay under the pointer
     if (top && (!now || (!this.sound.playing && !this.late && (!this.passes(now) || (this.follow && now.path !== top.path))))) this.select(top, cx, false);
-    else if (now && this.shown?.key !== keyOf(now)) this.show(now, cx); // rewritten on disk
+    else if (now && this.shown?.key !== keyOf(now)) { // rewritten on disk
+      const old = this.picks && (this.wanted ?? versionShown(this.shown)?.file); // stays chosen in the list
+      this.show(now, cx);
+      this.wanted = old || null;
+    }
   }
 
   watchLoop(cx) {
@@ -328,8 +333,12 @@ export default class Showcase extends View {
   }
   /** The earlier versions, for the list while comparing. */
   async findOlder(cx) {
-    const older = this.picks && await versionsOf(media, `${own()}/${CACHE}`, this.visible(), keyOf).catch(() => null);
-    if (!older || !this.picks) return;
+    const turn = ++this.lookups, older = this.picks && await versionsOf(media, `${own()}/${CACHE}`, this.visible(), keyOf).catch(() => null);
+    if (!older || !this.picks || turn !== this.lookups) return;
+    for (const { path, version } of this.picks) { // what is ticked stays in the list
+      const all = older[path] ?? [];
+      if (version && !all.some(v => v.file === version.file)) older[path] = [version, ...all].sort((a, b) => a.mtime - b.mtime);
+    }
     this.older = older;
     this.drawThumbs(cx);
     cx.notify();
@@ -344,10 +353,13 @@ export default class Showcase extends View {
           this.drawAgain = false;
           // Pictures first: the others take longer. One that takes too long doesn't hold up the rest.
           const limit = window()?.platform === "macos" ? 8 : 20; // LibreOffice is slow to start
-          const todo = [...this.all(), ...Object.values(this.older).flat().map(copyOf)].sort((a, b) => Number(a.kind !== "image") - Number(b.kind !== "image"))
+          const todo = this.all().sort((a, b) => Number(a.kind !== "image") - Number(b.kind !== "image"))
             .filter(i => i.kind !== "sound" && i.kind !== "other" && !(i.kind === "doc" && drawnAs(i.path) === "text"));
+          const older = Object.values(this.older).flat().map(copyOf), stop = () => this.drawAgain || !this.picks; // these can wait
           if (windows()) await this.drawTogether(todo, cx);
-          for (const item of todo) {
+          if (windows() && !stop()) await this.drawTogether(older, cx);
+          for (const [i, item] of [...todo, ...older].entries()) {
+            if (i >= todo.length && stop()) break;
             const key = keyOf(item);
             if (this.thumbs[key] !== undefined) continue;
             const file = `${CACHE}/${key}.thumb.png`;
@@ -403,7 +415,11 @@ export default class Showcase extends View {
   rows() {
     return this.visible().flatMap((item) => [{ item }, ...(this.picks && this.older[item.path] || []).map((version, i) => ({ item, version, n: i + 1 })).reverse()]);
   }
-  chosen({ item, version }) { return item.path === this.selected && (!this.picks || (this.wanted ?? versionShown(this.shown)?.file) === version?.file); }
+  chosen({ item, version }) {
+    if (item.path !== this.selected || !this.picks) return item.path === this.selected;
+    const file = this.wanted ?? versionShown(this.shown)?.file;
+    return version ? version.file === file : !this.older[item.path]?.some(v => v.file === file);
+  }
   choose({ item, version }, cx) {
     this.select(item, cx);
     if (!this.picks) return;
@@ -451,7 +467,7 @@ export default class Showcase extends View {
       } catch (error) { Object.assign(shown, { status: "error", needs: missingFrom(error) }); }
       cx.notify();
       await findVersions(media, `${own()}/${CACHE}`, item, shown).catch(() => null);
-      if (this.shown !== shown || !shown.before) return;
+      if (this.shown !== shown) return;
       this.turnToWanted(cx);
       cx.notify();
     });
@@ -461,13 +477,20 @@ export default class Showcase extends View {
     const shown = this.shown;
     if (!shown?.before) return;
     this.wanted = null;
+    const path = this.selected, all = shown.before.length;
     cx.spawn(async cx => {
       await showVersion(shown, n, (file, name) => this.copyToShow(`${own()}/${CACHE}/${file}`, name));
+      if (shown.before.length < all && this.older[path]) this.older[path] = [...shown.before]; // one couldn't be shown
       cx.notify();
     });
   }
   turnVersion(by, cx) { this.toVersion((this.shown?.at ?? 0) + by, cx); if (this.picks) this.reveal(); }
-  turnToWanted(cx) { const at = this.shown?.before?.findIndex(v => v.file === this.wanted) ?? -1; if (at >= 0) this.toVersion(at, cx); }
+  turnToWanted(cx) {
+    const { shown, wanted } = this, all = this.older[this.selected ?? ""] ?? [], at = (list = []) => list.findIndex(v => v.file === wanted);
+    if (!shown || !wanted || shown.status === "loading") return;
+    if (at(shown.before) < 0 && at(all) >= 0) Object.assign(shown, { before: [...all], at: all.length, now: shown.now ?? { file: shown.file, w: shown.w, h: shown.h } });
+    if (at(shown.before) >= 0) this.toVersion(at(shown.before), cx); else this.wanted = null;
+  }
   /** "Version 2", as the row below the picture counts them. */
   versionName(path, version) {
     const all = this.older[path] ?? (path === this.selected ? this.shown?.before : null), n = (all?.findIndex(v => v.file === version.file) ?? -1) + 1;
@@ -494,7 +517,7 @@ export default class Showcase extends View {
     if (version) this.pick(item, cx, version);
     this.pick(item, cx);
     this.reveal();
-    cx.spawn(cx => this.findOlder(cx));
+    cx.spawn(async cx => { await this.findOlder(cx); this.reveal(); });
   }
   pick(item, cx, version) {
     const pick = { path: item.path, item, key: version?.file ?? keyOf(item), mtime: (version ?? item).mtime, version };
@@ -677,7 +700,7 @@ export default class Showcase extends View {
     else if (picture && plain && typed === "-") this.zoom(-1);
     else if (picture && plain && typed === "0") this.look = FITTED;
     else if (item && plain && e.keystroke === "s" && this.canCompare(item)) this.compare(cx);
-    else if (item && plain && e.keystroke === "x" && this.picks) this.mark(item, cx, versionShown(this.shown) ?? undefined);
+    else if (item && plain && e.keystroke === "x" && this.picks) this.mark(item, cx, this.rows().find(r => this.chosen(r))?.version);
     else if (old && e.keystroke === "left") this.turnVersion(-1, cx);
     else if (old && e.keystroke === "right") this.turnVersion(1, cx);
     else if (item && plain && e.keystroke === "a") this.handOver(item, cx);
@@ -735,7 +758,7 @@ export default class Showcase extends View {
       .when(Boolean(hint), el => el.child(div().text_size(12).text_color(t.dim).text_center().child(hint ?? "")));
   }
 
-  hasPicture(item) { return Boolean(item && item.kind !== "video" && this.shown?.status === "ready" && this.shown.file); }
+  hasPicture(item) { return Boolean(item && item.kind !== "video" && (this.shown?.status === "ready" || versionShown(this.shown)) && this.shown?.file); }
 
   /** By one step, or between fitted and actual size, around the middle. */
   zoom(by) {
@@ -902,7 +925,7 @@ export default class Showcase extends View {
     if (this.comparing()) return this.pictures(null, item, box, t);
     const shown = this.shown;
     if (!shown || shown.status === "loading") return this.note(words.loading, null, t);
-    if (shown.status === "error") return this.note(words.broken, shown.needs ? words.needs(shown.needs) : words.brokenHint, t);
+    if (shown.status === "error" && !versionShown(shown)) return this.note(words.broken, shown.needs ? words.needs(shown.needs) : words.brokenHint, t);
     if (item.kind === "sound") return this.player(shown, box, t);
     if (item.kind === "video") return this.video(item, shown, box, t);
     if (shown.text !== undefined) return this.text(shown, t);

@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { stripVTControlCharacters as plain } from "node:util";
 import type { Item, Kind, Shown } from "../herdr-app/src/common.ts";
-import { FITTED, captions, WORDS, findVersions, laid, moved, nextScale, partner, showVersion, tiled, typed, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, zoomed } from "../herdr-app/src/common.ts";
+import { FITTED, captions, WORDS, findVersions, laid, moved, nextScale, partner, showVersion, tiled, typed, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, zoomed } from "../herdr-app/src/common.ts";
 import type { View } from "../herdr-tui/draw.ts";
 import { blocks, clean, cut, frame, kitty, read as parse, slider, waveform, width, wrap } from "../herdr-tui/draw.ts";
 import { REPO, WINDOWS, folder, read, sh, write } from "./helpers.ts";
@@ -211,6 +211,13 @@ test("earlier versions are found, turned to, and left out once they are gone", a
   assert.deepEqual([shown.file, shown.w, shown.at], ["c/x-30-3.png", 9, 1]);
   await findVersions(media, "c", item("a.jpg", "image"), { key: "y-1-1", status: "ready", file: "c/y-1-1.png" }); // turned upright: the copy is made first
   assert.equal(asked[1], "stash c /p/a.jpg y-1-1");
+
+  const broken: Shown = { key: "x-30-3", status: "error" }; // those before it can still be seen
+  await findVersions(media, "c", item("a.png", "image"), broken);
+  await showVersion(broken, 1, draw);
+  assert.deepEqual([broken.file, broken.at], ["x-20-2.v", 1]);
+  await showVersion(broken, 2, draw);
+  assert.deepEqual([broken.file, versionShown(broken)], [undefined, null]);
 });
 
 test("pictures that are compared get as large as they can, and names that tell them apart", () => {
