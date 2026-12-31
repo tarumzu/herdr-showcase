@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, statSync, watch, writeFileSync } from "node:fs
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { HTML, KINDS, MARKDOWN, SKIPPED, SVG, WORDS, clamp, copied, drawnAs, errorText, kindOf, missingFrom, opens, slashes, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia } from "../herdr-app/src/common.ts";
+import { HTML, KINDS, MARKDOWN, SKIPPED, SVG, WORDS, backslashes, clamp, copied, drawnAs, errorText, kindOf, missingFrom, opens, partner, slashes, typed, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia } from "../herdr-app/src/common.ts";
 import type { Item, Lang, Loaded, Ran, Shown, Volume } from "../herdr-app/src/common.ts";
 import type { Act, Filter, Frame, Hit, Place, TerminalEvent, View } from "./draw.ts";
 import { FILTERS, blocks, bold, dim, frame, kitty, read, rekitty, unkitty, wrap } from "./draw.ts";
@@ -34,7 +34,7 @@ async function media(...args: (string | number)[]) {
   return r.stdout;
 }
 const savedVolume = (now?: Volume) => { try { return volumeFrom(readFileSync(VOLUME, "utf8"), now); } catch { return now ?? volumeFrom(""); } };
-type Pane = { pane_id: string; tab_id: string; focused?: boolean; cwd: string; foreground_cwd?: string };
+type Pane = { pane_id: string; tab_id: string; agent?: string | null; agent_status?: string; focused?: boolean; cwd: string; foreground_cwd?: string };
 const panes = async (): Promise<Pane[]> => JSON.parse(await run(HERDR, ["pane", "list"])).result.panes;
 
 if (process.argv[2] === "open") await open(); else await view(process.argv[3]);
@@ -314,6 +314,16 @@ async function view(folder?: string) {
   const external = (what: "open" | "reveal", file: string) => media(what, file).catch(error => complain(error, words.cantOpen));
   // Without a program for it, the terminal is asked.
   const copy = (file: string) => media("copy", file).catch(() => put(`\x1b]52;c;${Buffer.from(file).toString("base64")}\x07`)).then(() => say(words.copied));
+  /** Types the file's path into the terminal beside this one, and leaves the rest to the person: nothing is sent. */
+  async function handOver(file: string) {
+    const here = (await panes()).filter(p => p.tab_id === TAB && p.pane_id !== ME), to = partner(here, here.find(p => p.pane_id === source), p => Boolean(p.agent));
+    const text = typed(WINDOWS ? backslashes(file) : file, WINDOWS);
+    if (!to || !text) return say(words.cantHand);
+    if (to.agent_status === "blocked") return say(words.asking); // what is typed now could answer its question
+    // Agents take a path that is pasted for the picture itself. A shell may not know what a paste is.
+    await run(HERDR, ["pane", "send-text", to.pane_id, to.agent ? `\x1b[200~${text}\x1b[201~` : text]);
+    if (to.agent) await run(HERDR, ["agent", "focus", to.pane_id]);
+  }
   function act(what: Act, { part = 0, before = v.volume.level, by = 0, path: file, id: filter }: { part?: number; before?: number; by?: number; path?: string; id?: Filter } = {}) {
     const { item, shown } = v, isSound = item?.kind === "sound";
     if (["mute", "louder", "quieter"].includes(what)) v.volume = savedVolume(v.volume); // another pane may have changed it
@@ -331,6 +341,7 @@ async function view(folder?: string) {
     else if (what === "open" && item) external(opens(item.path) ? "open" : "reveal", item.path);
     else if (what === "reveal" && item) external("reveal", item.path);
     else if (what === "copy" && item) copy(item.path);
+    else if (what === "hand" && item) handOver(item.path).catch(() => say(words.cantHand));
     else if (what === "filter") {
       const have = FILTERS.filter(f => f === "all" || v.all.some(i => i.kind === f));
       v.filter = filter ?? have[(have.indexOf(v.filter) + 1) % have.length]!;
@@ -343,7 +354,7 @@ async function view(folder?: string) {
   }
 
   const half = () => Math.max(1, Math.floor((last.box?.rows ?? (process.stdout.rows || 24) / 2) / 2));
-  const KEYS: Record<string, Act> = { down: "next", j: "next", up: "prev", k: "prev", left: "back", h: "back", right: "forth", o: "open", enter: "open", r: "reveal", c: "copy", y: "copy", f: "filter", tab: "filter", l: "follow", b: "blocks", m: "mute", "+": "louder", "=": "louder", "-": "quieter", q: "quit" };
+  const KEYS: Record<string, Act> = { down: "next", j: "next", up: "prev", k: "prev", left: "back", h: "back", right: "forth", o: "open", enter: "open", r: "reveal", c: "copy", y: "copy", f: "filter", tab: "filter", l: "follow", b: "blocks", m: "mute", a: "hand", "+": "louder", "=": "louder", "-": "quieter", q: "quit" };
   // On a bar its first and last cell are its ends. The bars of a waveform have a width.
   const partOf = (hit: Hit, x: number) => clamp(hit.bar ? (x - hit.x0) / (hit.x1 - hit.x0 - 1) : (x - hit.x0 + 0.5) / (hit.x1 - hit.x0), 0, 1);
   function letGo() {

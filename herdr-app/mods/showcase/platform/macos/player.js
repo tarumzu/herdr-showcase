@@ -10,8 +10,8 @@ function run(argv) {
     const text = argv[3] ? $.NSString.stringWithContentsOfFileEncodingError(argv[3], $.NSUTF8StringEncoding, Ref()) : $();
     return text.isNil() ? NaN : parseFloat(text.js);
   };
-  const adjust = () => { const to = loud(); if (to >= 0 && to <= 1 && to !== now) { now = to; player.volume = to; } };
-  let now = 1;
+  const adjust = () => { const to = loud(); if (to >= 0 && to <= 1 && to !== now) { now = to; player.volume = to; changed = Date.now(); } };
+  let now = 1, changed = 0;
   adjust();
   player.currentTime = Number(argv[1] ?? 0);
   const closed = () => Boolean(argv[2]) && $.NSFileManager.defaultManager.fileExistsAtPath(argv[2]);
@@ -19,6 +19,7 @@ function run(argv) {
   if (!player.play) throw new Error("macOS can't play this format");
   while (player.playing && !closed()) {
     adjust();
-    $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.05));
+    // Each look costs something, so there are many only while the volume is being moved.
+    $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(Date.now() - changed < 1000 ? 0.05 : 0.25));
   }
 }

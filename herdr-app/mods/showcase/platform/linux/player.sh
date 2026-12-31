@@ -29,6 +29,6 @@ while kill -0 $! 2>/dev/null; do
     end
     start "$(awk "BEGIN { print $from + $(ticks) - $since }")"
   fi
-  sleep 0.1
+  sleep 0.2
 done
 wait $!

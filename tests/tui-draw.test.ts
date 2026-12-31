@@ -2,10 +2,11 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { stripVTControlCharacters as plain } from "node:util";
 import type { Item, Kind, Shown } from "../herdr-app/src/common.ts";
-import { WORDS, volumeAt, volumeFrom, volumeStep, volumeText } from "../herdr-app/src/common.ts";
+import { WORDS, partner, typed, volumeAt, volumeFrom, volumeStep, volumeText } from "../herdr-app/src/common.ts";
 import type { View } from "../herdr-tui/draw.ts";
 import { blocks, clean, cut, frame, kitty, read as parse, slider, waveform, width, wrap } from "../herdr-tui/draw.ts";
 import { REPO, WINDOWS, folder, read, sh, write } from "./helpers.ts";
@@ -159,4 +160,22 @@ test("the volume comes back as it was, also after muting", () => {
   assert.deepEqual(volumeStep({ level: 10, muted: false }, -10), { level: 10, muted: true });
   assert.deepEqual(volumeStep({ level: 10, muted: true }, 10), { level: 10, muted: false });
   assert.deepEqual(volumeStep({ level: 10, muted: true }, -10), { level: 10, muted: true });
+});
+
+test("a path is typed as one word, and never as a line of its own", () => {
+  assert.equal(typed("/p/plain-1.png", false), "/p/plain-1.png ");
+  assert.equal(typed("/p/写真 (1)'s $x.png", false), "/p/写真\\ \\(1\\)\\'s\\ \\$x.png ");
+  assert.equal(typed("C:\\p\\one.png", true), "C:\\p\\one.png ");
+  assert.equal(typed("C:\\p q\\one.png", true), '"C:\\p q\\one.png" ');
+  for (const odd of ["/p/a\nrm b.png", "/p/a\x1b[201~.png", "/p/a\rb.png"]) assert.equal(typed(odd, false), null);
+  if (process.platform !== "win32") for (const path of ["/p/a b;c&d|e.png", "/p/#x `y` \"z\" \\w *?.png", "/p/{a,b} ~ ！é.png"])
+    assert.equal(execFileSync("/bin/sh", ["-c", `printf %s ${typed(path, false)}`], { encoding: "utf8" }), path);
+});
+
+test("a file goes to the agent, and to the last terminal if there is none", () => {
+  const pane = (id: string, agent: boolean) => ({ id, agent }), a = pane("a", true), b = pane("b", true), shell = pane("shell", false), isAgent = (p: { agent: boolean }) => p.agent;
+  assert.equal(partner([a, b, shell], b, isAgent), b);
+  assert.equal(partner([shell, a, b], shell, isAgent), a);
+  assert.equal(partner([shell], shell, isAgent), shell);
+  assert.equal(partner([], undefined, isAgent), null);
 });

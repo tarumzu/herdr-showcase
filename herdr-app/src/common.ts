@@ -47,6 +47,7 @@ export const SOURCE = /\.([cm]?[jt]sx?|json|css|scss|vue|svelte|py|rb|rs|go|java
 export const WORDS = {
   en: {
     all: "All", image: "Images", sound: "Audio", video: "Video", doc: "Docs", other: "Other", follow: "Latest", followShort: "Latest", close: "Close",
+    hand: "To agent", asking: "The agent is waiting for an answer. Give it one first.", cantHand: "Couldn't hand this file over",
     copy: "Copy path", open: "Open", copied: "Path copied", folder: "Folder", firstOnly: "start only",
     now: "just now", minutes: (n: number) => `${n} min ago`, hours: (n: number) => `${n} h ago`, days: (n: number) => `${n} d ago`,
     looking: "Looking for files…", loading: "Loading…",
@@ -60,6 +61,7 @@ export const WORDS = {
   },
   ja: {
     all: "すべて", image: "画像", sound: "音声", video: "動画", doc: "文書", other: "その他", follow: "最新を追う", followShort: "最新", close: "閉じる",
+    hand: "AI に渡す", asking: "AI が返事を待っています。先に答えてください", cantHand: "このファイルは渡せませんでした",
     copy: "パスをコピー", open: "開く", copied: "パスをコピーしました", folder: "フォルダ", firstOnly: "先頭だけ表示",
     now: "たった今", minutes: (n: number) => `${n}分前`, hours: (n: number) => `${n}時間前`, days: (n: number) => `${n}日前`,
     looking: "探しています…", loading: "読み込み中…",
@@ -96,6 +98,16 @@ export function volumeFrom(text: string, other: Volume = { level: 100, muted: fa
 export const volumeAt = (to: number, before: number): Volume => to >= 1 ? { level: Math.min(100, Math.round(to)), muted: false } : { level: before, muted: true };
 /** One step up or down; the first one up from muted only brings the sound back. */
 export const volumeStep = ({ level, muted }: Volume, by: number): Volume => muted ? { level, muted: by < 0 } : volumeAt(level + by, level);
+
+/** A path as it is typed when a file is dropped on a terminal, and a space to write on after it. Null if the name holds
+ *  what a terminal acts on: a line break in it would run what comes next. */
+export function typed(path: string, windows: boolean) {
+  if (/[\p{Cc}\u2028\u2029]/u.test(path)) return null;
+  if (windows) return `${/[^\p{L}\p{M}\p{N}_.\\/:~-]/u.test(path) ? `"${path}"` : path} `;
+  return `${path.replace(/[^\p{L}\p{M}\p{N}_./:@%+,=~-]/gu, "\\$&")} `;
+}
+/** Which terminal gets a file: the one that was used last if an agent runs in it, or else the first with an agent. */
+export const partner = <P>(all: P[], last: P | undefined, agent: (pane: P) => boolean): P | null => last && agent(last) ? last : all.find(agent) ?? last ?? null;
 
 /** Paths on Windows, where the programs asked for them and the views write them with "/". */
 export const slashes = (path: string) => path.replace(/^\\\\\?\\(UNC\\)?/, (_, share: string | undefined) => share ? "//" : "").replaceAll("\\", "/");

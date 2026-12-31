@@ -4,7 +4,7 @@ import type { Item, Kind, Lang, Shown, Volume, Words } from "../herdr-app/src/co
 
 export type Filter = "all" | Kind;
 export type Act = "next" | "prev" | "select" | "play" | "seek" | "mute" | "volume" | "louder" | "quieter" | "back" | "forth" | "page" | "scroll"
-  | "open" | "reveal" | "copy" | "filter" | "follow" | "blocks" | "quit" | "none";
+  | "open" | "reveal" | "copy" | "hand" | "filter" | "follow" | "blocks" | "quit" | "none";
 /** Everything the drawing depends on. */
 export type View = {
   lang: Lang; words: Words; mac: boolean;
@@ -29,8 +29,8 @@ export type TerminalEvent = { key: string } | ({ click: true } | { drop: true } 
 
 export const FILTERS: Filter[] = ["all", "image", "sound", "video", "doc", "other"];
 const HELP = {
-  en: { step: "file", play: "play", seek: "5 s", volume: "volume", mute: "mute", page: "page", scroll: "scroll", open: "open", copy: "copy path", filter: "filter", follow: "latest", quit: "close", small: "Make this pane larger" },
-  ja: { step: "ファイル", play: "再生", seek: "5秒", volume: "音量", mute: "消音", page: "ページ", scroll: "スクロール", open: "開く", copy: "パスをコピー", filter: "絞り込み", follow: "最新", quit: "閉じる", small: "もう少し広げてください" },
+  en: { step: "file", play: "play", seek: "5 s", volume: "volume", mute: "mute", page: "page", scroll: "scroll", open: "open", hand: "to agent", copy: "copy path", filter: "filter", follow: "latest", quit: "close", small: "Make this pane larger" },
+  ja: { step: "ファイル", play: "再生", seek: "5秒", volume: "音量", mute: "消音", page: "ページ", scroll: "スクロール", open: "開く", hand: "AI に渡す", copy: "パスをコピー", filter: "絞り込み", follow: "最新", quit: "閉じる", small: "もう少し広げてください" },
 };
 
 const style = (on: number, off: number) => (s: string) => s && `\x1b[${on}m${s}\x1b[${off}m`;
@@ -171,7 +171,7 @@ function help(view: View, W: number) {
   if (item?.kind === "sound") keys.push(["space", h.play], ["←→", h.seek], ["-+", h.volume], ["m", h.mute]);
   else if ((shown?.pages ?? 0) > 1) keys.push(["←→", h.page]);
   else if (shown?.text !== undefined) keys.push(["PgUp PgDn", h.scroll]);
-  if (item) keys.push(["o", h.open], ["r", view.mac ? "Finder" : words.folder.toLowerCase()], ["c", h.copy]);
+  if (item) keys.push(["a", h.hand], ["o", h.open], ["r", view.mac ? "Finder" : words.folder.toLowerCase()], ["c", h.copy]);
   keys.push(["f", h.filter], ["l", h.follow], ["q", h.quit]);
   if (view.message) return ` ${cut(clean(view.message), W - 1)}`;
   let line = "", used = 0;

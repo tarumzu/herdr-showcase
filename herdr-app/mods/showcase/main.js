@@ -7,7 +7,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, Slider, SliderIndicator, SliderState, SliderThumb, SliderTrack, TextView } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, nextCommand, notify, panes, props, run, settings, spaces, theme, watchFolder, window } from "herdr";
-import { HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, clamp, clock, copied, drawnAs, errorText, kindOf, missingFrom, opens, since, slashes, stamp, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia } from "./common.js";
+import { HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, clamp, clock, copied, drawnAs, errorText, kindOf, missingFrom, opens, partner, since, slashes, stamp, typed, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia } from "./common.js";
 
 const CACHE = "data/showcase/cache";
 const OPEN = "data/showcase/open"; // see inboxLoop
@@ -90,6 +90,7 @@ export default class Showcase extends View {
     this.shown = null;    // what the preview holds: { key, status, ... }
     this.actual = false;  // picture at 100% instead of fitted
     this.sound = { pid: null, from: 0, startedAt: 0, playing: false, turn: 0 };
+    this.seen = "";
     this.held = null;     // where the seek bar is while it is dragged, in seconds
     this.seekBar = SliderState.new({ min: 0, max: 1, step: 0.001 });
     this.seekBar.on("change", (part, cx) => { this.held = Number(part) * (this.shown?.duration ?? 0); cx.notify(); });
@@ -516,11 +517,12 @@ export default class Showcase extends View {
 
   tick(cx) {
     if (!this.sound.playing) return;
+    const seen = `${clock(this.position())} ${Math.round(this.position() / (this.shown?.duration || 1) * 200)}`;
     if (this.held === null && this.position() >= (this.shown?.duration ?? 0)) { // while it is dragged, that decides how it goes on
       Object.assign(this.sound, { playing: false, pid: null, from: 0 });
       this.settle(cx);
       cx.notify();
-    } else if (window()?.visible) cx.notify();
+    } else if (window()?.visible && seen !== this.seen) { this.seen = seen; cx.notify(); } // in a long sound little moves
   }
 
   // ---- input
@@ -545,6 +547,7 @@ export default class Showcase extends View {
     else if (sound && e.keystroke === "m") this.setVolume({ ...volume, muted: !volume.muted }, cx);
     else if (sound && plain && (typed === "+" || typed === "=")) this.setVolume(volumeStep(volume, 10), cx);
     else if (sound && plain && typed === "-") this.setVolume(volumeStep(volume, -10), cx);
+    else if (item && plain && e.keystroke === "a") this.handOver(item, cx);
     else if (pages && e.keystroke === "left") this.turnPage(-1, cx);
     else if (pages && e.keystroke === "right") this.turnPage(1, cx);
     else return;
@@ -557,6 +560,32 @@ export default class Showcase extends View {
     cx.spawn(async () => {
       await media(what, path).catch(error => complain(error, words.cantOpen));
     });
+  }
+
+  /** The terminal of this tab that gets a file. */
+  partner() {
+    const tab = focused()?.tab, here = panes().filter(p => p.tab === tab && p.terminal);
+    return partner(here, here.find(p => p.pane === this.source), p => p.status !== null || p.program.agent);
+  }
+
+  /** Types the file's path there, as if it was dropped, and leaves the rest to the person: nothing is sent. */
+  handOver(item, cx) {
+    const to = this.partner(), text = typed(native(item.path), windows()), overlay = props()?.overlay;
+    if (!to) return;
+    if (!text || to.status === "blocked") { // what is typed now could answer its question
+      notify({ title: "Showcase", body: text ? words.asking : words.cantHand, level: "warning" });
+      return;
+    }
+    // Only the clipboard's content can be pasted. A text that was in it comes back.
+    const before = cx.read_from_clipboard();
+    cx.write_to_clipboard(text);
+    run("pane.focus", { pane: to.pane });
+    run("terminal.paste");
+    cx.spawn(async cx => {
+      await cx.sleep(400);
+      if (before !== undefined && cx.read_from_clipboard() === text) cx.write_to_clipboard(before);
+      if (overlay) closeOverlay(overlay); // last, as what a dialog was doing ends with it
+    }, { owner: null });
   }
 
   // ---- drawing
@@ -686,7 +715,7 @@ export default class Showcase extends View {
     return this.note(words.none, words.noneHint, t);
   }
 
-  details(item, narrow, t) {
+  details(item, tight, t) {
     const shown = this.shown, carded = item.kind === "other" && shown?.status === "ready" && !shown.file && shown.text === undefined;
     const size = shown?.w && (item.kind === "image" || item.kind === "video") ? (shown.own ?? [shown.w, shown.h]).join("×") : null;
     const facts = [size, shown?.firstOnly ? words.firstOnly : null, shown?.duration ? clock(shown.duration) : null, bytes(item.size), ago(item.mtime)];
@@ -694,7 +723,8 @@ export default class Showcase extends View {
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().child(baseName(item.path)))
         .child(div().truncate().text_size(11).text_color(t.dim).child(facts.filter(Boolean).join(" · "))))
-      .when(!narrow && !carded, el => el.children(this.pathButtons(item, t)))
+      .when(Boolean(this.partner()), el => el.child(this.button("hand", words.hand, t, cx => this.handOver(item, cx))))
+      .when(!tight && !carded, el => el.children(this.pathButtons(item, t)))
       .when(opens(item.path), el => el.child(this.button("app", words.open, t, cx => this.external("open", item.path, cx))));
   }
 
@@ -758,7 +788,7 @@ export default class Showcase extends View {
         }, this.follow, pad))
         .when(Boolean(overlay), el => el.child(this.button("close", words.close, t, () => closeOverlay(overlay)))))
       .child(div().flex_1().min_h(0).p(12).child(this.preview(item, box, t)))
-      .when(Boolean(item), el => el.child(this.details(item, narrow, t))
+      .when(Boolean(item), el => el.child(this.details(item, size.width < 400, t))
         .child(v_flex().id("list").h(rows).flex_none().p(6).border_t(1).border_color(t.border)
           .overflow_y_scroll().track_scroll(this.listScroll)
           .children(list.map(i => this.row(i, t)))));
