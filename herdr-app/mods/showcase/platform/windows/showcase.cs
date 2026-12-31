@@ -125,6 +125,11 @@ static class Showcase {
 
   // ---- files
 
+  /// <summary>Others can write to it, and even delete it, while it is read.</summary>
+  static FileStream Reading(string path) { return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
+  static long Length(string path) { using (var file = Reading(path)) return file.Length; } // not that of a link
+  static byte[] Content(string path) { using (var from = Reading(path)) using (var all = new MemoryStream()) { from.CopyTo(all); return all.ToArray(); } }
+
   static void Print(string line) { if (line != null) Console.WriteLine(line); }
   static string Slashes(string path) { return path.Replace('\\', '/'); }
   static bool Starts(string text, string with) { return text.StartsWith(with, StringComparison.Ordinal); }
@@ -172,7 +177,7 @@ static class Showcase {
       long size = file.Length;
       var time = file.LastWriteTimeUtc;
       if (Link(file))
-        using (var real = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
+        using (var real = Reading(file.FullName)) {
           size = real.Length;
           System.Runtime.InteropServices.ComTypes.FILETIME created, read, written;
           if (GetFileTime(real.SafeFileHandle, out created, out read, out written)) time = DateTime.FromFileTimeUtc(((long)written.dwHighDateTime << 32) | (uint)written.dwLowDateTime);
@@ -320,6 +325,18 @@ static class Showcase {
       return Get(StorageFile.GetFileFromPathAsync(copy));
     }
   }
+  /// <summary>For pictures and PDFs, which may be made again right now. A StorageFile keeps others from writing to it meanwhile.</summary>
+  static IRandomAccessStream Opened(string path) {
+    if (!File.Exists(path)) throw new Failure("no such file: " + path);
+    if (Length(path) > 200000000) return Get(Stored(path).OpenReadAsync()); // too much to hold
+    var stream = new InMemoryRandomAccessStream();
+    using (var writer = new DataWriter(stream.GetOutputStreamAt(0))) {
+      writer.WriteBytes(Content(path));
+      Get(writer.StoreAsync());
+      writer.DetachStream();
+    }
+    return stream;
+  }
   static byte[] Bytes(IRandomAccessStream stream) {
     using (var reader = new DataReader(stream.GetInputStreamAt(0))) {
       Get(reader.LoadAsync((uint)stream.Size));
@@ -338,14 +355,17 @@ static class Showcase {
       File.SetAttributes(part, FileAttributes.Normal); // a copy of a read-only file
       File.SetLastWriteTimeUtc(part, DateTime.UtcNow);
       for (int tries = 0; ; tries++) {
-        try { File.Delete(to); File.Move(part, to); return; }
-        catch (IOException) { if (tries > 20) throw; Thread.Sleep(25); } // another call puts the same there
+        if (MoveFileEx(part, Native(to), 1)) return; // in one step: others may look for it right now
+        if (tries > 20) throw new Win32Exception();
+        Thread.Sleep(25); // another call reads it, or puts the same there
       }
     } finally { File.Delete(part); }
   }
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  static extern bool MoveFileEx(string from, string to, int replace);
   static bool Ready(string file) {
     if (!File.Exists(file) || new FileInfo(file).Length == 0) return false;
-    try { File.SetLastWriteTimeUtc(file, DateTime.UtcNow); } catch (IOException) { }
+    try { File.SetLastWriteTimeUtc(file, DateTime.UtcNow); } catch (Exception) { } // in use
     return true;
   }
 
@@ -365,7 +385,7 @@ static class Showcase {
     }
   }
   static T Picture<T>(string path, Func<BitmapDecoder, T> use) {
-    using (var stream = Get(Stored(path).OpenReadAsync())) return Picture(stream, Type(path), use);
+    using (var stream = Opened(path)) return Picture(stream, Type(path), use);
   }
 
   // The size a picture has when it is the right way up. Photos are often stored lying on their side.
@@ -392,7 +412,7 @@ static class Showcase {
   }
   static Size PngSize(string file) {
     var b = new byte[24];
-    using (var s = File.OpenRead(file)) s.Read(b, 0, 24);
+    using (var s = Reading(file)) s.Read(b, 0, 24);
     return new Size((uint)(b[16] << 24 | b[17] << 16 | b[18] << 8 | b[19]), (uint)(b[20] << 24 | b[21] << 16 | b[22] << 8 | b[23]));
   }
 
@@ -408,7 +428,27 @@ static class Showcase {
     Place(to, part => Picture(from, d => Png(d, part, edge)));
   }
 
+  /// <summary>When a file was changed and how long it is, as its key ends: 1700000000-1234.</summary>
+  static string Stamp(string file) { return string.Join("-", (Fact(file) ?? "\t").Split('\t').Take(2)); }
+  /// <summary>There is none if the file is written meanwhile: it has to be this stamp still, if there is one, or a mix of the old and the new would stay as a version.</summary>
+  static void Keep(string from, string to, string stamp) {
+    Place(to, part => {
+      using (var a = Reading(from)) using (var b = File.Create(part)) a.CopyTo(b);
+      if (stamp != null && Stamp(from) != stamp) throw new Failure("changed while it was read");
+    });
+  }
+
+  /// <summary>An agent may be writing it right now, or the copy is in use: then it is tried again. If that goes on, it is
+  /// shown as it happens to be, but not under a name that counts as a version.</summary>
   static void Full(string from, string to) {
+    foreach (var wait in new[] { 100, 300, 1000, 0, -1 }) {
+      var now = wait >= 0 ? Stamp(from) : null;
+      try { Console.WriteLine(Full(from, wait >= 0 ? to : to + ".now", now)); return; }
+      catch (Exception e) { if (wait < 0 || (Stamp(from) == now && !(e is IOException || e is UnauthorizedAccessException || e is Win32Exception))) throw; }
+      Thread.Sleep(wait);
+    }
+  }
+  static string Full(string from, string to, string now) {
     var type = Type(from);
     bool native = new[] { "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg" }.Contains(type);
     // A copy that was made for this name stays as it is: the file may have changed since, and gets another name then.
@@ -416,34 +456,37 @@ static class Showcase {
     // Only if it was written twice in one second, and as long, the name is the same.
     bool made = native && Ready(copy);
     if (made) {
-      var fact = (Fact(from) ?? "\t").Split('\t');
-      if (to.EndsWith("-" + fact[0] + "-" + fact[1]) && !Same(Native(from), Native(copy))) made = false; else from = copy;
+      if (to.EndsWith("-" + now) && !Same(Native(from), Native(copy))) made = false; else from = copy;
+    } else if (now != null) { // it may have changed since it was listed
+      to = Regex.Replace(to, "(?<=[/\\\\][0-9a-z]+-)[0-9]+-[0-9]+$", now);
+      copy = to + "." + type;
     }
     if (type == "svg") {
-      if (!made) Place(copy, part => File.Copy(from, part, true));
-      Console.WriteLine(Path.GetFileName(to) + ".svg 0 0");
-      return;
+      if (!made) Keep(from, copy, now);
+      return Path.GetFileName(to) + ".svg 0 0";
     }
-    Picture(from, d => {
-      var size = new Size(d.OrientedPixelWidth, d.OrientedPixelHeight);
-      bool turned = false;
+    bool turned = false;
+    var size = Picture(from, d => {
       if (type == "jpg" || type == "jpeg") turned = Turned(d);
-      if (native && !turned && Math.Max(size.W, size.H) <= MaxEdge) {
-        if (!made) Place(copy, part => File.Copy(from, part, true));
-        Console.WriteLine(Path.GetFileName(copy) + " " + size);
-      } else {
-        string drawn = to + (type == "png" ? ".s.png" : ".png"); // beside a copy as it is
-        Place(drawn, part => Png(d, part, MaxEdge));
-        Console.WriteLine(Path.GetFileName(drawn) + " " + size);
-      }
-      return 0;
+      return new Size(d.OrientedPixelWidth, d.OrientedPixelHeight);
     });
+    if (native && !turned && Math.Max(size.W, size.H) <= MaxEdge) {
+      if (!made) Keep(from, copy, now);
+      return Path.GetFileName(copy) + " " + size;
+    }
+    string drawn = to + (type == "png" ? ".s.png" : ".png"); // beside a copy as it is
+    Place(drawn, part => {
+      Picture(from, d => Png(d, part, MaxEdge));
+      if (!made && now != null && Stamp(from) != now) throw new Failure("changed while it was read");
+    });
+    return Path.GetFileName(drawn) + " " + size;
   }
   /// <summary>A copy to compare with, once the file has changed.</summary>
   static void Stash(string from, string to) {
-    if (File.Exists(to) || new FileInfo(from).Length > 10000000) return;
+    if (File.Exists(to)) return;
     OnDisk(from);
-    Place(to, part => File.Copy(from, part, true));
+    if (Length(from) > 10000000) return;
+    Keep(from, to, Path.GetFileNameWithoutExtension(to).Split(new[] { '-' }, 2)[1]);
     var cache = Path.GetDirectoryName(Native(to));
     var all = Copies(cache, Path.GetFileName(to), Type(to));
     // First those go that aren't versions of their own.
@@ -457,7 +500,7 @@ static class Showcase {
     return Time(next.Name) - Time(copy.Name) >= 2 && !Same(copy.FullName, next.FullName);
   }
   static bool Same(string a, string b) {
-    return new FileInfo(a).Length == new FileInfo(b).Length && File.ReadAllBytes(a).SequenceEqual(File.ReadAllBytes(b));
+    return Length(a) == Length(b) && Content(a).SequenceEqual(Content(b));
   }
   /// <summary>The copies of one picture, oldest first. A key is name-time-size.</summary>
   static FileInfo[] Copies(string cache, string key, string type) {
@@ -497,7 +540,7 @@ static class Showcase {
   // ---- videos and documents
 
   static PdfDocument Pdf(string path) {
-    try { return Get(PdfDocument.LoadFromFileAsync(Stored(path))); }
+    try { return Get(PdfDocument.LoadFromStreamAsync(Opened(path))); }
     catch (Failure) { throw; }
     catch (Exception) { throw new Failure("cannot read this PDF"); }
   }
@@ -558,7 +601,7 @@ static class Showcase {
 
   static string Office(string from, string type, int seconds) {
     var start = new byte[4];
-    using (var s = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) s.Read(start, 0, 4);
+    using (var s = Reading(from)) s.Read(start, 0, 4);
     if (Encoding.ASCII.GetString(start) != (type == "rtf" ? "{\\rt" : "PK\x03\x04")) throw new Failure("can't draw this"); // damaged or half written
     var office = new[] { "ProgramW6432", "ProgramFiles", "ProgramFiles(x86)" }.Select(Environment.GetEnvironmentVariable).Where(d => d != null)
       .Select(d => Path.Combine(d, @"LibreOffice\program\soffice.exe")).FirstOrDefault(File.Exists);
@@ -583,7 +626,7 @@ static class Showcase {
   static void Text(string path) {
     byte[] b;
     bool cut;
-    using (var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) {
+    using (var s = Reading(path)) {
       cut = s.Length > MaxText;
       b = new byte[Math.Min(s.Length, MaxText)];
       for (int at = 0, n; at < b.Length && (n = s.Read(b, at, b.Length - at)) > 0; at += n) { }
@@ -617,7 +660,7 @@ static class Showcase {
 
   /// <summary>Windows doesn't know AIFF and CAF. Without compression only the order of the bytes differs from a WAV.</summary>
   static void Wav(string from, string to) {
-    using (var s = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)) using (var wav = new BinaryWriter(File.Create(to))) {
+    using (var s = Reading(from)) using (var wav = new BinaryWriter(File.Create(to))) {
       Func<int, byte[]> take = n => { var b = new byte[n]; for (int at = 0, k; at < n && (k = s.Read(b, at, n - at)) > 0; at += k) { } return b; };
       Func<int, long> number = n => take(n).Aggregate(0L, (sum, b) => sum << 8 | b);
       Func<string> name = () => Encoding.ASCII.GetString(take(4));
@@ -742,7 +785,7 @@ static class Showcase {
     } catch (IOException) { return other; } catch (UnauthorizedAccessException) { return other; }
   }
   static string Shared(string file) {
-    using (var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+    using (var stream = Reading(file))
     using (var reader = new StreamReader(stream)) return reader.ReadToEnd();
   }
   static void Write(string file, string text) {

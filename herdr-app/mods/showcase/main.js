@@ -168,6 +168,7 @@ export default class Showcase extends View {
         this.root = root;
         this.mode = mode;
         moved = true;
+        this.found?.(); // it is watched from here on: a file made during the scan counts too
         await this.scan(cx);
       } catch (error) {
         if (this.where !== where) return;
@@ -252,7 +253,7 @@ export default class Showcase extends View {
     cx.spawn(async cx => {
       let due = false;
       for (;;) {
-        if (!this.root) { await cx.sleep(300); continue; }
+        if (!this.root) { await new Promise(go => { this.found = go; }); continue; }
         if (this.mode === "shallow") { // a home folder or disk is too big to watch
           await cx.sleep(windows() ? 15000 : 5000); // there every program that starts holds up typing for a moment
           if (window()?.visible) await this.scan(cx).catch(() => null);

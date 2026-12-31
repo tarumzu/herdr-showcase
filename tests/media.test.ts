@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, 
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { type Env, MOD, WRITTEN, aiff, caf, env, folder, pdf, png, read, sh, size, until, wav, write } from "./helpers.ts";
+import { type Env, MOD, WRITTEN, aiff, caf, env, folder, keptWhileWritten, pdf, png, read, sh, size, until, wav, write, writeAt } from "./helpers.ts";
 
 const media = (...args: (string | number)[]) => sh(join(MOD, "media.sh"), args.map(String));
 const good = (...args: (string | number)[]) => { const r = media(...args); assert.equal(r.code, 0, r.err); return r.out; };
@@ -58,9 +58,9 @@ test("pictures: a thumbnail, and a copy to show", () => {
 
 test("earlier copies of a picture are found again", () => {
   const dir = folder(), cache = join(dir, "the cache"), src = join(dir, "a b.PNG"), key = (n: number) => `x1-${n}-5`;
-  for (const [n, text] of [[100, "one"], [200, "two"], [300, "two"], [400, "half"], [401, "three"], [500, "four"]] as const) { write(src, text); good("stash", cache, src, key(n), join(dir, "gone.png"), "y-1-1"); }
+  for (const [n, text] of [[100, "one.."], [200, "two.."], [300, "two.."], [400, "half."], [401, "three"], [500, "four."]] as const) { writeAt(src, text, n); good("stash", cache, src, key(n), join(dir, "gone.png"), "y-1-1"); }
   write(src, "changed since"); good("stash", cache, src, key(500)); // what is there stays
-  assert.equal(read(join(cache, `${key(500)}.png`)), "four");
+  assert.equal(read(join(cache, `${key(500)}.png`)), "four.");
   for (const other of ["x1-450-5.thumb.png", "x1-450-5.jpg", "x12-450-5.png", "x1-450-5.png.77", "ax1-450-5.png"]) write(join(cache, other), "other");
   // Not 200, which was only saved again, and not 400, which was only half written.
   assert.equal(good("before", cache, key(500), "png"), "100\tx1-100-5.png\n300\tx1-300-5.png\n401\tx1-401-5.png\n");
@@ -70,32 +70,45 @@ test("earlier copies of a picture are found again", () => {
   assert.equal(good("before", cache, key(502), "png").split("\n").at(-2), "500\tx1-500-5.png"); // the file as it is now has no copy
   assert.equal(good("before", join(dir, "no cache"), key(1), "png"), "");
   assert.equal(good("before", cache, "x9-1-1", "png", key(300), "png", key(100), "png"), "100\tx1-100-5.png\n"); // several files at once
-  write(src, Buffer.alloc(10000001)); good("stash", cache, src, key(600));
-  assert.ok(!existsSync(join(cache, `${key(600)}.png`)));
+  writeAt(src, Buffer.alloc(10000001), 600); good("stash", cache, src, "x1-600-10000001");
+  assert.ok(!existsSync(join(cache, "x1-600-10000001.png")));
   assert.ok(Date.now() - statSync(join(cache, `${key(100)}.png`)).mtimeMs < 60000); // or it would be swept at once
 });
 
 test("a copy keeps what it was, and only the newest stay", () => {
-  const dir = folder(), cache = join(dir, "the cache"), src = write(join(dir, "a.png"), png(30, 20)), key = (n: number) => `x1-${n}-5`;
-  good("stash", cache, src, key(100));
-  write(src, png(60, 40)); // changed before anybody has looked again
-  assert.equal(good("full", src, `${cache}/${key(100)}`), `${key(100)}.png 30 20\n`);
-  assert.equal(good("full", src, `${cache}/${key(200)}`), `${key(200)}.png 60 40\n`);
-  write(join(cache, `${key(100)}.thumb.png`), "x");
-  for (let n = 202; n < 226; n += 2) { write(src, png(n, 40)); good("stash", cache, src, key(n)); }
-  assert.deepEqual(readdirSync(cache).sort(), Array.from({ length: 12 }, (_, i) => `${key(202 + 2 * i)}.png`));
+  const dir = folder(), cache = join(dir, "the cache"), src = join(dir, "a.png"), made = (n: number, width: number, height: number) => `x1-${n}-${writeAt(src, png(width, height), n).size}`;
+  const first = made(100, 30, 20);
+  good("stash", cache, src, first);
+  const second = made(200, 60, 40); // before anybody has looked again
+  assert.equal(good("full", src, `${cache}/${first}`), `${first}.png 30 20\n`);
+  assert.equal(good("full", src, `${cache}/${second}`), `${second}.png 60 40\n`);
+  write(join(cache, `${first}.thumb.png`), "x");
+  const keys = Array.from({ length: 12 }, (_, i) => { const key = made(202 + 2 * i, 202 + 2 * i, 40); good("stash", cache, src, key); return key; });
+  assert.deepEqual(readdirSync(cache).sort(), keys.map(key => `${key}.png`));
 });
+
+test("a copy is never named after a file that was there before", () => {
+  const dir = folder(), cache = join(dir, "the cache"), src = join(dir, "a.png"), { size: now } = writeAt(src, png(60, 40), 200);
+  good("stash", cache, src, "x1-100-5", src, `x1-200-${now + 1}`);
+  assert.deepEqual(readdirSync(cache), []);
+  assert.equal(good("full", src, `${cache}/x1-100-5`), `x1-200-${now}.png 60 40\n`);
+  const { size: big } = writeAt(src, png(5000, 10), 300);
+  assert.equal(good("full", src, `${cache}/x1-200-6`), `x1-300-${big}.s.png 5000 10\n`);
+  assert.deepEqual(readdirSync(cache).sort(), [`x1-200-${now}.png`, `x1-300-${big}.s.png`]);
+});
+
+test("a picture that is written while it is shown is shown, and what is kept is what its name says", () => keptWhileWritten("/bin/sh", [join(MOD, "media.sh")], join(folder(), "the cache")));
 
 test("which copies stay, and which are replaced", () => {
   const dir = folder(), cache = join(dir, "the cache"), src = join(dir, "a.png"), names = () => readdirSync(cache).sort();
-  for (const n of [100, 200]) { write(src, png(n, 20)); good("stash", cache, src, `x1-${n}-5`); }
-  for (let n = 300; n < 330; n += 2) good("stash", cache, src, `x1-${n}-5`); // saved again and again
+  const stashed = (n: number, width: number) => { const key = `x1-${n}-${writeAt(src, png(width, 20), n).size}`; good("stash", cache, src, key); return key; };
+  const first = stashed(100, 100), last = Array.from({ length: 16 }, (_, i) => stashed(300 + 2 * i, 200)).at(-1)!; // saved again and again
   assert.equal(names().length, 12);
-  assert.equal(good("before", cache, "x1-328-5", "png"), "100\tx1-100-5.png\n");
-  for (let n = 400; n < 440; n += 2) { write(src, png(n, 20)); good("stash", cache, src, `x1-${n}-5`); }
-  good("stash", cache, src, "x1-50-5"); // an old file was put back: its copy is needed now
+  assert.equal(good("before", cache, last, "png"), `100\t${first}.png\n`);
+  for (let n = 400; n < 440; n += 2) stashed(n, n);
+  const old = stashed(50, 439); // an old file was put back: its copy is needed now
   assert.equal(names().length, 12);
-  assert.ok(names().includes("x1-50-5.png"));
+  assert.ok(names().includes(`${old}.png`));
 
   const key = () => { const { mtimeMs, size } = statSync(src); return `${cache}/x2-${Math.floor(mtimeMs / 1000)}-${size}`; };
   write(src, "<svg/>1"); utimesSync(src, 1.7e9, 1.7e9); write(join(dir, "b.svg"), "<svg/>1"); utimesSync(join(dir, "b.svg"), 1.7e9, 1.7e9);

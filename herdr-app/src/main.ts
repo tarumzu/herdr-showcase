@@ -130,6 +130,7 @@ export default class Showcase extends View {
   declare source: string | null | undefined; // the terminal that was used last
   declare root: string | null;
   declare mode: string;
+  declare found: (() => void) | undefined; // the loop that watches waits for a folder
   declare watch: ReturnType<typeof watchFolder> | undefined;
   declare boxWatch: ReturnType<typeof watchFolder> | undefined;
   declare scanning: Promise<void> | null;
@@ -229,6 +230,7 @@ export default class Showcase extends View {
         this.root = root!;
         this.mode = mode!;
         moved = true;
+        this.found?.(); // it is watched from here on: a file made during the scan counts too
         await this.scan(cx);
       } catch (error) {
         if (this.where !== where) return;
@@ -313,7 +315,7 @@ export default class Showcase extends View {
     cx.spawn(async cx => {
       let due = false;
       for (;;) {
-        if (!this.root) { await cx.sleep(300); continue; }
+        if (!this.root) { await new Promise<void>(go => { this.found = go; }); continue; }
         if (this.mode === "shallow") { // a home folder or disk is too big to watch
           await cx.sleep(windows() ? 15000 : 5000); // there every program that starts holds up typing for a moment
           if (window()?.visible) await this.scan(cx).catch(() => null);

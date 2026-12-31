@@ -1,18 +1,14 @@
 // The TUI's pane from start to end, with a pipe in place of the terminal and a stand-in for herdr.
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, readdirSync, renameSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { stripVTControlCharacters as plain } from "node:util";
-import { MOD, REPO, WINDOWS, env, folder, pdf, png, read, until, wav, write } from "./helpers.ts";
+import { REPO, WINDOWS, env, folder, madeForWindows, pdf, png, read, until, wav, write } from "./helpers.ts";
 
-const SCRIPT = join(REPO, "herdr-tui/showcase.ts");
-
-// Windows makes its program when it is first needed. Once is enough here.
-const made = WINDOWS ? join(folder(), "bin") : null;
-if (made) execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(MOD, "platform/windows/build.ps1"), made]);
+const SCRIPT = join(REPO, "herdr-tui/showcase.ts"), made = WINDOWS ? madeForWindows() : null;
 
 function start(project: string, state: string, more?: Record<string, string>) {
   if (made) cpSync(made, join(state, "bin"), { recursive: true });
