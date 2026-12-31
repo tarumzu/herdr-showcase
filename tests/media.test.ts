@@ -1,7 +1,7 @@
 // media.sh with the tools of the system the tests run on: macOS, or Linux with what README.md lists.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, symlinkSync, utimesSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -50,8 +50,8 @@ test("pictures: a thumbnail, and a copy to show", () => {
   assert.equal(good("full", src, join(dir, "out/f")), "f.png 300 200\n");
   assert.match(bad("full", broken, join(dir, "out/b")), /not a readable image/);
   assert.equal(good("full", write(join(dir, "v.svg"), "<svg/>"), join(dir, "out/v")), "v.svg 0 0\n");
-  assert.equal(good("full", write(join(dir, "huge.png"), png(5000, 10)), join(dir, "out/h")), "h.png 5000 10\n");
-  assert.equal(size(join(dir, "out/h.png"))[0], 4096);
+  assert.equal(good("full", write(join(dir, "huge.png"), png(5000, 10)), join(dir, "out/h")), "h.s.png 5000 10\n");
+  assert.equal(size(join(dir, "out/h.s.png"))[0], 4096);
   convert(src, join(dir, "c.tiff"));
   assert.equal(good("full", join(dir, "c.tiff"), join(dir, "out/c")), "c.png 300 200\n");
 });
@@ -70,6 +70,26 @@ test("earlier copies of a picture are found again", () => {
   write(src, Buffer.alloc(10000001)); good("stash", cache, src, key(600));
   assert.ok(!existsSync(join(cache, `${key(600)}.png`)));
   assert.ok(Date.now() - statSync(join(cache, `${key(100)}.png`)).mtimeMs < 60000); // or it would be swept at once
+});
+
+test("a copy keeps what it was, and only the newest stay", () => {
+  const dir = folder(), cache = join(dir, "the cache"), src = write(join(dir, "a.png"), png(30, 20)), key = (n: number) => `x1-${n}-5`;
+  good("stash", cache, src, key(100));
+  write(src, png(60, 40)); // changed before anybody has looked again
+  assert.equal(good("full", src, `${cache}/${key(100)}`), `${key(100)}.png 30 20\n`);
+  assert.equal(good("full", src, `${cache}/${key(200)}`), `${key(200)}.png 60 40\n`);
+  write(join(cache, `${key(100)}.thumb.png`), "x");
+  for (let n = 201; n < 213; n++) good("stash", cache, src, key(n));
+  assert.deepEqual(readdirSync(cache).sort(), Array.from({ length: 12 }, (_, i) => `${key(201 + i)}.png`));
+});
+
+test("a picture that is locked in Finder can be shown", { skip: !mac }, () => {
+  const dir = folder(), src = write(join(dir, "a.png"), png(30, 20));
+  execFileSync("chflags", ["uchg", src]);
+  try {
+    assert.equal(good("full", src, join(dir, "out/f")), "f.png 30 20\n");
+    assert.deepEqual(readdirSync(join(dir, "out")), ["f.png"]);
+  } finally { execFileSync("chflags", ["-R", "nouchg", dir]); }
 });
 
 test("bitmap has exactly the size that is asked for", () => {

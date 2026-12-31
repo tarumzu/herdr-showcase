@@ -24,7 +24,8 @@ function run([spaces, status, terminal]) {
 JS
 }
 
-clone() { /bin/cp -c "$1" "$2"; } # takes no room on the disk until one of them changes
+# Takes no room on the disk until one of them changes. A lock set in Finder comes along, and is taken off.
+clone() { /bin/cp -c "$1" "$2" || return; /usr/bin/chflags nouchg "$2" 2>/dev/null || :; }
 picture_size() { osascript -l JavaScript "$here/platform/macos/picture.js" "$1" 2>/dev/null || echo 0 0 0; }
 picture() {
   if [ "$(lower_ext "$1")" = svg ]; then sips -s format png -Z "${3:-1600}" "$1" --out "$2"

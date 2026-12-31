@@ -12,7 +12,7 @@ Linux and Windows.
 
 | | Files | In Showcase |
 |---|---|---|
-| **Pictures** | png, jpg, gif, webp, svg, bmp, tiff, heic, avif | Zoom in, and compare a picture with what it was before |
+| **Pictures** | png, jpg, gif, webp, svg, bmp, tiff, heic, avif | Zoom in, and compare up to four side by side |
 | **Sounds** | mp3, wav, m4a, aac, aiff, flac, caf, ogg, opus | A player with a waveform, a seek bar and a volume that stays as you set it |
 | **Videos** | mp4, mov, m4v, webm | A still. Click to play in your default app |
 | **Documents** | pdf, md, txt, csv, tsv, html, Word, Excel, PowerPoint, rtf | PDF page by page, and text you can select |
@@ -243,8 +243,10 @@ You can drop a file on Showcase to see it, and drag one from the list into a ter
   a picture isn't.
 - **Zoom** with a pinch, with `Ctrl` or `Cmd` and the mouse wheel, or with **−** and **+**. Drag the picture to move it.
   A click switches between fitted and actual size.
-- **Side by side** appears once a picture was made again. It shows the version before next to the one now, and both zoom
-  together. **‹** and **›** go through the versions.
+- **Compare** adds a box to each picture in the list. The ones you tick, up to four, are shown side by side and zoom
+  together.
+- **‹ Version 2 / 3 ›** appears once a file with the same name and place was made again. Go back to an earlier version, and
+  **Compare** puts it next to the file as it is now.
 
 ### In the TUI
 
@@ -268,7 +270,7 @@ through its versions.
 | `-` `+` | Quieter or louder. In the app also: zoom a picture | Both |
 | `m` | Mute | Both |
 | `0` | Fit the picture again | App |
-| `s` | The version before and the one now, side by side | App |
+| `s` `x` | Compare, and tick the chosen picture | App |
 | `PgUp` `PgDn` | Scroll a text | TUI |
 | `o` `r` `c` | Open the file, show it in its folder, or copy its path | TUI |
 | `f` `l` | Show one kind of file, or turn **Latest** on or off | TUI |

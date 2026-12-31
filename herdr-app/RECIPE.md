@@ -17,10 +17,11 @@ One column, all colors from `theme()`, 13px text. From top to bottom:
    Latest. In a dialog, also Close.
 2. **Preview**, the space that is left, with 12px padding:
    - *Picture:* fitted and centered, not enlarged by itself. Below it a 32px row: on the right −, the scale in
-     percent and +. If the picture was made again, on the left ‹, `Version 2 / 3 · 5 min ago` and ›, and a
-     Side by side button.
-   - *Side by side:* the version before and the file as it is now, equally wide, each under an 11px caption in `dim`,
-     "Before" with its age and "Now". Next to each other, or one above the other if they get larger that way.
+     percent and +. If the picture was made again, on the left ‹, `Version 2 / 3 · 5 min ago` and ›. Then a Compare
+     button, if there is another picture in the list or an earlier version is shown.
+   - *Compared:* two to four pictures, drawn as if they were equally wide, each under an 11px caption in `dim`: its name,
+     or "Before" with its age and "Now" for versions of one file. The oldest is first. They are in one row or in several,
+     whichever makes them largest.
    - *Sound:* 72 bars, up to 560px wide and 24–120px tall, `accent` up to the playhead and `border`
      after it. Below them, just as wide, the position, a seek bar and the length. Below that a 40px round
      play/pause button in `solid` in the middle, and on the right a speaker that mutes and an 88px volume bar.
@@ -40,7 +41,7 @@ One column, all colors from `theme()`, 13px text. From top to bottom:
    which nothing on a computer opens, nor for programs and scripts, which it would run.
 4. **List**, up to 36% of the height, scrolling. Rows are 48px: a 36px thumbnail, or an icon for
    sounds, text and Other; the name over its folder; the age on the right. The chosen row has `selected`
-   behind it.
+   behind it. While comparing, only pictures are listed, each with a 16px box to tick on the right.
 
 Narrower than 340px, the folder name goes away, and below 400px Copy path and Finder. Below 380px the header's buttons
 move closer together, so that they fit down to about 300px. The filters scroll sideways below that.
@@ -67,12 +68,15 @@ be previewed, and a program that has to be installed first.
 - **Keys:** up/down or k/j step through the list. Space plays or pauses a sound, opens a video, or
   switches between fitted and actual size. Left/right move 5 seconds in a sound, one page in a PDF or one
   version of a picture. Minus and plus change the volume by 10, or zoom a picture. M mutes, 0 fits the picture,
-  S is Side by side and A is To agent.
+  S is Compare, X ticks the chosen picture and A is To agent.
 - **Zoom:** from 10% to 800%, in steps with the buttons, freely with a pinch or the wheel with Ctrl or Cmd, around
   the pointer. The wheel or a drag moves a picture that is larger than its space, up to its edges. Another file
   starts fitted; the same file made again keeps the zoom.
 - **Versions:** each picture in the list up to 10 MB is copied when it is seen, and what is drawn of a document when it is
   looked at. Up to ten earlier ones are offered, without those that were the same as the next or replaced within two seconds.
+- **Comparing:** nothing is compared by itself, as a name may have been used again for something else. Compare ticks
+  the picture that is shown; with an earlier version, that and the file as it is now. All zoom and move together. A
+  filter, Latest or a file from an agent ends it.
 - **To agent:** types the path into the terminal of the tab where an agent runs, preferably the one used last, and moves
   the keyboard there. It never presses Enter, and does nothing but say so while the agent waits for an answer.
 - **Volume:** one for all sounds, kept for the next time.

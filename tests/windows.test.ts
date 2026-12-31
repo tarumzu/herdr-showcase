@@ -51,6 +51,17 @@ test("earlier copies of a picture are found again", () => {
   assert.ok(!existsSync(join(cache, `${key(600)}.png`)));
 });
 
+test("a copy keeps what it was, and only the newest stay", () => {
+  const dir = folder(), cache = `${slashes(dir)}/the cache`, src = write(join(dir, "a.png"), png(30, 20)), key = (n: number) => `x1-${n}-5`;
+  good("stash", cache, src, key(100));
+  write(src, png(60, 40)); // changed before anybody has looked again
+  assert.equal(good("full", src, `${cache}/${key(100)}`), `${key(100)}.png 30 20\n`);
+  assert.equal(good("full", src, `${cache}/${key(200)}`), `${key(200)}.png 60 40\n`);
+  write(join(cache, `${key(100)}.thumb.png`), "x");
+  for (let n = 201; n < 213; n++) good("stash", cache, src, key(n));
+  assert.deepEqual(readdirSync(cache).sort(), Array.from({ length: 12 }, (_, i) => `${key(201 + i)}.png`));
+});
+
 test("root is the repository's folder, and never a whole home folder or disk", () => {
   const dir = folder(), sub = join(dir, "Repo/src/in");
   mkdirSync(sub, { recursive: true }); mkdirSync(join(dir, "Repo/.git"));

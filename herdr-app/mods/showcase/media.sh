@@ -36,6 +36,7 @@ LIMIT=30
 MAX_EDGE=4096
 MAX_TEXT=65536
 MAX_STASH=10000000
+MOST_COPIES=12
 tmp=
 
 # shellcheck source=herdr-app/mods/showcase/platform/macos/tools.sh
@@ -55,6 +56,9 @@ real_document() {
 }
 # A copy that can be replaced, also if the file itself is read-only.
 keep() { if clone "$1" "$2.$$" && chmod u+w "$2.$$" && touch "$2.$$"; then mv -f "$2.$$" "$2"; else rm -f "$2.$$"; return 1; fi; }
+# The copies of one picture, whatever their times are: <cache> <key> <type>.
+# shellcheck disable=SC2010
+copies() { LC_ALL=C ls "$1" | LC_ALL=C grep -E "^${2%%-*}-[0-9]+-[0-9]+\\.$3\$"; }
 png_size() { LC_ALL=C od -An -tu1 -j16 -N8 "$1" | awk 'NF { print ($1 * 256 + $2) * 65536 + $3 * 256 + $4, ($5 * 256 + $6) * 65536 + $7 * 256 + $8 }'; }
 
 case "$1" in
@@ -122,26 +126,31 @@ bitmap)
 full)
   mkdir -p "$(dirname "$3")"
   ext=$(lower_ext "$2")
+  case "$ext" in png | jpg | jpeg | gif | webp | bmp | svg) native=1 ;; *) native=0 ;; esac
+  # A copy that was made for this name stays as it is: the file may have changed since, and gets another name then.
+  src=$2 copy=$3.$ext
+  if [ "$native" = 1 ] && [ -s "$copy" ]; then src=$copy; touch "$copy"; fi
   if [ "$ext" = svg ]; then
-    keep "$2" "$3.svg" && echo "$(basename "$3").svg 0 0"
+    if [ "$src" = "$2" ]; then keep "$2" "$copy" || exit 1; fi
+    echo "$(basename "$copy") 0 0"
     exit
   fi
-  size=$(picture_size "$2") || exit
+  size=$(picture_size "$src") || exit
   read -r w h turned <<EOF
 $size
 EOF
   if [ "$w" -eq 0 ] || [ "$h" -eq 0 ]; then echo "not a readable image" >&2; exit 1; fi
   big=0
   if [ "$w" -gt "$MAX_EDGE" ] || [ "$h" -gt "$MAX_EDGE" ]; then big=1; fi
-  case "$ext" in png | jpg | jpeg | gif | webp | bmp) native=1 ;; *) native=0 ;; esac
   if [ "$native" = 1 ] && [ "$big" = 0 ] && [ "${turned:-0}" = 0 ]; then
-    out=$3.$ext
-    keep "$2" "$out" || exit 1
+    out=$copy
+    if [ "$src" = "$2" ]; then keep "$2" "$out" || exit 1; fi
   else
     out=$3.png
+    if [ "$ext" = png ]; then out=$3.s.png; fi # beside a copy as it is
     if [ "$big" = 1 ]; then edge=$MAX_EDGE; else edge=; fi
     part "$out"
-    picture "$2" "$part" $edge || rm -f "$part"
+    picture "$src" "$part" $edge || rm -f "$part"
     place "$out" || exit 1
   fi
   echo "$(basename "$out") $w $h"
@@ -151,19 +160,22 @@ stash)
   shift 2
   mkdir -p "$to"
   while [ $# -gt 1 ]; do
-    copy=$to/$2.$(lower_ext "$1")
-    if [ ! -s "$copy" ] && [ -r "$1" ] && on_disk "$1" && [ "$(wc -c <"$1")" -le "$MAX_STASH" ]; then keep "$1" "$copy"; fi
+    type=$(lower_ext "$1")
+    copy=$to/$2.$type
+    if [ ! -s "$copy" ] && [ -r "$1" ] && on_disk "$1" && [ "$(wc -c <"$1")" -le "$MAX_STASH" ] && keep "$1" "$copy"; then
+      copies "$to" "$2" "$type" | sort -t- -k2,2rn | tail -n +$((MOST_COPIES + 1)) | while read -r old; do rm -f "$to/$old" "$to/${old%.*}.thumb.png" "$to/${old%.*}.s.png"; done # not what is shown of an earlier one
+    fi
     shift 2
   done
   exit 0
   ;;
 before)
   cd "$2" 2>/dev/null || exit 0
-  name=${3%%-*} rest=${3#*-} type=$4
+  rest=${3#*-} type=$4
   time_of() { time=${1#*-}; time=${time%%-*}; }
   # The names hold nothing that a shell would split.
-  # shellcheck disable=SC2010,SC2046
-  set -- $(LC_ALL=C ls | LC_ALL=C grep -E "^$name-[0-9]+-[0-9]+\\.$type\$" | sort -t- -k2,2n)
+  # shellcheck disable=SC2046
+  set -- $(copies . "$3" "$type" | sort -t- -k2,2n)
   now=${rest%%-*}
   while [ $# -gt 1 ]; do
     copy=$1

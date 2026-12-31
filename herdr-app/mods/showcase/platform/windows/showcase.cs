@@ -408,21 +408,27 @@ static class Showcase {
 
   static void Full(string from, string to) {
     var type = Type(from);
+    bool native = new[] { "png", "jpg", "jpeg", "gif", "webp", "bmp", "svg" }.Contains(type);
+    // A copy that was made for this name stays as it is: the file may have changed since, and gets another name then.
+    string copy = to + "." + type;
+    bool made = native && Ready(copy);
+    if (made) from = copy;
     if (type == "svg") {
-      Place(to + ".svg", part => File.Copy(from, part, true));
+      if (!made) Place(copy, part => File.Copy(from, part, true));
       Console.WriteLine(Path.GetFileName(to) + ".svg 0 0");
       return;
     }
     Picture(from, d => {
       var size = new Size(d.OrientedPixelWidth, d.OrientedPixelHeight);
-      bool native = new[] { "png", "jpg", "jpeg", "gif", "webp", "bmp" }.Contains(type), turned = false;
+      bool turned = false;
       if (type == "jpg" || type == "jpeg") turned = Turned(d);
       if (native && !turned && Math.Max(size.W, size.H) <= MaxEdge) {
-        Place(to + "." + type, part => File.Copy(from, part, true));
-        Console.WriteLine(Path.GetFileName(to) + "." + type + " " + size);
+        if (!made) Place(copy, part => File.Copy(from, part, true));
+        Console.WriteLine(Path.GetFileName(copy) + " " + size);
       } else {
-        Place(to + ".png", part => Png(d, part, MaxEdge));
-        Console.WriteLine(Path.GetFileName(to) + ".png " + size);
+        string drawn = to + (type == "png" ? ".s.png" : ".png"); // beside a copy as it is
+        Place(drawn, part => Png(d, part, MaxEdge));
+        Console.WriteLine(Path.GetFileName(drawn) + " " + size);
       }
       return 0;
     });
@@ -432,19 +438,27 @@ static class Showcase {
     if (File.Exists(to) || new FileInfo(from).Length > 10000000) return;
     OnDisk(from);
     Place(to, part => File.Copy(from, part, true));
+    var cache = Path.GetDirectoryName(Native(to));
+    foreach (var old in Copies(cache, Path.GetFileName(to), Type(to)).Reverse().Skip(12))
+      foreach (var file in new[] { old.Name, Path.ChangeExtension(old.Name, ".thumb.png"), Path.ChangeExtension(old.Name, ".s.png") }) // not what is shown of an earlier one
+        try { File.Delete(Path.Combine(cache, file)); } catch (Exception) { } // in use
   }
-  /// <summary>Earlier copies of the same picture, oldest first. A key is name-time-size.</summary>
+  /// <summary>The copies of one picture, oldest first. A key is name-time-size.</summary>
+  static FileInfo[] Copies(string cache, string key, string type) {
+    return new DirectoryInfo(cache).GetFiles(key.Split('-')[0] + "-*." + type).Where(f => Regex.IsMatch(f.Name, "^[0-9a-z]+-[0-9]+-[0-9]+\\." + type + "$"))
+      .OrderBy(f => Time(f.Name)).ThenBy(f => f.Name, StringComparer.Ordinal).ToArray();
+  }
+  static long Time(string key) { return long.Parse(key.Split('-')[1]); }
+  /// <summary>Earlier copies of the same picture, oldest first.</summary>
   static void Before(string cache, string key, string type) {
     if (!Directory.Exists(cache)) return;
-    Func<string, long> time = name => long.Parse(name.Split('-')[1]);
-    var all = new DirectoryInfo(cache).GetFiles(key.Split('-')[0] + "-*." + type).Where(f => Regex.IsMatch(f.Name, "^[0-9a-z]+-[0-9]+-[0-9]+\\." + type + "$"))
-      .OrderBy(f => time(f.Name)).ThenBy(f => f.Name, StringComparer.Ordinal).ToArray();
+    var all = Copies(cache, key, type);
     var found = new List<string>();
-    for (int i = 0; i + 1 < all.Length && time(all[i + 1].Name) <= time(key); i++) {
+    for (int i = 0; i + 1 < all.Length && Time(all[i + 1].Name) <= Time(key); i++) {
       // Not one that was only half written, or only saved again.
-      if (time(all[i + 1].Name) - time(all[i].Name) < 2) continue;
+      if (Time(all[i + 1].Name) - Time(all[i].Name) < 2) continue;
       if (all[i].Length == all[i + 1].Length && File.ReadAllBytes(all[i].FullName).SequenceEqual(File.ReadAllBytes(all[i + 1].FullName))) continue;
-      found.Add(time(all[i].Name) + "\t" + all[i].Name);
+      found.Add(Time(all[i].Name) + "\t" + all[i].Name);
     }
     foreach (var line in found.Skip(found.Count - 10)) Print(line);
   }

@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { stripVTControlCharacters as plain } from "node:util";
 import type { Item, Kind, Shown } from "../herdr-app/src/common.ts";
-import { FITTED, WORDS, findVersions, laid, moved, nextScale, partner, showVersion, typed, volumeAt, volumeFrom, volumeStep, volumeText, zoomed } from "../herdr-app/src/common.ts";
+import { FITTED, captions, WORDS, findVersions, laid, moved, nextScale, partner, showVersion, tiled, typed, volumeAt, volumeFrom, volumeStep, volumeText, zoomed } from "../herdr-app/src/common.ts";
 import type { View } from "../herdr-tui/draw.ts";
 import { blocks, clean, cut, frame, kitty, read as parse, slider, waveform, width, wrap } from "../herdr-tui/draw.ts";
 import { REPO, WINDOWS, folder, read, sh, write } from "./helpers.ts";
@@ -194,7 +194,7 @@ test("a picture is zoomed around a point, and moved up to its edges", () => {
   assert.deepEqual(laid(own, box, zoomed(own, box, look, 0.2)), { fit: 0.4, scale: 0.2, width: 200, height: 100, left: 100, top: 150 });
   assert.equal(zoomed(own, box, look, 99).scale, 8);
   assert.equal(zoomed({ width: 100000, height: 10 }, box, FITTED, 0).scale, 0.004); // never smaller than it fits
-  assert.deepEqual([nextScale(0.4, 1), nextScale(0.4, -1), nextScale(1, 1), nextScale(1, -1), nextScale(8, 1), nextScale(0.004, -1)], [0.5, 0.25, 1.5, 0.75, 8, 0.1]);
+  assert.deepEqual([nextScale(0.4, 1), nextScale(0.4, -1), nextScale(1, 1), nextScale(1, -1), nextScale(8, 1), nextScale(0.004, -1)], [0.5, 0.25, 1.5, 0.75, 8, 0.004]); // smaller never makes it larger
 });
 
 test("earlier versions are found, turned to, and left out once they are gone", async () => {
@@ -211,4 +211,17 @@ test("earlier versions are found, turned to, and left out once they are gone", a
   assert.deepEqual([shown.file, shown.w, shown.at], ["c/x-30-3.png", 9, 1]);
   await findVersions(media, "c", item("a.jpg", "image"), { key: "y-1-1", status: "ready", file: "c/y-1-1.png" }); // turned upright: the copy is made first
   assert.equal(asked[1], "stash c /p/a.jpg y-1-1");
+});
+
+test("pictures that are compared get as large as they can, and names that tell them apart", () => {
+  const wide = (cell: { width: number; height: number }) => Math.min(cell.width, cell.height * 1.6), box = { width: 400, height: 900 };
+  assert.deepEqual(tiled(2, box, 10, 20, wide), { columns: 1, cell: { width: 400, height: 425 }, size: 400 });
+  assert.deepEqual(tiled(2, { width: 900, height: 300 }, 10, 20, wide), { columns: 2, cell: { width: 445, height: 280 }, size: 445 });
+  assert.equal(tiled(4, { width: 900, height: 600 }, 10, 20, wide).columns, 2);
+  assert.equal(tiled(3, { width: 2000, height: 300 }, 10, 20, wide).columns, 3);
+  const old = { file: "x", mtime: 1, size: 1 }, name = (...picks: { path: string; version?: typeof old }[]) => captions(picks, { then: "Before", current: "Now" }, () => "1 min ago");
+  assert.deepEqual(name({ path: "/p/a.png", version: old }, { path: "/p/a.png" }), ["Before · 1 min ago", "Now"]);
+  assert.deepEqual(name({ path: "/p/a.png" }, { path: "/p/b.png" }), ["a.png", "b.png"]);
+  assert.deepEqual(name({ path: "/p/x/a.png" }, { path: "/p/y/a.png" }), ["x/a.png", "y/a.png"]);
+  assert.deepEqual(name({ path: "/p/a.png", version: old }, { path: "/p/a.png" }, { path: "/p/b.png" }), ["a.png · Before · 1 min ago", "a.png · Now", "b.png"]);
 });

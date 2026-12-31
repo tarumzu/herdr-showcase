@@ -51,7 +51,7 @@ export const WORDS = {
   en: {
     all: "All", image: "Images", sound: "Audio", video: "Video", doc: "Docs", other: "Other", follow: "Latest", followShort: "Latest", close: "Close",
     hand: "To agent", asking: "The agent is waiting for an answer. Give it one first.", cantHand: "Couldn't hand this file over",
-    version: "Version", beside: "Side by side", then: "Before", current: "Now",
+    version: "Version", compare: "Compare", tick: "Tick pictures in the list", then: "Before", current: "Now",
     copy: "Copy path", open: "Open", copied: "Path copied", folder: "Folder", firstOnly: "start only",
     now: "just now", minutes: (n: number) => `${n} min ago`, hours: (n: number) => `${n} h ago`, days: (n: number) => `${n} d ago`,
     looking: "Looking for files…", loading: "Loading…",
@@ -66,7 +66,7 @@ export const WORDS = {
   ja: {
     all: "すべて", image: "画像", sound: "音声", video: "動画", doc: "文書", other: "その他", follow: "最新を追う", followShort: "最新", close: "閉じる",
     hand: "AI に渡す", asking: "AI が返事を待っています。先に答えてください", cantHand: "このファイルは渡せませんでした",
-    version: "バージョン", beside: "並べて比べる", then: "前", current: "今",
+    version: "バージョン", compare: "比べる", tick: "一覧で画像にチェックしてください", then: "前", current: "今",
     copy: "パスをコピー", open: "開く", copied: "パスをコピーしました", folder: "フォルダ", firstOnly: "先頭だけ表示",
     now: "たった今", minutes: (n: number) => `${n}分前`, hours: (n: number) => `${n}時間前`, days: (n: number) => `${n}日前`,
     looking: "探しています…", loading: "読み込み中…",
@@ -162,8 +162,23 @@ export function zoomed(own: Box, box: Box, look: Look, to: number, at: Point = {
   const x = part(was.left, was.width, at.x) + (box.width / 2 - at.x) / (own.width * scale), y = part(was.top, was.height, at.y) + (box.height / 2 - at.y) / (own.height * scale);
   return moved(own, box, { scale, x, y }, { x: 0, y: 0 });
 }
+/** The columns and the size of each when so many pictures share a box, with a caption above each. `large` says how large
+ *  they get in a cell of that size: the most of it wins, and then fewer rows. */
+export function tiled(count: number, box: Box, gap: number, caption: number, large: (cell: Box) => number) {
+  const ways = Array.from({ length: count }, (_, i) => {
+    const columns = count - i, rows = Math.ceil(count / columns);
+    const cell = { width: Math.max(1, Math.floor((box.width - gap * (columns - 1)) / columns)), height: Math.max(1, Math.floor((box.height - gap * (rows - 1)) / rows) - caption) };
+    return { columns, cell, size: large(cell) };
+  });
+  return ways.reduce((best, way) => way.size > best.size ? way : best);
+}
+/** What to call each of the pictures that are compared: no more than it takes to tell them apart. */
+export const captions = (picks: { path: string; version?: Version }[], words: { then: string; current: string }, age: (version: Version) => string) => picks.map(({ path, version }) => {
+  const others = picks.filter(p => p.path !== path), name = others.some(p => baseName(p.path) === baseName(path)) ? path.split("/").slice(-2).join("/") : baseName(path);
+  return [others.length ? name : null, version ? `${words.then} · ${age(version)}` : picks.some(p => p.path === path && p.version) ? words.current : null].filter(Boolean).join(" · ");
+});
 /** The next round scale. */
-export const nextScale = (scale: number, by: number) => by > 0 ? SCALES.find(s => s > scale * 1.01) ?? SCALES.at(-1)! : SCALES.findLast(s => s < scale * 0.99) ?? SCALES[0]!;
+export const nextScale = (scale: number, by: number) => by > 0 ? SCALES.find(s => s > scale * 1.01) ?? SCALES.at(-1)! : SCALES.findLast(s => s < scale * 0.99) ?? Math.min(scale, SCALES[0]!);
 
 /** A path as it is typed when a file is dropped on a terminal, and a space to write on after it. Null if the name holds
  *  what a terminal acts on: a line break in it would run what comes next. */

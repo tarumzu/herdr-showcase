@@ -7,12 +7,12 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, Slider, SliderIndicator, SliderState, SliderThumb, SliderTrack, TextView } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, nextCommand, notify, panes, props, run, settings, spaces, theme, watchFolder, window } from "herdr";
-import { FITTED, HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, clamp, clock, copied, drawnAs, errorText, findVersions, isKept, kindOf, laid, missingFrom, moved, nextScale, opens, partner, showVersion, since, slashes, stamp, typed, versionShown, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia, zoomed } from "./common.js";
+import { FITTED, HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, captions, clamp, clock, copied, drawnAs, errorText, findVersions, isKept, kindOf, laid, missingFrom, moved, nextScale, opens, partner, showVersion, since, slashes, stamp, tiled, typed, versionShown, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia, zoomed } from "./common.js";
 
 const CACHE = "data/showcase/cache";
 const OPEN = "data/showcase/open"; // see inboxLoop
 const BARS = 72;
-const HEADER = 40, DETAILS = 44, ROW = 48, PAGER = 32, CAPTION = 20;
+const HEADER = 40, DETAILS = 44, ROW = 48, PAGER = 32, CAPTION = 20, MOST_PICKS = 4;
 const PLAYER_START = 250; // ms from asking for a player until it is heard
 
 let words = WORDS.en;
@@ -93,7 +93,7 @@ export default class Showcase extends View {
     this.shown = null;    // what the preview holds: { key, status, ... }
     this.look = FITTED;   // how large a picture is, and which part of it is seen
     this.grab = null;     // where the mouse has it
-    this.both = false;    // an earlier version beside the file as it is now
+    this.picks = null;    // the pictures that are ticked in the list, to compare them
     this.stashed = new Set(); // keys of the pictures that are copied, to compare with later
     this.sound = { pid: null, from: 0, startedAt: 0, playing: false, turn: 0 };
     this.seen = "";
@@ -175,6 +175,7 @@ export default class Showcase extends View {
   leave(status, cx, root = null) {
     this.root = root;
     this.items = [];
+    this.picks = null;
     this.status = status;
     this.watch?.cancel();
     this.held = this.before = null; // a bar that is no longer drawn isn't let go
@@ -224,6 +225,7 @@ export default class Showcase extends View {
 
   // Shows what should be shown now. Never takes a sound away while it plays.
   settle(cx) {
+    this.refreshPicks(cx);
     const now = this.current(), top = this.latest();
     if (!now && !top) this.stop(cx); // its file is gone, and there is nothing else
     this.late = !this.sound.playing && (this.held !== null || this.before !== null); // the bars stay under the pointer
@@ -299,6 +301,7 @@ export default class Showcase extends View {
     if (!first) return;
     this.given = { path: first, at };
     this.follow = true;
+    this.picks = null;
     this.filter = "all";
     this.settle(cx);
     this.reveal();
@@ -362,6 +365,7 @@ export default class Showcase extends View {
     if (!found) { notify({ title: "Showcase", body: words.missing(path), level: "error" }); return; }
     this.extra = [found, ...this.extra.filter(e => e.path !== found.path)].slice(0, 20);
     this.filter = "all";
+    this.picks = null;
     this.select(found, cx);
     this.reveal();
     this.drawThumbs(cx);
@@ -375,7 +379,7 @@ export default class Showcase extends View {
     return [...this.extra.filter(e => !listed.has(e.path)), ...this.items];
   }
   passes(item) { return this.filter === "all" || item.kind === this.filter; }
-  visible() { return this.all().filter(i => this.passes(i)); }
+  visible() { return this.all().filter(i => this.picks ? this.tickable(i) : this.passes(i)); }
   reveal() { const at = this.visible().findIndex(i => i.path === this.selected); if (at >= 0) this.listScroll.scroll_to_item(at); }
   latest() {
     const top = this.items.find(i => this.passes(i));
@@ -386,7 +390,7 @@ export default class Showcase extends View {
 
   select(item, cx, byHand = true) {
     if (byHand) this.follow = false;
-    if (this.selected !== item.path) { this.look = FITTED; this.both = false; }
+    if (this.selected !== item.path && !this.comparing()) this.look = FITTED;
     if (this.inText && this.selected !== item.path) { // the text goes away, and the keyboard with it
       this.inText = false;
       if (props()?.overlay || focused()?.pane === this.pane) this.handle.focus();
@@ -417,26 +421,70 @@ export default class Showcase extends View {
       } catch (error) { Object.assign(shown, { status: "error", needs: missingFrom(error) }); }
       cx.notify();
       await findVersions(media, `${own()}/${CACHE}`, item, shown).catch(() => null);
-      if (!shown.before) return;
-      if (this.both && this.shown === shown) this.toVersion(shown.before.length, cx);
-      cx.notify();
+      if (shown.before) cx.notify();
     });
   }
 
   toVersion(n, cx) {
     const shown = this.shown;
     if (!shown?.before) return;
-    const most = shown.before.length - Number(this.both); // next to the file as it is now, only another makes sense
     cx.spawn(async cx => {
-      await showVersion(shown, Math.min(n, most), (file, name) => this.copyToShow(`${own()}/${CACHE}/${file}`, name));
+      await showVersion(shown, n, (file, name) => this.copyToShow(`${own()}/${CACHE}/${file}`, name));
       cx.notify();
     });
   }
   turnVersion(by, cx) { this.toVersion((this.shown?.at ?? 0) + by, cx); }
+
+  // ---- comparing
+
+  tickable(item) { return item.kind === "image" || Boolean(this.picks?.some(p => p.path === item.path)); }
+  comparing() { return (this.picks?.length ?? 0) > 1; }
+  canCompare(item) { return this.picks !== null || versionShown(this.shown) !== null || (item.kind === "image" && this.all().filter(i => i.kind === "image").length > 1); }
+  /** Starts with what is shown. If that is an earlier version, the file as it is now goes next to it. */
   compare(cx) {
-    if (!this.shown?.before?.length) return;
-    this.both = !this.both;
-    this.toVersion(this.shown.before.length, cx);
+    const item = this.current(), version = versionShown(this.shown);
+    this.look = FITTED;
+    if (this.picks || !item || !this.canCompare(item)) { this.picks = null; this.reveal(); return; }
+    this.follow = false;
+    this.picks = [];
+    if (version) this.pick(item, cx, version);
+    this.pick(item, cx);
+    this.reveal();
+  }
+  pick(item, cx, version) {
+    const pick = { path: item.path, key: version?.file ?? keyOf(item), mtime: (version ?? item).mtime, version };
+    this.picks = [...this.picks ?? [], pick].sort((a, b) => a.mtime - b.mtime);
+    this.fill(pick, item, cx);
+  }
+  mark(item, cx) {
+    if (!this.picks || !this.tickable(item)) return;
+    const was = this.comparing(), has = this.picks.find(p => p.path === item.path && !p.version);
+    if (has) this.picks = this.picks.filter(p => p !== has);
+    else if (this.picks.length < MOST_PICKS) this.pick(item, cx);
+    if (was !== this.comparing()) this.look = FITTED;
+  }
+  fill(pick, item, cx) {
+    const { key, version } = pick;
+    cx.spawn(async cx => {
+      const seen = await (version ? this.copyToShow(`${own()}/${CACHE}/${version.file}`, `${version.file.replace(/\.\w+$/, "")}.v`) : this.load(item, key)).catch(() => null);
+      if (pick.key !== key) return; // made again meanwhile
+      pick.seen = seen?.file ? { file: seen.file, w: seen.w, h: seen.h } : null;
+      pick.paper = item.kind !== "image";
+      cx.notify();
+    });
+  }
+  /** After a look at the folder: a file that was made again is loaded again, and one that is gone leaves. */
+  refreshPicks(cx) {
+    if (!this.picks?.length) return;
+    const all = new Map(this.all().map(i => [i.path, i]));
+    this.picks = this.picks.filter(p => p.version || all.has(p.path));
+    for (const pick of this.picks) {
+      const item = all.get(pick.path);
+      if (pick.version || !item || pick.key === keyOf(item)) continue;
+      Object.assign(pick, { key: keyOf(item), mtime: item.mtime });
+      this.fill(pick, item, cx);
+    }
+    if (!this.picks.length) this.picks = null;
   }
 
   async copyToShow(path, name) {
@@ -574,7 +622,7 @@ export default class Showcase extends View {
   }
 
   key(e, cx) {
-    const item = this.current(), sound = item?.kind === "sound", pages = (this.shown?.pages ?? 0) > 1, old = Boolean(this.shown?.before?.length), picture = this.hasPicture(item);
+    const item = this.current(), sound = item?.kind === "sound", pages = (this.shown?.pages ?? 0) > 1, comparing = this.comparing(), old = !comparing && Boolean(this.shown?.before?.length), picture = comparing || this.hasPicture(item);
     const { control, alt, platform } = e.modifiers ?? {}, plain = !control && !alt && !platform, typed = e.key_char ?? e.keystroke; // + is elsewhere on every keyboard
     if (e.keystroke === "down" || e.keystroke === "j") this.step(1, cx);
     else if (e.keystroke === "up" || e.keystroke === "k") this.step(-1, cx);
@@ -587,12 +635,13 @@ export default class Showcase extends View {
     else if (picture && plain && (typed === "+" || typed === "=")) this.zoom(1);
     else if (picture && plain && typed === "-") this.zoom(-1);
     else if (picture && plain && typed === "0") this.look = FITTED;
-    else if (old && plain && e.keystroke === "s") this.compare(cx);
+    else if (item && plain && e.keystroke === "s" && this.canCompare(item)) this.compare(cx);
+    else if (item && plain && e.keystroke === "x" && this.picks) this.mark(item, cx);
     else if (old && e.keystroke === "left") this.turnVersion(-1, cx);
     else if (old && e.keystroke === "right") this.turnVersion(1, cx);
     else if (item && plain && e.keystroke === "a") this.handOver(item, cx);
-    else if (pages && e.keystroke === "left") this.turnPage(-1, cx);
-    else if (pages && e.keystroke === "right") this.turnPage(1, cx);
+    else if (pages && !comparing && e.keystroke === "left") this.turnPage(-1, cx);
+    else if (pages && !comparing && e.keystroke === "right") this.turnPage(1, cx);
     else return;
     cx.stop_propagation();
     cx.notify();
@@ -649,87 +698,89 @@ export default class Showcase extends View {
 
   /** By one step, or between fitted and actual size, around the middle. */
   zoom(by) {
-    const { seen, box } = this.framed ?? {};
-    if (!seen || !box) return;
-    const size = sizeOf(seen, box), { scale, fit } = laid(size, box, this.look);
+    const { size, box } = this.framed ?? {};
+    if (!size || !box) return;
+    const { scale, fit } = laid(size, box, this.look);
     if (by === "toggle") this.look = this.look.scale === null && fit < 1 ? zoomed(size, box, this.look, 1) : FITTED;
     else this.look = zoomed(size, box, this.look, nextScale(scale, by));
   }
 
-  /** A picture in a box: the wheel or a drag moves it, and a pinch or the wheel with Ctrl or Cmd zooms. `by` is how much
-   *  larger than its own scale says it is drawn. */
-  picture(id, seen, box, t, by = 1) {
-    const size = sizeOf(seen, box), look = by === 1 || !this.look.scale ? this.look : { ...this.look, scale: this.look.scale * by };
-    const at = laid(size, box, look), large = at.width > box.width || at.height > box.height;
-    const set = (to) => { this.look = by === 1 || !to.scale ? to : { ...to, scale: to.scale / by }; };
+  /** A picture of that size in a box: the wheel or a drag moves it, and a pinch or the wheel with Ctrl or Cmd zooms. */
+  picture(id, seen, size, box, t) {
+    const at = laid(size, box, this.look);
+    const large = () => { const now = laid(size, box, this.look); return now.width > box.width || now.height > box.height; }; // more than one event may come before it is drawn again
     const inside = (e) => { // events count the window's pixels
       const k = box.width / (e.bounds?.width || box.width);
       return { k, x: (e.local_position?.x ?? 0) * k, y: (e.local_position?.y ?? 0) * k };
     };
+    const zoomBy = (times, e, cx) => { this.look = zoomed(size, box, this.look, laid(size, box, this.look).scale * times, inside(e)); cx.notify(); };
     return div().id(`preview-${id}`).relative().flex_none().w(box.width).h(box.height).overflow_hidden().cursor_pointer()
       .on_mouse_down("left", e => { this.grab = { x: e.position.x, y: e.position.y, at: inside(e), moved: false }; })
       .on_mouse_move((e, cx) => {
         const { grab } = this;
         if (!grab || e.pressed_button !== "left") return;
         const x = e.position.x - grab.x, y = e.position.y - grab.y, { k } = inside(e);
-        if (!large || (!grab.moved && Math.hypot(x, y) < 4)) return;
+        if (!large() || (!grab.moved && Math.hypot(x, y) < 4)) return;
         Object.assign(grab, { x: e.position.x, y: e.position.y, moved: true });
-        set(moved(size, box, look, { x: x * k, y: y * k }));
+        this.look = moved(size, box, this.look, { x: x * k, y: y * k });
         cx.notify();
       })
       .on_click((_e, cx) => {
         const { grab } = this;
         this.grab = null;
         if (grab?.moved) return;
-        set(look.scale === null && at.fit < 1 ? zoomed(size, box, look, 1, grab?.at) : FITTED);
+        this.look = this.look.scale === null && at.fit < 1 ? zoomed(size, box, this.look, 1, grab?.at) : FITTED;
         cx.notify();
       })
       .on_scroll_wheel((e, cx) => {
-        const p = inside(e);
-        if (e.modifiers.control || e.modifiers.platform) set(zoomed(size, box, look, at.scale * Math.exp(clamp(e.delta.y, -60, 60) / 200), p));
-        else if (large) set(moved(size, box, look, { x: e.delta.x * p.k, y: e.delta.y * p.k }));
-        else return;
+        if (e.modifiers.control || e.modifiers.platform) { zoomBy(Math.exp(clamp(e.delta.y, -60, 60) / 200), e, cx); return; }
+        if (!large()) return;
+        const { k } = inside(e);
+        this.look = moved(size, box, this.look, { x: e.delta.x * k, y: e.delta.y * k });
         cx.notify();
       })
-      .on_pinch((e, cx) => { set(zoomed(size, box, look, at.scale * (1 + e.delta), inside(e))); cx.notify(); })
+      .on_pinch((e, cx) => zoomBy(1 + e.delta, e, cx))
       .child(image(seen.file).absolute().left(at.left).top(at.top).w(at.width).h(at.height)
         .when(Boolean(seen.paper), el => el.bg("#ffffff").border(1).border_color(t.border))); // a page may have no background
   }
 
-  /** The picture as it was, and the file as it is now: next to each other, or one above the other if they get larger so. */
-  compared(shown, now, box, t) {
-    const gap = 8, half = { width: Math.floor((box.width - gap) / 2), height: box.height - CAPTION }, flat = { width: box.width, height: Math.floor((box.height - gap) / 2) - CAPTION };
-    const fit = (to) => laid(sizeOf(now, to), to, FITTED).scale * (now.w ? 1 : to.width), row = fit(half) >= fit(flat), one = row ? half : flat, { paper } = shown;
-    this.framed = { seen: now, box: one };
-    const part = (id, caption, seen, by) => v_flex().flex_none().w(one.width)
-      .child(div().h(CAPTION).flex_none().text_size(11).text_color(t.dim).truncate().child(caption))
-      .child(this.picture(id, { ...seen, paper }, one, t, by));
-    const version = versionShown(shown), then = version ? `${words.then} · ${ago(version.mtime)}` : words.then;
-    return (row ? h_flex() : v_flex()).size_full().gap(gap)
-      .child(part("then", then, shown, shown.w && now.w ? now.w / shown.w : 1)).child(part("now", words.current, now, 1)); // equally wide, whatever their sizes are
+  /** The ticked pictures, next to each other or in rows, however they get largest. */
+  compared(picks, box, t) {
+    // All count as being as wide as the newest: then one scale does for all of them.
+    const width = picks.findLast(p => p.seen?.w)?.seen?.w, gap = 8;
+    const size = ({ seen }, cell) => !width ? cell : { width, height: seen?.w && seen.h ? seen.h * width / seen.w : cell.height * width / cell.width };
+    const { columns, cell } = tiled(picks.length, box, gap, CAPTION, cell => width ? Math.min(...picks.map(p => laid(size(p, cell), cell, FITTED).width)) : Math.min(cell.width, cell.height));
+    this.framed = { size: size(picks.at(-1), cell), box: cell };
+    const names = captions(picks, words, version => ago(version.mtime));
+    const cells = picks.map((pick, i) => v_flex().flex_none().w(cell.width)
+      .child(div().h(CAPTION).flex_none().text_size(11).text_color(t.dim).truncate().child(names[i]))
+      .child(pick.seen ? this.picture(`pick-${pick.key}`, { ...pick.seen, paper: pick.paper }, size(pick, cell), cell, t)
+        : div().w(cell.width).h(cell.height).child(this.note(pick.seen === null ? words.broken : words.loading, null, t))));
+    return v_flex().size_full().gap(gap).children(Array.from({ length: Math.ceil(cells.length / columns) }, (_, row) => h_flex().gap(gap).items_start().children(cells.slice(row * columns, (row + 1) * columns))));
   }
 
-  /** What is below a picture: its pages or versions, and how large it is. */
-  controls(shown, box, t) {
-    const { seen, box: frame } = this.framed, { scale } = laid(sizeOf(seen, frame), frame, this.look), { before, at = 0 } = shown, version = versionShown(shown);
+  /** What is below a picture: its pages or versions, comparing, and how large it is. */
+  controls(shown, item, box, t) {
+    const { size, box: frame } = this.framed, { scale } = laid(size, frame, this.look), { before, at = 0 } = shown ?? {}, version = versionShown(shown);
     const turn = (id, text, by) => [
       this.button(`${id}-prev`, "‹", t, cx => by(-1, cx)), div().min_w(0).truncate().text_size(12).text_color(t.muted).child(text), this.button(`${id}-next`, "›", t, cx => by(1, cx))];
     const age = version && box.width >= 440 ? ` · ${ago(version.mtime)}` : "";
     return h_flex().h(PAGER).pt(8).w(box.width).flex_none().items_center().gap(4)
-      .when((shown.pages ?? 0) > 1, el => el.children(turn("page", `${shown.page} / ${shown.pages}`, (by, cx) => this.turnPage(by, cx))))
-      .when(Boolean(before?.length), el => el.children(turn("version", `${box.width >= 340 ? `${words.version} ` : ""}${at + 1} / ${before.length + 1}${age}`, (by, cx) => this.turnVersion(by, cx)))
-        .child(this.button("beside", words.beside, t, cx => this.compare(cx), this.both)))
-      .child(div().flex_1())
+      .when((shown?.pages ?? 0) > 1, el => el.children(turn("page", `${shown.page} / ${shown.pages}`, (by, cx) => this.turnPage(by, cx))))
+      .when(Boolean(before?.length) && !this.picks, el => el.children(turn("version", `${box.width >= 340 ? `${words.version} ` : ""}${at + 1} / ${before.length + 1}${age}`, (by, cx) => this.turnVersion(by, cx))))
+      .when(this.canCompare(item), el => el.child(this.button("compare", words.compare, t, cx => this.compare(cx), this.picks !== null)))
+      .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(this.picks && !this.comparing() ? words.tick : ""))
       .child(this.button("zoom-out", "−", t, () => this.zoom(-1)))
       .child(this.button("zoom", `${Math.round(scale * 100)}%`, t, () => this.zoom("toggle"), this.look.scale !== null, 4))
       .child(this.button("zoom-in", "+", t, () => this.zoom(1)));
   }
 
-  pictures(shown, box, t) {
-    const room = { width: box.width, height: Math.max(40, box.height - PAGER) }, { now } = shown, both = this.both && now && shown.before?.length;
-    this.framed = { seen: shown, box: room };
-    const view = both ? this.compared(shown, now, room, t) : this.picture("picture", shown, room, t); // before the controls: they tell its size
-    return v_flex().size_full().min_h(0).child(div().w(room.width).h(room.height).flex_none().child(view)).child(this.controls(shown, box, t));
+  /** Of one file, or of those that are ticked. */
+  pictures(shown, item, box, t) {
+    const room = { width: box.width, height: Math.max(40, box.height - PAGER) }, size = shown ? sizeOf(shown, room) : room;
+    this.framed = { size, box: room };
+    const view = shown ? this.picture("picture", shown, size, room, t) : this.compared(this.picks ?? [], room, t); // before the controls: they tell its size
+    return v_flex().size_full().min_h(0).child(div().w(room.width).h(room.height).flex_none().child(view)).child(this.controls(shown, item, box, t));
   }
 
   video(item, shown, box, t) {
@@ -807,6 +858,7 @@ export default class Showcase extends View {
 
   preview(item, box, t) {
     if (!item) return this.empty(t);
+    if (this.comparing()) return this.pictures(null, item, box, t);
     const shown = this.shown;
     if (!shown || shown.status === "loading") return this.note(words.loading, null, t);
     if (shown.status === "error") return this.note(words.broken, shown.needs ? words.needs(shown.needs) : words.brokenHint, t);
@@ -814,7 +866,7 @@ export default class Showcase extends View {
     if (item.kind === "video") return this.video(item, shown, box, t);
     if (shown.text !== undefined) return this.text(shown, t);
     if (!shown.file) return this.card(item, t);
-    return this.pictures(shown, box, t);
+    return this.pictures(shown, item, box, t);
   }
 
   empty(t) {
@@ -826,8 +878,9 @@ export default class Showcase extends View {
 
   details(item, tight, t) {
     const shown = this.shown, carded = item.kind === "other" && shown?.status === "ready" && !shown.file && shown.text === undefined;
-    const size = shown?.w && (item.kind === "image" || item.kind === "video") ? (shown.own ?? [shown.w, shown.h]).join("×") : null;
-    const { size: length, mtime } = (!this.both && versionShown(shown)) || item;
+    const version = this.comparing() ? null : versionShown(shown), seen = version ? shown : shown?.now ?? shown; // among others it is about the file as it is now
+    const size = seen?.w && (item.kind === "image" || item.kind === "video") ? (shown?.own ?? [seen.w, seen.h]).join("×") : null;
+    const { size: length, mtime } = version ?? item;
     const facts = [size, shown?.firstOnly ? words.firstOnly : null, shown?.duration ? clock(shown.duration) : null, bytes(length), ago(mtime)];
     return h_flex().h(DETAILS).flex_none().px(12).gap(4).items_center().border_t(1).border_color(t.border)
       .child(v_flex().flex_1().min_w(0)
@@ -851,7 +904,17 @@ export default class Showcase extends View {
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().child(baseName(item.path)))
         .when(Boolean(under), el => el.child(div().truncate().text_size(11).text_color(t.dim).child(under))))
-      .child(div().flex_none().text_size(11).text_color(t.dim).child(ago(item.mtime)));
+      .child(div().flex_none().text_size(11).text_color(t.dim).child(ago(item.mtime)))
+      .when(this.picks !== null, el => el.child(this.tickBox(item, t)));
+  }
+
+  /** The box to tick, with room around it to hit it. */
+  tickBox(item, t) {
+    const on = Boolean(this.picks?.some(p => p.path === item.path && !p.version)), full = !on && (this.picks?.length ?? 0) >= MOST_PICKS;
+    return div().id(`tick-${item.path}`).size(32).mr(-6).flex_none().flex().items_center().justify_center().opacity(full ? 0.4 : 1)
+      .on_click((_e, cx) => { cx.stop_propagation(); this.select(item, cx); this.mark(item, cx); cx.notify(); })
+      .child(div().size(16).flex().items_center().justify_center().rounded(4).border(1).text_size(11)
+        .border_color(on ? t.solid : t.dim).when(on, el => el.bg(t.solid).text_color(t.solid_foreground).child("✓")));
   }
 
   render(cx) {
@@ -890,10 +953,11 @@ export default class Showcase extends View {
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(narrow ? "" : this.root ? baseName(this.root) || "/" : "Showcase"))
         .child(h_flex().id("filters").flex_initial().min_w(0).gap(2).overflow_x_scroll()
           .children((["all", ...KINDS.map(k => k.id).filter(id => id === this.filter || have.has(id))])
-            .map(id => this.button(`filter-${id}`, words[id], t, cx => { this.filter = id; this.settle(cx); }, this.filter === id, pad))))
+            .map(id => this.button(`filter-${id}`, words[id], t, cx => { this.filter = id; this.picks = null; this.settle(cx); }, this.filter === id, pad))))
         .child(div().w(1).h(16).mx(narrow ? 3 : 6).flex_none().bg(t.border))
         .child(this.button("follow", narrow ? words.followShort : words.follow, t, cx => {
           this.follow = !this.follow;
+          this.picks = null;
           this.settle(cx);
         }, this.follow, pad))
         .when(Boolean(overlay), el => el.child(this.button("close", words.close, t, () => closeOverlay(overlay)))))
