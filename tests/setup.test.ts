@@ -21,6 +21,7 @@ const group = (config: Hook[]) => { assert.equal(config.length, 1); assert.deepE
 const hooks: Record<string, (c: { hooks: Record<string, Hook[]> }) => string> = {
   "Claude Code": c => group(c.hooks.PostToolUse!),
   "Codex": c => group(c.hooks.PostToolUse!),
+  "Antigravity CLI": c => group((c as unknown as { showcase: Record<string, Hook[]> }).showcase.PostToolUse!),
   "Gemini CLI": c => group(c.hooks.AfterTool!),
   "Cursor": c => { const h = c.hooks.postToolUse![0]!; assert.equal(h.command, command); return h.matcher; },
   "GitHub Copilot CLI": c => { const h = c.hooks.postToolUse![0]!; assert.equal(h.bash, command); return h.matcher; },

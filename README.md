@@ -88,8 +88,8 @@ done
 ```
 
 With bash, use `~/.bashrc` and `~/.bash_profile`. What you type yourself still goes to the real `open`, and so do links, folders, web
-pages, zip and dmg files, and calls with options. Codex asks for your permission here, because of its sandbox, and needs
-`--no-daemon` when you start it by typing: `codex --no-daemon`.
+pages, zip and dmg files, and calls with options. Codex and Antigravity CLI may ask for your permission here, because of
+their sandboxes. Codex also needs `--no-daemon` when you start it by typing: `codex --no-daemon`.
 
 </details>
 
@@ -166,8 +166,8 @@ done
 ```
 
 If you have `~/.bash_profile`, use it in place of `~/.profile`. With zsh, use `~/.zshrc` and `~/.zprofile`. What you type yourself still goes to the real `xdg-open`, and so do links, folders, web
-pages, zip and dmg files, and calls with options. Codex asks for your permission here, because of its sandbox, and needs
-`--no-daemon` when you start it by typing: `codex --no-daemon`.
+pages, zip and dmg files, and calls with options. Codex and Antigravity CLI may ask for your permission here, because of
+their sandboxes. Codex also needs `--no-daemon` when you start it by typing: `codex --no-daemon`.
 
 </details>
 
@@ -300,7 +300,7 @@ Files that an agent saves in the project come up by themselves. If you like, the
 pictures that an agent only looks at, such as screenshots it takes to check its own work.
 
 <details>
-<summary><b>Set it up for your agent</b>: Claude Code, Codex, OpenCode, Gemini CLI, Cursor, GitHub Copilot CLI and others</summary>
+<summary><b>Set it up for your agent</b>: Claude Code, Codex, Antigravity CLI, OpenCode, Cursor, GitHub Copilot CLI, Gemini CLI and others</summary>
 
 Open the part for your agent. If the file exists already, add the new part to what is there.
 
@@ -361,24 +361,12 @@ commands. It doesn't know which terminal you are in, so nothing comes up in Show
 </details>
 
 <details>
-<summary><b>OpenCode</b>: <code>~/.config/opencode/plugins/</code></summary>
-
-```sh
-mkdir -p ~/.config/opencode/plugins
-ln -s ~/.config/herdr-app/mods/showcase/opencode.js ~/.config/opencode/plugins/showcase.js
-```
-
-On Windows, copy the file there instead. Nothing has to be replaced in it.
-
-</details>
-
-<details>
-<summary><b>Gemini CLI</b>: <code>~/.gemini/settings.json</code></summary>
+<summary><b>Antigravity CLI</b>: <code>~/.gemini/config/hooks.json</code></summary>
 
 ```json
 {
-  "hooks": {
-    "AfterTool": [
+  "showcase": {
+    "PostToolUse": [
       {
         "matcher": "read_file",
         "hooks": [
@@ -389,6 +377,18 @@ On Windows, copy the file there instead. Nothing has to be replaced in it.
   }
 }
 ```
+
+</details>
+
+<details>
+<summary><b>OpenCode</b>: <code>~/.config/opencode/plugins/</code></summary>
+
+```sh
+mkdir -p ~/.config/opencode/plugins
+ln -s ~/.config/herdr-app/mods/showcase/opencode.js ~/.config/opencode/plugins/showcase.js
+```
+
+On Windows, copy the file there instead. Nothing has to be replaced in it.
 
 </details>
 
@@ -429,6 +429,28 @@ Then start Cursor again. A session that was already open may not pick up the new
 ```
 
 On Windows, also write `powershell` in place of `bash`.
+
+</details>
+
+<details>
+<summary><b>Gemini CLI</b>: <code>~/.gemini/settings.json</code></summary>
+
+Gemini CLI is for company plans and paid API keys now. With a personal Google account, use Antigravity CLI.
+
+```json
+{
+  "hooks": {
+    "AfterTool": [
+      {
+        "matcher": "read_file",
+        "hooks": [
+          { "type": "command", "command": "sh ~/.config/herdr-app/mods/showcase/on-read.sh" }
+        ]
+      }
+    ]
+  }
+}
+```
 
 </details>
 

@@ -17,9 +17,15 @@ function setup() {
 }
 
 type Setup = ReturnType<typeof setup>;
+const antigravity = (path: string, more?: object) => ({
+  hookEventName: "PostToolUse", cwd: "", conversationId: "c1", rootConversationId: "c1", stepIdx: 5, result: "", error: "",
+  toolCall: { id: "1", name: "read_file", args: { Path: path } }, ...more,
+});
 const shown: Record<string, (s: Setup) => object> = {
   "Claude Code": s => ({ tool_name: "Read", cwd: "/", tool_input: { file_path: s.picture } }),
   "Codex, relative to its folder": s => ({ tool_name: "view_image", cwd: s.work, tool_input: { path: "a b.PNG" } }),
+  "Antigravity CLI": s => antigravity(s.picture),
+  "Antigravity CLI, relative to its folder": s => ({ ...antigravity("my work/a b.PNG"), cwd: s.dir }),
   "Gemini CLI, relative to its folder": s => ({ tool_name: "read_file", cwd: s.dir, tool_input: { file_path: "my work/a b.PNG" } }),
   "Cursor": s => ({ hook_event_name: "postToolUse", tool_name: "Read", cwd: "", tool_input: { file_path: s.picture } }),
   "Copilot CLI": s => ({ toolName: "view", cwd: s.dir, toolArgs: { path: s.picture } }),
@@ -49,6 +55,10 @@ test("leaves everything else alone", async () => {
   s.hook({ tool_name: "Bash", tool_input: { command: "ls a.png" } });
   s.hook({ tool_name: "view_image", tool_input: ["a.png"] });
   s.hook({ tool_name: "Read" });
+  s.hook(antigravity(s.picture, { conversationId: "c2" })); // a subagent
+  s.hook(antigravity(s.picture, { toolCall: { name: "write_file", args: { Path: s.picture } } }));
+  s.hook(antigravity(s.picture, { toolCall: { name: "read_file" } }));
+  s.hook(antigravity(s.picture, { toolCall: "read_file" }));
   s.hook("not JSON");
   s.hook("");
   s.hook(claude(), [], {}); // not in Herdr
