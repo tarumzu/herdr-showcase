@@ -20,7 +20,7 @@ One column, all colors from `theme()`, 13px text. From top to bottom:
      percent and +. If the picture was made again, on the left ‹, `Version 2 / 3 · 5 min ago` and ›. Then a Compare
      button, if there is another picture in the list or an earlier version is shown.
    - *Compared:* two to four pictures, drawn as if they were as wide as the widest, each under an 11px caption in `dim`: its name,
-     or "Before" with its age and "Now" for versions of one file. The oldest is first. They are in one row or in several,
+     or "Version 1" with its age and "Now" for versions of one file. The oldest is first. They are in one row or in several,
      whichever makes them largest.
    - *Sound:* 72 bars, up to 560px wide and 24–120px tall, `accent` up to the playhead and `border`
      after it. Below them, just as wide, the position, a seek bar and the length. Below that a 40px round
@@ -42,6 +42,8 @@ One column, all colors from `theme()`, 13px text. From top to bottom:
 4. **List**, up to 36% of the height, scrolling. Rows are 48px: a 36px thumbnail, or an icon for
    sounds, text and Other; the name over its folder; the age on the right. The chosen row has `selected`
    behind it. While comparing, only pictures are listed, each with a 16px box to tick on the right.
+   Below a picture that was made again are its earlier versions, the newest first, 24px further in: a thumbnail,
+   `Version 2`, the age and a box of its own.
    With four ticked, the other boxes are faint and do nothing, and "Up to 4" is next to Compare.
 
 Narrower than 340px, the folder name goes away, and below 400px Copy path and Finder. Below 380px the header's buttons

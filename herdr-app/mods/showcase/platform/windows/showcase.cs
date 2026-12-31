@@ -84,7 +84,7 @@ static class Showcase {
       case "stash":
         for (int i = 1; i + 1 < a.Length; i += 2) try { Stash(a[i], a[0] + "/" + a[i + 1] + "." + Type(a[i])); } catch (Exception) { } // it is gone, or in use
         break;
-      case "before": Before(a[0], a[1], a[2]); break;
+      case "before": for (int i = 1; i + 1 < a.Length; i += 2) Before(a[0], a[i], a[i + 1]); break;
       case "bitmap": Bitmap(a[0], a[1], uint.Parse(a[2]), uint.Parse(a[3])); break;
       case "full": Full(a[0], a[1]); break;
       case "look": Look(a[0], a[1], int.Parse(a[2]), int.Parse(Arg(a, 3, "30"))); break;

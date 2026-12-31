@@ -8,7 +8,7 @@ import type { AsyncContext, Context, Element, FocusHandle, KeyEvent } from "gpui
 import { v_flex, h_flex, ScrollHandle, Slider, SliderIndicator, SliderState, SliderThumb, SliderTrack, TextView } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, nextCommand, notify, panes, props, run, settings, spaces, theme, watchFolder, window } from "herdr";
 import type { Item, Kind, Loaded, Look, Seen, Shown, Version, Volume, Words } from "./common.ts";
-import { FITTED, HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, captions, clamp, clock, copied, drawnAs, errorText, findVersions, isKept, kindOf, laid, missingFrom, moved, nextScale, opens, partner, showVersion, since, slashes, stamp, tiled, typed, versionShown, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia, zoomed } from "./common.ts";
+import { FITTED, HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, captions, clamp, clock, copied, drawnAs, errorText, findVersions, isKept, kindOf, laid, missingFrom, moved, nextScale, opens, partner, showVersion, since, slashes, stamp, tiled, typed, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia, zoomed } from "./common.ts";
 
 type Color = `#${string}`;
 type Colors = Record<string, Color>; // see theme()
@@ -37,6 +37,10 @@ const fenced = (text: string) => {
 };
 
 /** A picture that is compared: a file as it is now, or an earlier version of it. `seen` is null if it can't be shown. */
+/** The copy of an earlier version, as a file. */
+const copyOf = (version: Version): Item => ({ path: `${own()}/${CACHE}/${version.file}`, mtime: version.mtime, size: version.size, kind: "image" });
+/** A file in the list, or an earlier version of it with its number. */
+type Row = { item: Item; version?: Version; n?: number };
 type Pick = { path: string; item: Item; key: string; mtime: number; version?: Version; seen?: Seen | null; paper?: boolean };
 
 /** SVG doesn't say how large it is: then it fills the box. */
@@ -105,6 +109,8 @@ export default class Showcase extends View {
   declare look: Look;
   declare grab: { x: number; y: number; at: { x: number; y: number }; moved: boolean } | null;
   declare picks: Pick[] | null;
+  declare older: Record<string, Version[]>;
+  declare wanted: string | null;
   declare framed: { size: Box; box: Box } | undefined; // the picture as it was drawn last
   declare stashed: Set<string>;
   declare sound: { pid: string | null; from: number; startedAt: number; playing: boolean; turn: number };
@@ -152,6 +158,8 @@ export default class Showcase extends View {
     this.look = FITTED;   // how large a picture is, and which part of it is seen
     this.grab = null;     // where the mouse has it
     this.picks = null;    // the pictures that are ticked in the list, to compare them
+    this.older = {};      // while comparing: path -> its earlier versions, oldest first
+    this.wanted = null;   // the version that is shown as soon as its file is
     this.stashed = new Set(); // keys of the pictures that are copied, to compare with later
     this.sound = { pid: null, from: 0, startedAt: 0, playing: false, turn: 0 };
     this.seen = "";
@@ -374,9 +382,17 @@ export default class Showcase extends View {
   /** Keeps a copy of each picture, to compare it with once it has changed. */
   stash(cx: Context) {
     const todo = this.all().filter(i => i.kind === "image" && isKept(i.path) && !this.stashed.has(keyOf(i)));
-    if (!todo.length) return;
+    if (!todo.length && !this.picks) return;
     for (const item of todo) this.stashed.add(keyOf(item));
-    cx.spawn(async () => { for (let i = 0; i < todo.length; i += 10) await media("stash", `${own()}/${CACHE}`, ...todo.slice(i, i + 10).flatMap(item => [item.path, keyOf(item)])).catch(() => null); });
+    cx.spawn(async cx => { for (let i = 0; i < todo.length; i += 10) await media("stash", `${own()}/${CACHE}`, ...todo.slice(i, i + 10).flatMap(item => [item.path, keyOf(item)])).catch(() => null); await this.findOlder(cx); });
+  }
+  /** The earlier versions, for the list while comparing. */
+  async findOlder(cx: Context) {
+    const older = this.picks && await versionsOf(media, `${own()}/${CACHE}`, this.visible(), keyOf).catch(() => null);
+    if (!older || !this.picks) return;
+    this.older = older;
+    this.drawThumbs(cx);
+    cx.notify();
   }
 
   drawThumbs(cx: Context) {
@@ -388,7 +404,7 @@ export default class Showcase extends View {
           this.drawAgain = false;
           // Pictures first: the others take longer. One that takes too long doesn't hold up the rest.
           const limit = window()?.platform === "macos" ? 8 : 20; // LibreOffice is slow to start
-          const todo = this.all().sort((a, b) => Number(a.kind !== "image") - Number(b.kind !== "image"))
+          const todo = [...this.all(), ...Object.values(this.older).flat().map(copyOf)].sort((a, b) => Number(a.kind !== "image") - Number(b.kind !== "image"))
             .filter(i => i.kind !== "sound" && i.kind !== "other" && !(i.kind === "doc" && drawnAs(i.path) === "text"));
           if (windows()) await this.drawTogether(todo, cx);
           for (const item of todo) {
@@ -443,7 +459,17 @@ export default class Showcase extends View {
   }
   passes(item: Item) { return this.picks ? this.tickable(item) : this.filter === "all" || item.kind === this.filter; }
   visible() { return this.all().filter(i => this.passes(i)); }
-  reveal() { const at = this.visible().findIndex(i => i.path === this.selected); if (at >= 0) this.listScroll.scroll_to_item(at); }
+  /** The rows of the list. While comparing, the earlier versions of a file are below it, the newest first. */
+  rows(): Row[] {
+    return this.visible().flatMap((item): Row[] => [{ item }, ...(this.picks && this.older[item.path] || []).map((version, i) => ({ item, version, n: i + 1 })).reverse()]);
+  }
+  chosen({ item, version }: Row) { return item.path === this.selected && (!this.picks || (this.wanted ?? versionShown(this.shown)?.file) === version?.file); }
+  choose({ item, version }: Row, cx: Context) {
+    this.select(item, cx);
+    if (!this.picks) return;
+    if (version) { this.wanted = version.file; this.turnToWanted(cx); } else this.toVersion(Infinity, cx);
+  }
+  reveal() { const at = this.rows().findIndex(r => this.chosen(r)); if (at >= 0) this.listScroll.scroll_to_item(at); }
   latest() {
     const top = this.items.find(i => this.passes(i));
     const { given } = this, asked = given && (!top || top.mtime <= given.at) ? this.visible().find(i => i.path === given.path) : null;
@@ -459,15 +485,16 @@ export default class Showcase extends View {
       if (props()?.overlay || focused()?.pane === this.pane) this.handle.focus();
     }
     this.selected = item.path;
+    this.wanted = null;
     this.show(item, cx);
   }
 
   step(by: number, cx: Context) {
-    const list = this.visible();
+    const list = this.rows();
     if (!list.length) return;
-    const at = list.findIndex(i => i.path === this.selected);
+    const at = list.findIndex(r => this.chosen(r));
     const next = clamp(at < 0 ? 0 : at + by, 0, list.length - 1);
-    this.select(list[next]!, cx);
+    this.choose(list[next]!, cx);
     this.listScroll.scroll_to_item(next);
   }
 
@@ -484,19 +511,28 @@ export default class Showcase extends View {
       } catch (error) { Object.assign(shown, { status: "error", needs: missingFrom(error) }); }
       cx.notify();
       await findVersions(media, `${own()}/${CACHE}`, item, shown).catch(() => null);
-      if (shown.before) cx.notify();
+      if (this.shown !== shown || !shown.before) return;
+      this.turnToWanted(cx);
+      cx.notify();
     });
   }
 
   toVersion(n: number, cx: Context) {
     const shown = this.shown;
     if (!shown?.before) return;
+    this.wanted = null;
     cx.spawn(async cx => {
       await showVersion(shown, n, (file, name) => this.copyToShow(`${own()}/${CACHE}/${file}`, name));
       cx.notify();
     });
   }
-  turnVersion(by: number, cx: Context) { this.toVersion((this.shown?.at ?? 0) + by, cx); }
+  turnVersion(by: number, cx: Context) { this.toVersion((this.shown?.at ?? 0) + by, cx); if (this.picks) this.reveal(); }
+  turnToWanted(cx: Context) { const at = this.shown?.before?.findIndex(v => v.file === this.wanted) ?? -1; if (at >= 0) this.toVersion(at, cx); }
+  /** "Version 2", as the row below the picture counts them. */
+  versionName(path: string, version: Version) {
+    const all = this.older[path] ?? (path === this.selected ? this.shown?.before : null), n = (all?.findIndex(v => v.file === version.file) ?? -1) + 1;
+    return n ? `${words.version} ${n}` : words.version;
+  }
 
   // ---- comparing
 
@@ -505,6 +541,7 @@ export default class Showcase extends View {
   setPicks(picks: Pick[] | null) {
     const was = this.comparing();
     this.picks = picks;
+    if (!picks) this.older = {};
     if (was !== this.comparing()) this.look = FITTED; // its scale was that of other pictures
   }
   canCompare(item: Item) { return this.picks !== null || versionShown(this.shown) !== null || (item.kind === "image" && this.all().filter(i => i.kind === "image").length > 1); }
@@ -517,17 +554,18 @@ export default class Showcase extends View {
     if (version) this.pick(item, cx, version);
     this.pick(item, cx);
     this.reveal();
+    cx.spawn(cx => this.findOlder(cx));
   }
   pick(item: Item, cx: Context, version?: Version) {
     const pick: Pick = { path: item.path, item, key: version?.file ?? keyOf(item), mtime: (version ?? item).mtime, version };
     this.setPicks([...this.picks ?? [], pick].sort((a, b) => a.mtime - b.mtime));
     this.fill(pick, item, cx);
   }
-  mark(item: Item, cx: Context) {
+  mark(item: Item, cx: Context, version?: Version) {
     if (!this.picks || !this.tickable(item)) return;
-    const has = this.picks.find(p => p.path === item.path && !p.version);
+    const has = this.picks.find(p => p.path === item.path && p.version?.file === version?.file);
     if (has) this.setPicks(this.picks.filter(p => p !== has));
-    else if (this.picks.length < MOST_PICKS) this.pick(item, cx);
+    else if (this.picks.length < MOST_PICKS) this.pick(item, cx, version);
   }
   fill(pick: Pick, item: Item, cx: Context) {
     const { key, version } = pick;
@@ -685,7 +723,7 @@ export default class Showcase extends View {
   }
 
   key(e: KeyEvent, cx: Context) {
-    const item = this.current(), sound = item?.kind === "sound", pages = (this.shown?.pages ?? 0) > 1, comparing = this.comparing(), old = !comparing && Boolean(this.shown?.before?.length), picture = comparing || this.hasPicture(item);
+    const item = this.current(), sound = item?.kind === "sound", pages = (this.shown?.pages ?? 0) > 1, comparing = this.comparing(), old = Boolean(this.shown?.before?.length), picture = comparing || this.hasPicture(item);
     const { control, alt, platform }: Partial<KeyEvent["modifiers"]> = e.modifiers ?? {}, plain = !control && !alt && !platform, typed = e.key_char ?? e.keystroke; // + is elsewhere on every keyboard
     if (e.keystroke === "down" || e.keystroke === "j") this.step(1, cx);
     else if (e.keystroke === "up" || e.keystroke === "k") this.step(-1, cx);
@@ -699,7 +737,7 @@ export default class Showcase extends View {
     else if (picture && plain && typed === "-") this.zoom(-1);
     else if (picture && plain && typed === "0") this.look = FITTED;
     else if (item && plain && e.keystroke === "s" && this.canCompare(item)) this.compare(cx);
-    else if (item && plain && e.keystroke === "x" && this.picks) this.mark(item, cx);
+    else if (item && plain && e.keystroke === "x" && this.picks) this.mark(item, cx, versionShown(this.shown) ?? undefined);
     else if (old && e.keystroke === "left") this.turnVersion(-1, cx);
     else if (old && e.keystroke === "right") this.turnVersion(1, cx);
     else if (item && plain && e.keystroke === "a") this.handOver(item, cx);
@@ -814,7 +852,7 @@ export default class Showcase extends View {
     const size = ({ seen }: Pick, cell: Box): Box => !width ? cell : { width, height: seen?.w && seen.h ? seen.h * width / seen.w : cell.height * width / cell.width };
     const { columns, cell } = tiled(picks.length, box, gap, CAPTION, cell => width ? Math.min(...picks.map(p => laid(size(p, cell), cell, FITTED).width)) : Math.min(cell.width, cell.height));
     this.framed = { size: size(picks.at(-1)!, cell), box: cell };
-    const names = captions(picks, words, version => ago(version.mtime));
+    const names = captions(picks, words.current, (path, version) => `${this.versionName(path, version)} · ${ago(version.mtime)}`);
     const cells = picks.map((pick, i) => v_flex().flex_none().w(cell.width)
       .child(div().h(CAPTION).flex_none().text_size(11).text_color(t.dim).truncate().child(names[i]!))
       .child(pick.seen ? this.picture(`pick-${pick.key}`, { ...pick.seen, paper: pick.paper }, size(pick, cell), cell, t)
@@ -954,28 +992,40 @@ export default class Showcase extends View {
       .when(opens(item.path), el => el.child(this.button("app", words.open, t, cx => this.external("open", item.path, cx))));
   }
 
-  row(item: Item, t: Colors) {
-    const on = item.path === this.selected, thumb = this.thumbs[keyOf(item)];
+  row(row: Row, t: Colors) {
+    const { item } = row, on = this.chosen(row), thumb = this.thumbs[keyOf(item)];
     const folder = this.root && item.path.startsWith(`${this.root}/`) ? item.path.slice(this.root.length + 1) : item.path;
     const under = folder.includes("/") ? folder.slice(0, folder.lastIndexOf("/")) : "";
     return h_flex().id(`row-${item.path}`).h(ROW).flex_none().px(8).gap(10).items_center().rounded(6).cursor_pointer()
       .when(on, el => el.bg(t.selected)).when(!on, el => el.hover(s => s.bg(t.hover)))
       .drag_paths([native(item.path)])
-      .on_click((_e, cx) => { this.select(item, cx); cx.notify(); })
+      .on_click((_e, cx) => { this.choose(row, cx); cx.notify(); })
       .child(div().size(36).flex_none().flex().items_center().justify_center().rounded(4).overflow_hidden().bg(t.raised)
         .child(thumb ? image(thumb).size(36).when(item.kind === "doc", el => el.bg("#ffffff")) : svg(`mods/showcase/${item.kind}.svg`).size(16).text_color(t.dim)))
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().child(baseName(item.path)))
         .when(Boolean(under), el => el.child(div().truncate().text_size(11).text_color(t.dim).child(under))))
       .child(div().flex_none().text_size(11).text_color(t.dim).child(ago(item.mtime)))
-      .when(this.picks !== null, el => el.child(this.tickBox(item, t)));
+      .when(this.picks !== null, el => el.child(this.tickBox(row, t)));
+  }
+  /** Below its file, a little to the right. */
+  versionRow(row: Row & { version: Version }, t: Colors) {
+    const { version, n } = row, on = this.chosen(row), thumb = this.thumbs[keyOf(copyOf(version))];
+    return h_flex().id(`row-${version.file}`).h(ROW).flex_none().pl(32).pr(8).gap(10).items_center().rounded(6).cursor_pointer()
+      .when(on, el => el.bg(t.selected)).when(!on, el => el.hover(s => s.bg(t.hover)))
+      .on_click((_e, cx) => { this.choose(row, cx); cx.notify(); })
+      .child(div().size(36).flex_none().flex().items_center().justify_center().rounded(4).overflow_hidden().bg(t.raised)
+        .child(thumb ? image(thumb).size(36) : svg("mods/showcase/image.svg").size(16).text_color(t.dim)))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(`${words.version} ${n}`))
+      .child(div().flex_none().text_size(11).text_color(t.dim).child(ago(version.mtime)))
+      .child(this.tickBox(row, t));
   }
 
   /** The box to tick, with room around it to hit it. */
-  tickBox(item: Item, t: Colors) {
-    const on = Boolean(this.picks?.some(p => p.path === item.path && !p.version)), full = !on && (this.picks?.length ?? 0) >= MOST_PICKS;
-    return div().id(`tick-${item.path}`).size(32).mr(-6).flex_none().flex().items_center().justify_center().when(full, el => el.opacity(0.4).cursor_not_allowed())
-      .on_click((_e, cx) => { cx.stop_propagation(); if (full) return; this.select(item, cx); this.mark(item, cx); cx.notify(); })
+  tickBox(row: Row, t: Colors) {
+    const { item, version } = row, on = Boolean(this.picks?.some(p => p.path === item.path && p.version?.file === version?.file)), full = !on && (this.picks?.length ?? 0) >= MOST_PICKS;
+    return div().id(`tick-${version?.file ?? item.path}`).size(32).mr(-6).flex_none().flex().items_center().justify_center().when(full, el => el.opacity(0.4).cursor_not_allowed())
+      .on_click((_e, cx) => { cx.stop_propagation(); if (full) return; this.choose(row, cx); this.mark(item, cx, version); cx.notify(); })
       .child(div().size(16).flex().items_center().justify_center().rounded(4).border(1).text_size(11)
         .border_color(on ? t.solid : t.dim).when(on, el => el.bg(t.solid).text_color(t.solid_foreground).child("✓")));
   }
@@ -995,7 +1045,7 @@ export default class Showcase extends View {
     if (!checking() && where && (where.cwd !== this.where?.cwd || where.machine !== this.where?.machine)) this.moveTo(where, cx);
     const t = theme() as Colors, overlay = props()?.overlay;
     const size = this.size ?? { width: 420, height: 700 };
-    const list = this.visible(), item = this.current(), have = new Set(this.all().map(i => i.kind));
+    const list = this.rows(), item = this.current(), have = new Set(this.all().map(i => i.kind));
     const narrow = size.width < 340, pad = size.width >= 380 ? 8 : have.size < KINDS.length ? 5 : 3; // the header's buttons just fit at 300
     const rows = item ? clamp(Math.round(size.height * 0.36), ROW + 12, list.length * ROW + 12) : 0;
     const box = { width: size.width - 24, height: size.height - HEADER - DETAILS - rows - 24 };
@@ -1028,6 +1078,6 @@ export default class Showcase extends View {
       .when(Boolean(item), el => el.child(this.details(item!, size.width < 400, t))
         .child(v_flex().id("list").h(rows).flex_none().p(6).border_t(1).border_color(t.border)
           .overflow_y_scroll().track_scroll(this.listScroll)
-          .children(list.map(i => this.row(i, t)))));
+          .children(list.map(r => r.version ? this.versionRow({ ...r, version: r.version }, t) : this.row(r, t)))));
   }
 }

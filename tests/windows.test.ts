@@ -47,6 +47,7 @@ test("earlier copies of a picture are found again", () => {
   assert.equal(good("before", cache, key(500), "png"), "100\tx1-100-5.png\n300\tx1-300-5.png\n401\tx1-401-5.png\n");
   assert.equal(good("before", cache, key(100), "png"), "");
   assert.equal(good("before", join(dir, "no cache"), key(1), "png"), "");
+  assert.equal(good("before", cache, "x9-1-1", "png", key(300), "png", key(100), "png"), "100\tx1-100-5.png\n"); // several files at once
   write(src, Buffer.alloc(10000001)); good("stash", cache, src, key(600));
   assert.ok(!existsSync(join(cache, `${key(600)}.png`)));
 });
