@@ -3,7 +3,7 @@
 # phone that an agent opens are shown in Showcase instead. Everything else goes to the real one: what a person
 # opens, links, folders, web pages and any call with an option (open -a, open -R).
 # It works by coming before /usr/bin in PATH, which the shell's startup files see to:
-#   [ -n "$HC_TERMINAL_ID" ] && PATH="$HOME/.config/herdr-app/mods/showcase/bin:$PATH"
+#   [ -z "$HC_TERMINAL_ID" ] || PATH="$HOME/.config/herdr-app/mods/showcase/bin:$PATH"
 # Both ~/.zshrc and ~/.zprofile need it: some agents (Codex) run each command in a login shell, where
 # macOS puts /usr/bin first again.
 # On Linux linux/xdg-open runs this, and the real one is the next in PATH.

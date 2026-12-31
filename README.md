@@ -83,7 +83,7 @@ Run it once, then start your agents in a new terminal.
 
 ```sh
 for f in ~/.zshrc ~/.zprofile; do
-  echo '[ -n "$HC_TERMINAL_ID" ] && PATH="$HOME/.config/herdr-app/mods/showcase/bin:$PATH"' >> $f
+  echo '[ -z "$HC_TERMINAL_ID" ] || PATH="$HOME/.config/herdr-app/mods/showcase/bin:$PATH"' >> $f
 done
 ```
 
@@ -160,7 +160,7 @@ Run it once, then start your agents in a new terminal.
 
 ```sh
 for f in ~/.bashrc ~/.profile; do
-  echo '[ -n "$HC_TERMINAL_ID" ] && PATH="$HOME/.config/herdr-app/mods/showcase/bin/linux:$PATH"' >> $f
+  echo '[ -z "$HC_TERMINAL_ID" ] || PATH="$HOME/.config/herdr-app/mods/showcase/bin/linux:$PATH"' >> $f
 done
 ```
 
@@ -400,6 +400,8 @@ On Windows, copy the file there instead. Nothing has to be replaced in it.
 }
 ```
 
+Then start Cursor again. A session that was already open may not pick up the new hook.
+
 </details>
 
 <details>
@@ -437,8 +439,8 @@ On Windows: `C:/Users/you/.config/herdr-app/data/showcase/bin/showcase-cli.exe s
 
 </blockquote>
 
-Claude Code, Codex 0.180 and OpenCode 1.15 were tried on macOS. The parts for the others follow their
-documentation but haven't been tried yet, and none has been tried on Windows.
+Claude Code, Codex 0.180 and OpenCode 1.15 were tried on macOS, and so was Cursor's CLI, with `cursor-agent -p`
+only. The parts for the others follow their documentation but haven't been tried yet, and none has been tried on Windows.
 
 </details>
 
