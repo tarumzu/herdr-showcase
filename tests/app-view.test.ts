@@ -399,11 +399,16 @@ test("a file is handed to the agent as if it was dropped, and nothing is sent", 
   await app.click("hand");
   assert.equal(app.focus, "agent");
   const path = join(app.project, "a picture.png");
-  assert.deepEqual(app.pasted, [["agent", WINDOWS ? `"${path}" ` : `${path.replaceAll(" ", "\\ ")} `]]);
   await app.until(() => app.clipboard === "a text of mine");
+  // The path alone is taken for the picture. Which file that is follows.
+  assert.deepEqual(app.pasted.splice(0), [["agent", WINDOWS ? `"${path}" ` : `${path.replaceAll(" ", "\\ ")} `], ["agent", "(a picture.png) "]]);
+  Object.assign(app.panes[0]!, { status: null, program: { agent: null } }); // a shell has no use for that
+  await app.key("a");
+  await app.until(() => app.clipboard === "a text of mine");
+  assert.equal(app.pasted.splice(0).length, 1);
   app.panes[0]!.status = "blocked"; // the path could answer what it asks
   await app.key("a");
-  assert.equal(app.pasted.length, 1);
+  assert.equal(app.pasted.length, 0);
   assert.match(app.notes.at(-1)!, /waiting for an answer/);
   app.panes[0]!.terminal = null;
   app.cx.notify();
@@ -432,7 +437,7 @@ test("a part of a picture is marked, and the agent is told where it is", async (
   assert.deepEqual(await asked(), [named, "(shot.png: the part at x 20-220, y 20-120 of 792x396) "]);
   assert.ok(!app.has("part"));
   await app.key("a");
-  assert.deepEqual(await asked(), [named]); // that was for one time
+  assert.deepEqual(await asked(), [named, "(shot.png) "]); // that was for one time
 
   await app.click("mark");
   await app.key("space"); // in actual size: its middle is seen

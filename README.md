@@ -247,9 +247,9 @@ Press `Ctrl+Shift+P` (`Cmd+Shift+P` on macOS), type `showcase`, and choose one:
 
 You can drop a file on Showcase to see it, and drag one from the list into a terminal.
 
-- **To agent** types the file's path into your agent's input, so that you can go on with what should change.
-  It isn't sent until you press `Enter`. The path passes through the clipboard: a text you had copied is put back,
-  a picture isn't.
+- **To agent** puts the file into your agent's input, so that you can go on with what should change. After a picture
+  comes its name, as Codex only knows a copy: `[Image #1] (art/harbor.png)`. It isn't sent until you press `Enter`.
+  The path passes through the clipboard: a text you had copied is put back, a picture isn't.
 - **Mark** adds which part of a picture you mean, as [shown above](#point-at-what-should-change). It isn't there for
   SVG files and earlier versions.
 - **Zoom** with a pinch, with `Ctrl` or `Cmd` and the mouse wheel, or with **−** and **+**. Drag the picture to move it.
@@ -266,7 +266,7 @@ Press the key you set, or run `herdr plugin action invoke` with the command you 
 or move to it. Pictures are sharp in terminals with the Kitty graphics protocol, such as Ghostty and kitty.
 Others get blocks of color.
 
-`a` types the file's path into your agent's input, without sending it. Once a picture was made again, `←` and `→` go
+`a` puts the file into your agent's input, without sending it. Once a picture was made again, `←` and `→` go
 through its versions.
 
 ### Keys
@@ -274,7 +274,7 @@ through its versions.
 | Key | | Where |
 |---|---|---|
 | `↑` `↓` or `k` `j` | Previous or next file | Both |
-| `a` | Type the file's path into the agent's input, and in the app the marked part | Both |
+| `a` | Put the file into the agent's input, and in the app the marked part | Both |
 | `Space` | Play or pause a sound, or open a video. In the app also: a picture fitted or in actual size | Both |
 | `←` `→` | Back or forward 5 seconds in a sound, one page in a PDF, or one version of a picture | Both |
 | `-` `+` | Quieter or louder. In the app also: zoom a picture | Both |

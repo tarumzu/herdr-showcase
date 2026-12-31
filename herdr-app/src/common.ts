@@ -215,6 +215,9 @@ export function typed(path: string, windows: boolean) {
   if (windows) return `${/[^\p{L}\p{M}\p{N}_.\\/:~-]/u.test(path) ? `"${path}"` : path} `;
   return `${path.replace(/[^\p{L}\p{M}\p{N}_./:@%+,=~-]/gu, "\\$&")} `;
 }
+/** What follows a picture that is given to an agent. The agent takes a path that is pasted alone for the picture itself,
+ *  and Codex tells its model no more than where a copy is. So this says which file it is. */
+export const named = (file: string, folder: string | null) => kindOf(file) === "image" && !SVG.test(file) ? `(${within(folder, file)}) ` : null;
 /** Which terminal gets a file: the one that was used last if an agent runs in it, or else the first with an agent. */
 export const partner = <P>(all: P[], last: P | undefined, agent: (pane: P) => boolean): P | null => last && agent(last) ? last : all.find(agent) ?? last ?? null;
 

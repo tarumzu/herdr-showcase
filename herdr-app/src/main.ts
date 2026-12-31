@@ -8,7 +8,7 @@ import type { AsyncContext, Context, Element, FocusHandle, KeyEvent, MouseMoveEv
 import { v_flex, h_flex, ScrollHandle, Slider, SliderIndicator, SliderState, SliderThumb, SliderTrack, TextView } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, nextCommand, notify, panes, props, run, settings, spaces, theme, watchFolder, window } from "herdr";
 import type { Item, Kind, Loaded, Look, Part, Seen, Shown, Version, Volume, Words } from "./common.ts";
-import { FITTED, HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, captions, clamp, clock, copied, drawnAs, edges, errorText, findVersions, isKept, kindOf, laid, missingFrom, moved, nextScale, opens, partner, pointIn, showVersion, since, slashes, stamp, tiled, typed, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia, within, zoomed } from "./common.ts";
+import { FITTED, HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, captions, clamp, clock, copied, drawnAs, edges, errorText, findVersions, isKept, kindOf, laid, missingFrom, moved, named, nextScale, opens, partner, pointIn, showVersion, since, slashes, stamp, tiled, typed, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia, within, zoomed } from "./common.ts";
 
 type Color = `#${string}`;
 type Colors = Record<string, Color>; // see theme()
@@ -43,6 +43,7 @@ const copyOf = (version: Version): Item => ({ path: `${own()}/${CACHE}/${version
 type Row = { item: Item; version?: Version; n?: number };
 type Pick = { path: string; item: Item; key: string; mtime: number; version?: Version; seen?: Seen | null; paper?: boolean };
 
+const isAgent = (p: ReturnType<typeof panes>[number]) => p.status !== null || Boolean(p.program.agent);
 /** SVG doesn't say how large it is: then it fills the box. */
 const sizeOf = (seen: Seen, box: Box): Box => seen.w && seen.h ? { width: seen.w, height: seen.h } : box;
 
@@ -797,7 +798,7 @@ export default class Showcase extends View {
   /** The terminal of this tab that gets a file. */
   partner() {
     const tab = focused()?.tab, here = panes().filter(p => p.tab === tab && p.terminal);
-    return partner(here, here.find(p => p.pane === this.source), p => p.status !== null || p.program.agent);
+    return partner(here, here.find(p => p.pane === this.source), isAgent);
   }
 
   // Of the file as it is now: an agent can't find an earlier version at its path. And not of an SVG file, whose size isn't known.
@@ -824,18 +825,16 @@ export default class Showcase extends View {
       run("pane.focus", { pane: to.pane });
       run("terminal.paste");
     };
-    // An agent takes a path for the picture itself, but only if nothing else is pasted with it. Codex then knows no more
-    // than a copy of its own, so the part says again which file it is.
-    const where = part ? `${words.part(native(within(slashes(to.cwd ?? ""), item.path)), edges(part, size), size)} ` : null;
+    const folder = slashes(to.cwd ?? ""), about = part ? `${words.part(within(folder, item.path), edges(part, size), size)} ` : isAgent(to) ? named(item.path, folder) : null;
     this.handing = true;
     paste(path, cx);
     if (this.marking) this.markPart(cx);
     cx.spawn(async cx => {
-      if (where) {
+      if (about) { // on its own, or the path wouldn't be taken for the picture
         await cx.sleep(200);
         const now = cx.read_from_clipboard();
         if (now !== last) before = now; // copied meanwhile
-        if (panes().some(p => p.pane === to.pane && p.terminal === to.terminal)) paste(where, cx);
+        if (panes().some(p => p.pane === to.pane && p.terminal === to.terminal)) paste(native(about), cx);
       }
       await cx.sleep(400);
       this.handing = false;

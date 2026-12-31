@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { stripVTControlCharacters as plain } from "node:util";
 import type { Item, Kind, Look, Shown } from "../herdr-app/src/common.ts";
-import { FITTED, captions, WORDS, edges, findVersions, laid, moved, nextScale, partner, pointIn, showVersion, tiled, typed, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, zoomed } from "../herdr-app/src/common.ts";
+import { FITTED, captions, WORDS, edges, findVersions, laid, moved, named, nextScale, partner, pointIn, showVersion, tiled, typed, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, zoomed } from "../herdr-app/src/common.ts";
 import type { View } from "../herdr-tui/draw.ts";
 import { blocks, clean, cut, frame, kitty, read as parse, slider, waveform, width, wrap } from "../herdr-tui/draw.ts";
 import { REPO, WINDOWS, folder, read, sh, write } from "./helpers.ts";
@@ -195,6 +195,13 @@ test("a picture is zoomed around a point, and moved up to its edges", () => {
   assert.equal(zoomed(own, box, look, 99).scale, 8);
   assert.equal(zoomed({ width: 100000, height: 10 }, box, FITTED, 0).scale, 0.004); // never smaller than it fits
   assert.deepEqual([nextScale(0.4, 1), nextScale(0.4, -1), nextScale(1, 1), nextScale(1, -1), nextScale(8, 1), nextScale(0.004, -1)], [0.5, 0.25, 1.5, 0.75, 8, 0.004]); // smaller never makes it larger
+});
+
+test("an agent is told which file a picture is, as it is called in its folder", () => {
+  assert.equal(named("/work/art/one.png", "/work"), "(art/one.png) ");
+  assert.equal(named("/work/art/one.png", "/work/ar"), "(/work/art/one.png) ");
+  assert.equal(named("/work/one.JPG", null), "(/work/one.JPG) ");
+  for (const file of ["/work/logo.svg", "/work/notes.md", "/work/song.wav"]) assert.equal(named(file, "/work"), null); // they stay paths
 });
 
 test("a part of a picture is found in its pixels, however it is seen", () => {

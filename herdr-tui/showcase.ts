@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, statSync, watch, writeFileSync } from "node:fs
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { HTML, KINDS, MARKDOWN, SKIPPED, SVG, WORDS, backslashes, clamp, copied, drawnAs, errorText, findVersions, isKept, kindOf, missingFrom, opens, partner, showVersion, slashes, typed, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia } from "../herdr-app/src/common.ts";
+import { HTML, KINDS, MARKDOWN, SKIPPED, SVG, WORDS, backslashes, clamp, copied, drawnAs, errorText, findVersions, isKept, kindOf, missingFrom, named, opens, partner, showVersion, slashes, typed, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia } from "../herdr-app/src/common.ts";
 import type { Item, Lang, Loaded, Ran, Seen, Shown, Volume } from "../herdr-app/src/common.ts";
 import type { Act, Filter, Frame, Hit, Place, TerminalEvent, View } from "./draw.ts";
 import { FILTERS, blocks, bold, dim, frame, kitty, read, rekitty, unkitty, wrap } from "./draw.ts";
@@ -337,8 +337,9 @@ async function view(folder?: string) {
     const text = typed(WINDOWS ? backslashes(file) : file, WINDOWS);
     if (!to || !text) return say(words.cantHand);
     if (to.agent_status === "blocked") return say(words.asking); // what is typed now could answer its question
-    // Agents take a path that is pasted for the picture itself. A shell may not know what a paste is.
-    await run(HERDR, ["pane", "send-text", to.pane_id, to.agent ? `\x1b[200~${text}\x1b[201~` : text]);
+    // Agents take a path that is pasted for the picture itself, but only if it is pasted alone. A shell may not know what a paste is.
+    const about = named(file, slashes(to.foreground_cwd || to.cwd)), pastes = [text, about && (WINDOWS ? backslashes(about) : about)].filter(Boolean);
+    await run(HERDR, ["pane", "send-text", to.pane_id, to.agent ? pastes.map(text => `\x1b[200~${text}\x1b[201~`).join("") : text]);
     if (to.agent) await run(HERDR, ["agent", "focus", to.pane_id]);
   }
   function act(what: Act, { part = 0, before = v.volume.level, by = 0, path: file, id: filter }: { part?: number; before?: number; by?: number; path?: string; id?: Filter } = {}) {

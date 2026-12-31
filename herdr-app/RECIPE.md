@@ -81,16 +81,18 @@ be previewed, and a program that has to be installed first.
 - **Comparing:** nothing is compared by itself, as a name may have been used again for something else. Compare ticks
   the picture that is shown; with an earlier version, that and the file as it is now. All zoom and move together. A
   filter, Latest or a file from an agent ends it.
-- **To agent:** types the path into the terminal of the tab where an agent runs, preferably the one used last, and moves
-  the keyboard there. It never presses Enter, and does nothing but say so while the agent waits for an answer.
+- **To agent:** pastes the path into the terminal of the tab where an agent runs, preferably the one used last, and
+  moves the keyboard there. Agents take a path that is pasted alone for the picture itself, and Codex tells its model
+  only where a copy of it is. So for a picture, but not SVG, `(art/harbor.png)` is pasted 0.2 seconds later: the file as
+  it is called in the terminal's folder, or its whole path. A shell only gets the path. It never presses Enter, and does
+  nothing but say so while the agent waits for an answer.
 - **Mark:** only if there is a terminal in the tab, for a picture as it is now, but not for SVG, whose size isn't known.
-  While it is on, a drag over the picture draws a frame of 2px `accent` and 1px white, also from the lower right
-  and up to the picture's edge if the mouse goes past it. A click takes the frame away. It stays where it is when the
-  picture is zoomed. To agent is then Part to agent, and pastes
-  `(art/harbor.png: the part at x 20-220, y 20-120 of 792x396)` 0.2 seconds after the path, as agents take a path for
-  the picture itself only if it is pasted alone. It names the file, since Codex tells its model only about a copy, and
-  counts the pixels of the picture as it is seen, turned upright. That ends marking, and so does another file,
-  version, filter, or the file made again. Meanwhile new files, also from an agent, are listed but don't take over the preview until it ends.
+  While it is on, a drag over the picture draws a frame of 2px `accent` and 1px white, also from the lower right and up
+  to the picture's edge if the mouse goes past it. A click takes the frame away. It stays where it is when the picture
+  is zoomed. To agent is then Part to agent, and pastes `(art/harbor.png: the part at x 20-220, y 20-120 of 792x396)`
+  after the path, in pixels of the picture as it is seen, turned upright. That ends marking, and so does another file,
+  version, filter, or the file made again. Meanwhile new files, also from an agent, are listed but don't take over the
+  preview until it ends.
 - **Volume:** one for all sounds, kept for the next time.
 - **Filters:** choosing one moves the preview to a file of that kind, unless a sound is playing.
 - **Dragging:** a file dropped from another app is shown. Rows can be dragged out as file paths.

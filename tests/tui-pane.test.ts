@@ -176,7 +176,7 @@ test("a file is typed into the agent's pane, without Enter, unless it waits for 
   v.type("a");
   const path = file.replaceAll(" ", "\\ ");
   assert.ok(await until(() => read(log).includes("focus")), read(log));
-  assert.equal(read(log), `<pane><send-text><w1:p3><\x1b[200~${path} \x1b[201~>\n<agent><focus><w1:p3>\n`);
+  assert.equal(read(log), `<pane><send-text><w1:p3><\x1b[200~${path} \x1b[201~\x1b[200~(one.png) \x1b[201~>\n<agent><focus><w1:p3>\n`);
   write(log, "");
   panes("unknown", null); // no agent: the shell that was used last
   v.type("a");

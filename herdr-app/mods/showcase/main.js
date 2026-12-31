@@ -7,7 +7,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, ScrollHandle, Slider, SliderIndicator, SliderState, SliderThumb, SliderTrack, TextView } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, nextCommand, notify, panes, props, run, settings, spaces, theme, watchFolder, window } from "herdr";
-import { FITTED, HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, captions, clamp, clock, copied, drawnAs, edges, errorText, findVersions, isKept, kindOf, laid, missingFrom, moved, nextScale, opens, partner, pointIn, showVersion, since, slashes, stamp, tiled, typed, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia, within, zoomed } from "./common.js";
+import { FITTED, HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, captions, clamp, clock, copied, drawnAs, edges, errorText, findVersions, isKept, kindOf, laid, missingFrom, moved, named, nextScale, opens, partner, pointIn, showVersion, since, slashes, stamp, tiled, typed, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia, within, zoomed } from "./common.js";
 
 const CACHE = "data/showcase/cache";
 const OPEN = "data/showcase/open"; // see inboxLoop
@@ -31,6 +31,7 @@ const fenced = (text) => {
 /** The copy of an earlier version, as a file. */
 const copyOf = (version) => ({ path: `${own()}/${CACHE}/${version.file}`, mtime: version.mtime, size: version.size, kind: "image" });
 
+const isAgent = (p) => p.status !== null || Boolean(p.program.agent);
 /** SVG doesn't say how large it is: then it fills the box. */
 const sizeOf = (seen, box) => seen.w && seen.h ? { width: seen.w, height: seen.h } : box;
 
@@ -733,7 +734,7 @@ export default class Showcase extends View {
   /** The terminal of this tab that gets a file. */
   partner() {
     const tab = focused()?.tab, here = panes().filter(p => p.tab === tab && p.terminal);
-    return partner(here, here.find(p => p.pane === this.source), p => p.status !== null || p.program.agent);
+    return partner(here, here.find(p => p.pane === this.source), isAgent);
   }
 
   // Of the file as it is now: an agent can't find an earlier version at its path. And not of an SVG file, whose size isn't known.
@@ -760,18 +761,16 @@ export default class Showcase extends View {
       run("pane.focus", { pane: to.pane });
       run("terminal.paste");
     };
-    // An agent takes a path for the picture itself, but only if nothing else is pasted with it. Codex then knows no more
-    // than a copy of its own, so the part says again which file it is.
-    const where = part ? `${words.part(native(within(slashes(to.cwd ?? ""), item.path)), edges(part, size), size)} ` : null;
+    const folder = slashes(to.cwd ?? ""), about = part ? `${words.part(within(folder, item.path), edges(part, size), size)} ` : isAgent(to) ? named(item.path, folder) : null;
     this.handing = true;
     paste(path, cx);
     if (this.marking) this.markPart(cx);
     cx.spawn(async cx => {
-      if (where) {
+      if (about) { // on its own, or the path wouldn't be taken for the picture
         await cx.sleep(200);
         const now = cx.read_from_clipboard();
         if (now !== last) before = now; // copied meanwhile
-        if (panes().some(p => p.pane === to.pane && p.terminal === to.terminal)) paste(where, cx);
+        if (panes().some(p => p.pane === to.pane && p.terminal === to.terminal)) paste(native(about), cx);
       }
       await cx.sleep(400);
       this.handing = false;
