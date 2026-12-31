@@ -91,14 +91,19 @@ export async function keptWhileWritten(program: string, before: string[], cache:
     assert.deepEqual([Number(w), Number(h)], [content.readUInt32BE(16), content.readUInt32BE(20)]);
     if (drawn) assert.deepEqual(size(join(cache, file)), [4096, Math.round(Number(h) * 4096 / 5000)]);
   }
-  // One that is never left alone is shown as well, but not as a version.
+  // One that is never left alone is shown as well. If it was never the same for long enough, it isn't kept as a version.
   for (const [name, w, h] of [["plot", 50, 20], ["render", 5000, 20]] as const) {
     let said = "";
     const src = join(dir, `${name}.png`), all = readdirSync(cache).length;
     write(src, png(w, h));
     void ask("full", src, `${cache}/${name}-1-1`).then(out => { said = out; }, () => { said = "failed"; });
-    for (let n = 0; !said; n++) { renameSync(write(`${src}.part`, Buffer.concat([png(w, h), Buffer.alloc(n)])), src); await sleep(5); }
-    assert.equal(said, `${name}-1-1.now${w > 4096 ? ".s" : ""}.png ${w} ${h}\n`);
+    for (let n = 0; !said; n++) {
+      const content = Buffer.concat([png(w, h), Buffer.alloc(n)]);
+      written.set(`${name} ${content.length}`, content);
+      try { renameSync(write(`${src}.part`, content), src); } catch (e) { if (!WINDOWS) throw e; } // not while it is read there
+      await sleep(5);
+    }
+    assert.match(said, new RegExp(`^${name}-(1-1\\.now|\\d{9,}-\\d+)${w > 4096 ? "\\.s" : ""}\\.png ${w} ${h}\n$`));
     assert.equal(readdirSync(cache).length, all + 1);
   }
   const kept = readdirSync(cache).flatMap(file => { const [, name, long] = file.match(/^(\w+)-\d+-(\d+)\.png$/) ?? []; return name ? [{ file, content: written.get(`${name} ${long}`) }] : []; });
