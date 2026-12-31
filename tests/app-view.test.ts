@@ -138,7 +138,7 @@ test("a file that an agent asks to show comes first, wherever it is", async () =
   const app = await pictures("one.png", "two.png"), file = write(join(app.dir, "elsewhere/given.png"), png(80, 40));
   await app.key("down");
   const box = join(app.home, "data/showcase/open");
-  write(join(box, "t1"), `${file}\n`);
+  write(join(box, "t1"), `${file.replaceAll("\\", "/")}\n`);
   app.watched.get(box.replaceAll("\\", "/"))!.tell!([join(box, "t1")]);
   await app.lists(">given.png", "two.png", "one.png");
   const later = Date.now() / 1000 + 5;

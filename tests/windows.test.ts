@@ -54,6 +54,29 @@ test("earlier copies of a picture are found again", () => {
   assert.ok(!existsSync(join(cache, `${key(600)}.png`)));
 });
 
+test("a file can be written again while it is read", async () => {
+  const dir = folder(), cache = `${slashes(dir)}/the cache`, picture = png(3000, 3000), long = Buffer.concat([Buffer.from("<svg>"), Buffer.alloc(5000000, " ")]);
+  const cases: [name: string, content: Buffer, args: (src: string) => string[]][] = [
+    ["thumb.png", picture, src => ["thumb", src, `${cache}/t.png`, "160"]],
+    ["full.png", picture, src => ["full", src, `${cache}/x1-100-5`]],
+    ["long.svg", long, src => ["full", src, `${cache}/x2-100-5`]],
+    ["stash.png", long, src => ["stash", cache, src, "x3-100-5"]],
+    ["page.pdf", pdf(3), src => ["page", src, `${cache}/p.png`, "2"]],
+  ];
+  const failed = new Set<string>();
+  for (const [name, content, args] of cases) {
+    const src = write(join(dir, name), content);
+    let done = false;
+    spawn(exe, args(src), { stdio: "ignore" }).on("exit", () => { done = true; });
+    while (!done) {
+      try { writeFileSync(src, content); } catch (e) { failed.add(`${name}: ${(e as NodeJS.ErrnoException).code}`); }
+      await sleep(5);
+    }
+    good(...args(src)); // it may have been half written before
+  }
+  assert.deepEqual([...failed], []);
+});
+
 test("a copy keeps what it was, and only the newest stay", () => {
   const dir = folder(), cache = `${slashes(dir)}/the cache`, src = write(join(dir, "a.png"), png(30, 20)), key = (n: number) => `x1-${n}-5`;
   good("stash", cache, src, key(100));
