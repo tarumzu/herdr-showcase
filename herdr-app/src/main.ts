@@ -8,7 +8,7 @@ import type { AsyncContext, Context, Element, FocusHandle, KeyEvent, MouseMoveEv
 import { v_flex, h_flex, ScrollHandle, Slider, SliderIndicator, SliderState, SliderThumb, SliderTrack, TextView } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, nextCommand, notify, panes, props, run, settings, spaces, theme, watchFolder, window } from "herdr";
 import type { Item, Kind, Loaded, Look, Part, Seen, Shown, Version, Volume, Words } from "./common.ts";
-import { FITTED, HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, captions, clamp, clock, copied, drawnAs, edges, errorText, findVersions, isKept, kindOf, laid, missingFrom, moved, nextScale, opens, partner, pointIn, showVersion, since, slashes, stamp, tiled, typed, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia, zoomed } from "./common.ts";
+import { FITTED, HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, captions, clamp, clock, copied, drawnAs, edges, errorText, findVersions, isKept, kindOf, laid, missingFrom, moved, nextScale, opens, partner, pointIn, showVersion, since, slashes, stamp, tiled, typed, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia, within, zoomed } from "./common.ts";
 
 type Color = `#${string}`;
 type Colors = Record<string, Color>; // see theme()
@@ -109,6 +109,7 @@ export default class Showcase extends View {
   declare look: Look;
   declare grab: { x: number; y: number; k: number; at: Point; from: Point; moved: boolean; over: boolean } | null;
   declare marking: { part: Part | null } | null;
+  declare handing: boolean;
   declare picks: Pick[] | null;
   declare older: Record<string, Version[]>;
   declare wanted: string | null;
@@ -161,6 +162,7 @@ export default class Showcase extends View {
     this.look = FITTED;   // how large a picture is, and which part of it is seen
     this.grab = null;     // where the mouse has it
     this.marking = null;  // while a part of the picture is marked: which one, as soon as there is one
+    this.handing = false; // while a file is typed into a terminal
     this.picks = null;    // the pictures that are ticked in the list, to compare them
     this.older = {};      // while comparing: path -> its earlier versions, oldest first
     this.lookups = 0;     // how often they were looked up
@@ -543,6 +545,8 @@ export default class Showcase extends View {
     const shown = this.shown;
     if (!shown?.before) return;
     this.wanted = null;
+    n = clamp(n, 0, shown.before.length);
+    if (n === shown.at) return;
     if (this.marking) this.markPart(cx); // ends it
     if (this.shown !== shown) return; // a file had waited for that
     const path = this.selected!, all = shown.before.length;
@@ -808,21 +812,34 @@ export default class Showcase extends View {
   handOver(item: Item, cx: Context) {
     const to = this.partner(), path = typed(native(item.path), windows()), overlay = props()?.overlay;
     const part = this.marking?.part, { own, w = 0, h = 0 } = this.shown ?? {}, size = own ?? [w, h];
-    const text = path && part ? `${path}${words.part(edges(part, size), size)} ` : path;
-    if (!to) return;
-    if (!text || to.status === "blocked") { // what is typed now could answer its question
-      notify({ title: "Showcase", body: text ? words.asking : words.cantHand, level: "warning" });
+    if (!to || this.handing) return;
+    if (!path || to.status === "blocked") { // what is typed now could answer its question
+      notify({ title: "Showcase", body: path ? words.asking : words.cantHand, level: "warning" });
       return;
     }
     // Only the clipboard's content can be pasted. A text that was in it comes back.
-    const before = cx.read_from_clipboard();
-    cx.write_to_clipboard(text);
-    run("pane.focus", { pane: to.pane });
-    run("terminal.paste");
+    let before = cx.read_from_clipboard(), last = path;
+    const paste = (text: string, cx: Context) => {
+      cx.write_to_clipboard(last = text);
+      run("pane.focus", { pane: to.pane });
+      run("terminal.paste");
+    };
+    // An agent takes a path for the picture itself, but only if nothing else is pasted with it. Codex then knows no more
+    // than a copy of its own, so the part says again which file it is.
+    const where = part ? `${words.part(native(within(slashes(to.cwd ?? ""), item.path)), edges(part, size), size)} ` : null;
+    this.handing = true;
+    paste(path, cx);
     if (this.marking) this.markPart(cx);
     cx.spawn(async cx => {
+      if (where) {
+        await cx.sleep(200);
+        const now = cx.read_from_clipboard();
+        if (now !== last) before = now; // copied meanwhile
+        if (panes().some(p => p.pane === to.pane && p.terminal === to.terminal)) paste(where, cx);
+      }
       await cx.sleep(400);
-      if (before !== undefined && cx.read_from_clipboard() === text) cx.write_to_clipboard(before);
+      this.handing = false;
+      if (before !== undefined && cx.read_from_clipboard() === last) cx.write_to_clipboard(before);
       if (overlay) closeOverlay(overlay); // last, as what a dialog was doing ends with it
     }, { owner: null });
   }
@@ -882,6 +899,7 @@ export default class Showcase extends View {
         const x = e.position.x - grab.x, y = e.position.y - grab.y, { k } = inside(e);
         if (!grab.moved && Math.hypot(x, y) < 4) return;
         Object.assign(grab, { x: e.position.x, y: e.position.y, moved: true }); // also of one that fits, and stays: a drag is no click
+        if (!large()) return; // the look is also that of the pictures beside it
         this.look = moved(size, box, this.look, { x: x * k, y: y * k });
         cx.notify();
       })
@@ -1071,7 +1089,7 @@ export default class Showcase extends View {
 
   row(row: Row, t: Colors) {
     const { item } = row, on = this.chosen(row), thumb = this.thumbs[keyOf(item)];
-    const folder = this.root && item.path.startsWith(`${this.root}/`) ? item.path.slice(this.root.length + 1) : item.path;
+    const folder = within(this.root, item.path);
     const under = folder.includes("/") ? folder.slice(0, folder.lastIndexOf("/")) : "";
     return h_flex().id(`row-${item.path}`).h(ROW).flex_none().px(8).gap(10).items_center().rounded(6).cursor_pointer()
       .when(on, el => el.bg(t.selected)).when(!on, el => el.hover(s => s.bg(t.hover)))

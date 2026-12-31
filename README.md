@@ -26,7 +26,7 @@ Linux and Windows.
 
 ![A boat in a picture is marked with the mouse, its position appears in the agent's input, "make these sails red" is typed after it, and the picture comes back with red sails](screenshots/mark.webp)
 
-Press **Mark**, drag over a part of the picture, and press **Part to agent**. Your agent's input gets the file's path
+Press **Mark**, drag over a part of the picture, and press **Part to agent**. Your agent's input gets the picture
 and the position, and you say what should change. *A small script stands in for the agent here, too.*
 
 ## Set up

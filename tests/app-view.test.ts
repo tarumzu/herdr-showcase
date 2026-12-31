@@ -1,6 +1,6 @@
 // The app's view, in the stand-in for Herdr of herdr-app.ts.
 import assert from "node:assert/strict";
-import { utimesSync } from "node:fs";
+import { mkdirSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { typed } from "../herdr-app/src/common.ts";
@@ -172,6 +172,30 @@ test("up to four pictures are compared, and a fifth box does nothing", async () 
   await app.key("s");
   await app.lists("a.png", "b.png", "c.png", "d.png", ">e.png");
   await app.until(() => app.preview.pictures.length === 1);
+});
+
+test("compared pictures move together, but not by one that fits", async () => {
+  const app = new App();
+  app.make("tall.png", png(1000, 1000), 30);
+  app.make("flat.png", png(1000, 200), 60);
+  await app.open();
+  await app.until(() => app.about.includes("1000×1000"));
+  await app.key("s", "down", "x");
+  await app.until(() => app.preview.pictures.length === 2);
+  const shown = () => app.preview.all().filter(e => e.id.startsWith("preview-pick-")), at = (n: number, side: string) => Number(shown()[n]!.kids.filter(kid => typeof kid !== "string").find(kid => kid.tag === "image")!.calls[side]![0]);
+  const [flat, tall] = [0, 1], fits = (n: number) => at(n, "w") <= Number(shown()[n]!.calls.w![0]) && at(n, "h") <= Number(shown()[n]!.calls.h![0]);
+  assert.deepEqual([at(tall, "w") === at(tall, "h"), at(flat, "w") > at(flat, "h")], [true, true]);
+  for (let i = 0; i < 99 && fits(tall); i++) { // bit by bit
+    app.find(shown()[tall]!.id).on.on_scroll_wheel!({ delta: { x: 0, y: 10 }, modifiers: { control: true }, position: { x: 0, y: 0 }, local_position: { x: 100, y: 100 }, bounds: { width: Number(shown()[tall]!.calls.w![0]) } }, app.cx);
+    await app.drawn();
+  }
+  assert.deepEqual([fits(tall), fits(flat)], [false, true]);
+  await app.drag(shown()[tall]!.id, [100, 100], [100, 40]);
+  const top = at(tall, "top"), scale = at(tall, "w");
+  await app.drag(shown()[flat]!.id, [100, 100], [120, 90], [130, 80]);
+  assert.deepEqual([at(tall, "top"), at(tall, "w")], [top, scale]); // it was no click either
+  await app.drag(shown()[tall]!.id, [100, 40], [100, 100]);
+  assert.notEqual(at(tall, "top"), top);
 });
 
 test("while comparing, a new file neither takes over nor ends it, and one that is gone does without", async () => {
@@ -387,7 +411,10 @@ test("a file is handed to the agent as if it was dropped, and nothing is sent", 
 });
 
 test("a part of a picture is marked, and the agent is told where it is", async () => {
-  const app = new App(), path = join(app.project, "shot.png"), named = typed(path, WINDOWS)!, asked = () => app.pasted.at(-1)![1];
+  const app = new App(), path = join(app.project, "shot.png"), named = typed(path, WINDOWS)!;
+  // The path alone, as only then an agent takes it for the picture. The clipboard is given back after the last one.
+  const asked = async () => { await app.until(() => app.clipboard === "mine"); return app.pasted.splice(0).map(([pane, text]) => { assert.equal(pane, "agent"); return text; }); };
+  app.clipboard = "mine";
   app.make("shot.png", png(792, 396), 60); // half as large on the screen: 396 × 198
   await app.open();
   await app.until(() => app.about.includes("792×396"));
@@ -401,27 +428,34 @@ test("a part of a picture is marked, and the agent is told where it is", async (
   assert.deepEqual(["left", "top", "w", "h"].map(side => app.find("part").calls[side]![0]), [10, top + 10, 100, 50]);
   assert.equal(app.find("hand").text, "Part to agent");
   await app.key("a");
-  assert.equal(asked(), `${named}(the part at x 20-220, y 20-120 of 792x396) `);
+  await app.key("a"); // too soon, and typed only once
+  assert.deepEqual(await asked(), [named, "(shot.png: the part at x 20-220, y 20-120 of 792x396) "]);
   assert.ok(!app.has("part"));
   await app.key("a");
-  assert.equal(asked(), named); // that was for one time
+  assert.deepEqual(await asked(), [named]); // that was for one time
 
   await app.click("mark");
   await app.key("space"); // in actual size: its middle is seen
   await app.drag("preview-picture", [0, room / 2], [100, room / 2 + 50]);
   await app.click("hand");
-  assert.equal(asked(), `${named}(the part at x 198-298, y 198-248 of 792x396) `);
+  assert.deepEqual(await asked(), [named, "(shot.png: the part at x 198-298, y 198-248 of 792x396) "]);
   await app.key("0", "m");
   await app.drag("preview-picture", [200, top + 100], [390, top + 150], [440, top + 700]); // let go out of the picture
   app.moveMouse({ position: { x: 20, y: 60 }, pressed_button: "left" }); // on the way to something else that is pressed
+  mkdirSync(app.panes[0]!.cwd = join(app.project, "art")); // the same project, but the file isn't in there
   await app.key("a");
-  assert.equal(asked(), `${named}(the part at x 400-792, y 200-396 of 792x396) `);
+  assert.deepEqual(await asked(), [named, `(${path}: the part at x 400-792, y 200-396 of 792x396) `]);
+  app.panes[0]!.cwd = app.project;
 
   await app.key("m", "space");
   await app.drag("preview-picture", [100, room / 2], [110, room / 2 + 10], // the start stays where it is on the picture
     () => app.find("preview-picture").on.on_scroll_wheel!({ delta: { x: -50, y: 0 }, modifiers: {} }, app.cx), [150, room / 2 + 20]);
   await app.key("a");
-  assert.equal(asked(), `${named}(the part at x 298-398, y 198-218 of 792x396) `);
+  app.clipboard = "copied meanwhile";
+  await app.until(() => app.pasted.length === 2);
+  await app.until(() => app.clipboard === "copied meanwhile"); // and not what was there before that
+  app.clipboard = "mine";
+  assert.deepEqual(await asked(), [named, "(shot.png: the part at x 298-398, y 198-218 of 792x396) "]);
 
   await app.key("0", "m");
   await app.drag("preview-picture", [10, top + 10], [50, top + 30]);
@@ -470,6 +504,9 @@ test("what waited while a part was marked comes up, however that ends", async ()
   await app.until(() => app.has("version-prev"));
   await mark();
   app.make("b.png", png(300, 50), 20);
+  await app.lists("b.png", ">a.png", "other.png");
+  await app.key("right"); // there is no newer version, so nothing ends
+  assert.ok(app.has("part"));
   await app.lists("b.png", ">a.png", "other.png");
   await app.key("left"); // another version ends it
   await app.lists(">b.png", "a.png", "other.png");

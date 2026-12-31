@@ -51,7 +51,7 @@ export const WORDS = {
   en: {
     all: "All", image: "Images", sound: "Audio", video: "Video", doc: "Docs", other: "Other", follow: "Latest", followShort: "Latest", close: "Close",
     hand: "To agent", handPart: "Part to agent", mark: "Mark", drag: "Drag over a part",
-    part: ([left, top, right, bottom]: number[], [width, height]: number[]) => `(the part at x ${left}-${right}, y ${top}-${bottom} of ${width}x${height})`,
+    part: (file: string, [left, top, right, bottom]: number[], [width, height]: number[]) => `(${file}: the part at x ${left}-${right}, y ${top}-${bottom} of ${width}x${height})`,
     asking: "The agent is waiting for an answer. Give it one first.", cantHand: "Couldn't hand this file over",
     version: "Version", compare: "Compare", tick: "Tick pictures in the list", most: (n: number) => `Up to ${n}`, current: "Now",
     copy: "Copy path", open: "Open", copied: "Path copied", folder: "Folder", firstOnly: "start only",
@@ -68,7 +68,7 @@ export const WORDS = {
   ja: {
     all: "すべて", image: "画像", sound: "音声", video: "動画", doc: "文書", other: "その他", follow: "最新を追う", followShort: "最新", close: "閉じる",
     hand: "AI に渡す", handPart: "囲んだ所を渡す", mark: "囲む", drag: "ドラッグで囲んでください",
-    part: ([left, top, right, bottom]: number[], [width, height]: number[]) => `(${width}x${height} のうち x ${left}-${right}, y ${top}-${bottom} の部分)`,
+    part: (file: string, [left, top, right, bottom]: number[], [width, height]: number[]) => `(${file}: ${width}x${height} のうち x ${left}-${right}, y ${top}-${bottom} の部分)`,
     asking: "AI が返事を待っています。先に答えてください", cantHand: "このファイルは渡せませんでした",
     version: "バージョン", compare: "比べる", tick: "一覧で画像にチェックしてください", most: (n: number) => `${n}枚まで`, current: "今",
     copy: "パスをコピー", open: "開く", copied: "パスをコピーしました", folder: "フォルダ", firstOnly: "先頭だけ表示",
@@ -220,6 +220,8 @@ export const partner = <P>(all: P[], last: P | undefined, agent: (pane: P) => bo
 
 /** Paths on Windows, where the programs asked for them and the views write them with "/". */
 export const slashes = (path: string) => path.replace(/^\\\\\?\\(UNC\\)?/, (_, share: string | undefined) => share ? "//" : "").replaceAll("\\", "/");
+/** What a file is called in that folder, or its whole path if it is elsewhere. */
+export const within = (folder: string | null, path: string) => folder && path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : path;
 export const backslashes = (path: string) => path.replaceAll("/", "\\");
 
 /** What media.sh is elsewhere. On Windows, which has no sh, platform/windows/showcase.exe takes its place.
