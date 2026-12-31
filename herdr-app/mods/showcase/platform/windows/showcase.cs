@@ -356,7 +356,7 @@ static class Showcase {
       File.SetLastWriteTimeUtc(part, DateTime.UtcNow);
       for (int tries = 0; ; tries++) {
         try { File.Delete(to); File.Move(part, to); return; }
-        catch (IOException) { if (tries > 20) throw; Thread.Sleep(25); } // another call puts the same there
+        catch (Exception) { if (tries > 20) throw; Thread.Sleep(25); } // another call puts the same there: "in use", or "denied" while it goes
       }
     } finally { File.Delete(part); }
   }
