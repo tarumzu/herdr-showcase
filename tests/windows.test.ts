@@ -61,7 +61,7 @@ test("a file can be written again while it is read", async () => {
     ["full.png", picture, src => ["full", src, `${cache}/x1-100-5`]],
     ["long.svg", long, src => ["full", src, `${cache}/x2-100-5`]],
     ["stash.png", long, src => ["stash", cache, src, "x3-100-5"]],
-    ["page.pdf", pdf(3), src => ["page", src, `${cache}/p.png`, "2"]],
+    ["page.pdf", Buffer.from(pdf(3)), src => ["page", src, `${cache}/p.png`, "2"]],
   ];
   const failed = new Set<string>();
   for (const [name, content, args] of cases) {
