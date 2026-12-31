@@ -84,7 +84,8 @@ be previewed, and a program that has to be installed first.
 - **To agent:** pastes the path into the terminal of the tab where an agent runs, preferably the one used last, and
   moves the keyboard there. Agents take a path that is pasted alone for the picture itself, and Codex tells its model
   only where a copy of it is. So for a picture, but not SVG, `(art/harbor.png)` is pasted 0.2 seconds later: the file as
-  it is called in the terminal's folder, or its whole path. A shell only gets the path. It never presses Enter, and does
+  it is called in the terminal's folder, or its whole path. A shell only gets the path, unless a part is
+  marked. It never presses Enter, and does
   nothing but say so while the agent waits for an answer.
 - **Mark:** only if there is a terminal in the tab, for a picture as it is now, but not for SVG, whose size isn't known.
   While it is on, a drag over the picture draws a frame of 2px `accent` and 1px white, also from the lower right and up

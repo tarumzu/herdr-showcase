@@ -84,7 +84,10 @@ export const focused = () => { const pane = app.panes.find(p => p.pane === app.f
 export const window = () => ({ platform: WINDOWS ? "windows" : process.platform === "darwin" ? "macos" : "linux", visible: true });
 export const theme = () => new Proxy({}, { get: (_, name) => `#${String(name)}` });
 export const run = (name: string, args?: { pane?: string }) => {
-  if (name === "pane.focus") app.focus = args!.pane!;
+  if (name === "pane.focus") {
+    if (!app.panes.some(p => p.pane === args!.pane)) throw new Error("no such pane");
+    app.focus = args!.pane!;
+  }
   else if (name === "terminal.paste") app.pasted.push([app.focus, app.clipboard]);
   else throw new Error(`no such command: ${name}`);
 };

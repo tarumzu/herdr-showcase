@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { typed } from "../herdr-app/src/common.ts";
 import { App } from "./herdr-app.ts";
 import { WINDOWS, pdf, png, read, until, wav, write } from "./helpers.ts";
@@ -413,6 +414,50 @@ test("a file is handed to the agent as if it was dropped, and nothing is sent", 
   app.panes[0]!.terminal = null;
   app.cx.notify();
   await app.until(() => !app.has("hand"));
+});
+
+test("what happens while a file is on its way to the agent neither goes wrong nor gets lost", async () => {
+  const app = await pictures("two.png", "one.png"), agent = app.panes[0]!, path = (name: string) => typed(join(app.project, name), WINDOWS)!;
+  const got = async () => { await app.until(() => app.clipboard === "mine"); return app.pasted.splice(0).map(([pane, text]) => { assert.equal(pane, "agent"); return text; }); };
+  const first = async (...keys: string[]) => { app.clipboard = "mine"; await app.key(...keys); await app.until(() => app.pasted.length === 1); };
+  await first("a", "a", "down", "a"); // twice the same, and another one
+  assert.deepEqual(await got(), [path("one.png"), "(one.png) ", path("two.png"), "(two.png) "]);
+
+  app.panes.push({ ...agent, pane: "shell", terminal: "2", status: null, program: { agent: null } });
+  await first("a");
+  app.focus = "shell"; // the person goes on there
+  assert.deepEqual(await got(), [path("two.png"), "(two.png) "]);
+  assert.equal(app.focus, "shell");
+  app.panes.pop();
+  app.focus = "agent";
+
+  await first("a");
+  agent.status = "blocked"; // it asks something meanwhile
+  assert.deepEqual(await got(), [path("two.png")]);
+  agent.status = "idle";
+  assert.deepEqual(app.notes, []);
+
+  await first("a");
+  app.clipboard = undefined; // a picture was copied
+  await sleep(700);
+  assert.deepEqual([app.pasted.splice(0).length, app.clipboard], [1, undefined]);
+
+  await app.key("m");
+  await app.drag("preview-picture", [100, 200], [200, 300]);
+  await first("a");
+  agent.status = "blocked";
+  assert.deepEqual(await got(), [path("two.png")]);
+  assert.match(app.notes.splice(0).join(), /Couldn't hand/); // the part is what was meant
+  agent.status = "idle";
+
+  await first("a", "up", "a");
+  app.panes.shift(); // it is closed
+  await app.until(() => app.notes.length);
+  await sleep(500);
+  app.panes.unshift(agent);
+  app.pasted = [];
+  await first("a");
+  assert.deepEqual(await got(), [path("one.png"), "(one.png) "]);
 });
 
 test("a part of a picture is marked, and the agent is told where it is", async () => {

@@ -99,7 +99,7 @@ export default class Showcase extends View {
     this.look = FITTED;   // how large a picture is, and which part of it is seen
     this.grab = null;     // where the mouse has it
     this.marking = null;  // while a part of the picture is marked: which one, as soon as there is one
-    this.handing = false; // while a file is typed into a terminal
+    this.gifts = [];      // files on their way into a terminal
     this.picks = null;    // the pictures that are ticked in the list, to compare them
     this.older = {};      // while comparing: path -> its earlier versions, oldest first
     this.lookups = 0;     // how often they were looked up
@@ -745,38 +745,49 @@ export default class Showcase extends View {
     this.letGo(cx);
   }
 
-  /** Types the file's path there, as if it was dropped, and which part of it is marked. The rest is left to the person: nothing is sent. */
+  /** Puts the file there, as if it was dropped, and which part of it is marked. The rest is left to the person: nothing is sent. */
   handOver(item, cx) {
     const to = this.partner(), path = typed(native(item.path), windows()), overlay = props()?.overlay;
     const part = this.marking?.part, { own, w = 0, h = 0 } = this.shown ?? {}, size = own ?? [w, h];
-    if (!to || this.handing) return;
+    if (!to || this.gifts.some(gift => gift.path === path)) return; // pressed twice
     if (!path || to.status === "blocked") { // what is typed now could answer its question
       notify({ title: "Showcase", body: path ? words.asking : words.cantHand, level: "warning" });
       return;
     }
-    // Only the clipboard's content can be pasted. A text that was in it comes back.
-    let before = cx.read_from_clipboard(), last = path;
-    const paste = (text, cx) => {
-      cx.write_to_clipboard(last = text);
-      run("pane.focus", { pane: to.pane });
-      run("terminal.paste");
-    };
     const folder = slashes(to.cwd ?? ""), about = part ? `${words.part(within(folder, item.path), edges(part, size), size)} ` : isAgent(to) ? named(item.path, folder) : null;
-    this.handing = true;
-    paste(path, cx);
+    this.gifts.push({ to, path, about: about && native(about), part: Boolean(part) });
     if (this.marking) this.markPart(cx);
-    cx.spawn(async cx => {
-      if (about) { // on its own, or the path wouldn't be taken for the picture
-        await cx.sleep(200);
-        const now = cx.read_from_clipboard();
-        if (now !== last) before = now; // copied meanwhile
-        if (panes().some(p => p.pane === to.pane && p.terminal === to.terminal)) paste(native(about), cx);
-      }
-      await cx.sleep(400);
-      this.handing = false;
-      if (before !== undefined && cx.read_from_clipboard() === last) cx.write_to_clipboard(before);
+    if (this.gifts.length === 1) cx.spawn(async cx => {
+      try { await this.pasteAll(cx); } finally { this.gifts.length = 0; }
       if (overlay) closeOverlay(overlay); // last, as what a dialog was doing ends with it
     }, { owner: null });
+  }
+  /** Only the clipboard's content can be pasted, so one goes after the other. A text that was in it comes back. */
+  async pasteAll(cx) {
+    let before = cx.read_from_clipboard(), last = "";
+    const paste = (text, pane) => {
+      cx.write_to_clipboard(last = text);
+      run("pane.focus", { pane });
+      run("terminal.paste");
+    };
+    for (let gift; (gift = this.gifts[0]); this.gifts.shift()) {
+      const { to, path, about, part } = gift;
+      try {
+        paste(path, to.pane);
+        if (about) { // on its own, or the path wouldn't be taken for the picture
+          await cx.sleep(200);
+          // Much can have happened: a question that this could answer, a picture in the clipboard, or the person went on elsewhere.
+          const now = panes().find(p => p.pane === to.pane), text = cx.read_from_clipboard(), there = focused()?.pane;
+          if (now?.terminal === to.terminal && now.status !== "blocked" && text !== undefined && there) {
+            if (text !== last) before = text;
+            paste(about, to.pane);
+            if (there !== to.pane) run("pane.focus", { pane: there });
+          } else if (part) notify({ title: "Showcase", body: words.cantHand, level: "warning" });
+        }
+      } catch { notify({ title: "Showcase", body: words.cantHand, level: "warning" }); }
+      await cx.sleep(400);
+    }
+    if (before !== undefined && cx.read_from_clipboard() === last) cx.write_to_clipboard(before);
   }
 
   // ---- drawing
