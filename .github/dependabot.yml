@@ -8,13 +8,13 @@ updates:
     groups:
       npm:
         patterns: ["*"]
-
-  # The actions in .github/workflows. Dependabot updates actions.lock with them.
     ignore:
       # As old as the oldest Node.js that the TUI runs with, so that the type check finds what that one lacks.
       # Raise it by hand, together with the version in README.md.
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+
+  # The actions in .github/workflows. Dependabot updates actions.lock with them.
   - package-ecosystem: github-actions
     directory: /
     schedule:
