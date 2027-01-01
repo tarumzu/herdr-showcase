@@ -254,7 +254,7 @@ static class Showcase {
   }
   /// <summary>Whether a folder is in a place where tools hide worktrees, as seen from the one that it is in.</summary>
   static bool Hidden(string dir, string from) { return Regex.IsMatch(dir.Substring(from.TrimEnd('\\').Length) + "\\", @"\\\.worktrees\\|\\\..*\\worktrees\\"); }
-  /// <summary>What Git says about a folder, or null. This runs nothing that the project's settings name, and fetches nothing.</summary>
+  /// <summary>What Git says about a folder, if only until something was missing, or null. This runs nothing that the project's settings name, and fetches nothing.</summary>
   static string Git(string dir, IEnumerable<string> arguments) {
     // Windows would look for it in the folder that this runs in first.
     var program = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';').Select(at => at.Trim(' ', '"')).Where(at => at.Contains(@":\")).Select(at => Path.Combine(at, "git.exe")).FirstOrDefault(File.Exists);
@@ -267,7 +267,7 @@ static class Showcase {
       p.BeginErrorReadLine();
       var output = p.StandardOutput.ReadToEnd();
       p.WaitForExit();
-      return p.ExitCode == 0 ? output : null;
+      return p.ExitCode == 0 || output != "" ? output : null;
     }
   }
   /// <summary>A worktree: the folder of its project, and what Git put there, each with its time and size. Without Git, all that is there until some time counts.</summary>
