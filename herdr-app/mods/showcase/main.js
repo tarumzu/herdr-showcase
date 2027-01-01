@@ -292,7 +292,7 @@ export default class Showcase extends View {
 
   // Of a folder that is moved in or out only its own path is reported, not the files in it.
   async matters(root, paths) {
-    if (this.extra.some(e => paths.includes(e.path))) return true; // asked for, wherever it is
+    if (this.extra.some(e => paths.some(p => e.path === p || e.path.startsWith(`${p}/`)))) return true; // asked for, wherever it is
     paths = paths.filter(p => !skipped(root, p));
     if (paths.some(p => p === root || kindOf(p))) return true;
     let rest = paths.filter(p => !kindOf(p));

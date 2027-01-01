@@ -1,6 +1,6 @@
 // The app's view, in the stand-in for Herdr of herdr-app.ts.
 import assert from "node:assert/strict";
-import { mkdirSync, utimesSync } from "node:fs";
+import { mkdirSync, rmSync, utimesSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -231,6 +231,16 @@ test("a worktree's files are left out of its project, unless one is asked for", 
   await app.lists(">four.png", "two.png", "old.png");
   app.make(".claude/worktrees/w/art/five.png", png(41, 20), -30); // the first may be found by a look that was due anyway
   await app.lists(">five.png", "four.png", "two.png", "old.png");
+});
+
+test("a file that was shown from a worktree goes with the worktree", async () => {
+  const app = await pictures("one.png"), tree = ".claude/worktrees/w";
+  await ask(app, app.make(`${tree}/art/two.png`, png(60, 30)));
+  await app.lists(">two.png", "one.png");
+  await app.until(() => app.about.includes("60×30"));
+  rmSync(join(app.project, tree), { recursive: true });
+  app.changed(tree); // only the folder is reported
+  await app.lists(">one.png");
 });
 
 test("a file isn't missed that is made while another project comes in", async () => {
