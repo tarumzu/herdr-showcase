@@ -190,15 +190,19 @@ export function worktrees(scan: (dir: string, more?: Env) => string) {
   sees(repo, own, ...mine, ...lib, ...news, "worktrees/f/made/here/old.png");
   around = undefined;
 
-  // Without Git it goes by the time. So it does if Git's folder for a worktree has another path, as in a container.
+  // Where Git isn't installed, or fails, it goes by the time. So it does if Git's folder for a worktree has another path, as in a container.
   const far = ".any/worktrees/w", from = join(repo, far);
   made(join(from, ".git"), "gitdir: /nowhere/.git/worktrees/w\n", 0);
   made(join(from, own), "abc");
   made(join(from, "10.png"), "abcde", 10);
   made(join(from, "11.png"), "abcde", 11);
   sees(repo, own, ...mine, ...lib, ...news, "worktrees/f/made/here/old.png", `${far}/11.png`);
-  around = { PATH: WINDOWS ? process.env.PATH!.split(";").filter(at => !existsSync(join(at, "git.exe"))).join(";") : `${dirname(write(join(dir, "bin/git"), "#!/bin/sh\nexit 1\n", 0o755))}:${env().PATH}` };
-  sees(repo, own, ...mine, ...lib, ...news, `${far}/11.png`);
+  const failing = write(join(dir, "failing/git"), "#!/bin/sh\nexit 1\n", 0o755), without = dirname(write(join(dir, "without/git"), ""));
+  if (!WINDOWS) execFileSync("/bin/sh", ["-c", 'ln -s /usr/bin/* /bin/* "$1" 2>/dev/null; rm "$1/git"', "sh", without]); // all the others
+  for (const PATH of WINDOWS ? [process.env.PATH!.split(";").filter(at => !existsSync(join(at, "git.exe"))).join(";")] : [without, `${dirname(failing)}:${env().PATH}`]) {
+    around = { PATH };
+    sees(repo, own, ...mine, ...lib, ...news, `${far}/11.png`);
+  }
   around = undefined;
 
   // Other copies in such places are only compared with the project: a clone, and what is left of a worktree. It needs no Git.
