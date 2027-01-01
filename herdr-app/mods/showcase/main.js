@@ -327,7 +327,11 @@ export default class Showcase extends View {
     });
   }
 
-  ask(found) { this.extra = [...found.map(item => ({ ...item, root: this.root })), ...this.extra.filter(e => !found.some(f => f.path === e.path))].slice(0, 20); }
+  ask(found) {
+    const all = [...found.map(item => ({ ...item, root: this.root })), ...this.extra.filter(e => !found.some(f => f.path === e.path))];
+    let here = 0, gone = 0; // those that are gone don't push out the others
+    this.extra = all.filter(e => e.gone ? gone++ < 20 : here++ < 20);
+  }
 
   async give(paths, at, cx) {
     const found = files(await media("facts", ...new Set(paths))); // in the same order, without those that don't exist

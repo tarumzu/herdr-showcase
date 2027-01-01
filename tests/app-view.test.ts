@@ -247,6 +247,25 @@ test("a file that was shown from a worktree goes with the worktree, and comes ba
   await app.until(() => app.about.includes("61×30"));
 });
 
+test("files that are gone don't push out those that were shown before them", async () => {
+  const app = await pictures("one.png"), kept = write(join(app.dir, "elsewhere/kept.png"), png(80, 40)), tree = ".claude/worktrees/w", soon = Date.now() / 1000 + 5;
+  await ask(app, kept);
+  await app.until(() => app.rows.length === 2);
+  await ask(app, ...Array.from({ length: 19 }, (_, i) => app.make(`${tree}/${i}.png`, png(60, 30))));
+  await app.until(() => app.rows.length === 21);
+  rmSync(join(app.project, tree), { recursive: true });
+  app.changed(tree);
+  await app.until(() => app.rows.length === 2);
+  const last = write(join(app.dir, "elsewhere/last.png"), png(81, 40));
+  utimesSync(last, soon, soon);
+  await ask(app, last);
+  await app.until(() => app.about.includes("81×40"));
+  assert.deepEqual([...app.rows].sort(), [">last.png", "kept.png", "one.png"]);
+  await app.click("order-shared");
+  app.make(`${tree}/0.png`, png(60, 30));
+  await app.lists(">last.png", "0.png", "kept.png", "one.png"); // back in its place
+});
+
 test("a file isn't missed that is made while another project comes in", async () => {
   const app = await pictures("one.png"), other = join(app.dir, "other"), there = /^scan .*other/;
   write(join(other, ".git/HEAD"), "ref: refs/heads/main\n");
