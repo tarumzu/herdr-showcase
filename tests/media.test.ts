@@ -247,10 +247,11 @@ test("inbox gives what an agent left, and notes the pane", () => {
 });
 
 test("sweep makes the folders and drops copies older than two days", () => {
-  const dir = folder(), old = write(join(dir, "cache/old.png"), "x"), fresh = write(join(dir, "cache/new.png"), "x");
-  aged(old, 4 * 24 * 60);
+  const dir = folder(), old = write(join(dir, "cache/old.png"), "x"), kept = write(join(dir, "cache/kept.png"), "x");
+  aged(old, 49 * 60);
+  aged(kept, 47 * 60);
   good("sweep", join(dir, "cache"), join(dir, "open"));
-  assert.deepEqual([existsSync(old), existsSync(fresh), existsSync(join(dir, "open"))], [false, true, true]);
+  assert.deepEqual([existsSync(old), existsSync(kept), existsSync(join(dir, "open"))], [false, true, true]);
 });
 
 test("a picture's name may look like a pattern", () => {
