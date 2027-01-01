@@ -213,27 +213,27 @@ test("the newest file is followed, also if it is elsewhere", async () => {
   await app.lists(">given.png", "two.png", "one.png");
 });
 
-test("a worktree's files are left out of its project, unless one is asked for", async () => {
-  const app = await pictures("one.png"), name = ".claude/worktrees/w/art/two.png", tree = join(app.project, ".claude/worktrees/w");
-  write(join(tree, ".git"), "gitdir: x");
-  const file = app.make(name, png(60, 30), -5);
-  app.make(".claude/worktrees/w/old.png", png(30, 15), 900);
-  app.make("three.png", png(50, 25));
+test("what is made in a worktree comes up in its project, but not the copies that are there", async () => {
+  const app = await pictures("one.png"), at = ".claude/worktrees/w", hour = Date.now() / 1000 - 3600;
+  utimesSync(write(join(app.project, at, ".git"), "gitdir: ../../../.git/worktrees/w\n"), hour, hour);
+  app.make(`${at}/old.png`, png(30, 15), 3600); // as it was checked out
+  app.make(`${at}/one.png`, png(100, 50)); // the same as the project's, and newer
+  app.make("three.png", png(50, 25), 5);
   await app.lists(">three.png", "one.png");
-  await ask(app, file);
-  await app.lists(">two.png", "three.png", "one.png");
+  app.make(`${at}/art/two.png`, png(60, 30), -5);
+  await app.lists(">two.png", "three.png", "one.png"); // nobody asked for it
   await app.until(() => app.about.includes("60×30"));
-  app.make(name, png(90, 45), -10); // drawn again: seen without being asked for again
+  app.make(`${at}/art/two.png`, png(90, 45), -10);
   await app.until(() => app.screen.text.includes("90×45"));
-  app.panes[0]!.cwd = tree; app.cx.notify(); // a terminal in the worktree
-  await app.lists(">two.png", "old.png");
-  app.make(".claude/worktrees/w/art/four.png", png(40, 20), -20);
-  await app.lists(">four.png", "two.png", "old.png");
-  app.make(".claude/worktrees/w/art/five.png", png(41, 20), -30); // the first may be found by a look that was due anyway
-  await app.lists(">five.png", "four.png", "two.png", "old.png");
+  app.panes[0]!.cwd = join(app.project, at); app.cx.notify(); // a terminal in the worktree
+  await app.lists(">two.png", "one.png", "old.png");
+  app.make(`${at}/art/four.png`, png(40, 20), -20);
+  await app.lists(">four.png", "two.png", "one.png", "old.png");
+  app.make(`${at}/art/five.png`, png(41, 20), -30); // the first may be found by a look that was due anyway
+  await app.lists(">five.png", "four.png", "two.png", "one.png", "old.png");
 });
 
-test("a file that was shown from a worktree goes with the worktree, and comes back with it", async () => {
+test("a file that was shown from a folder that is left out goes with it, and comes back with it", async () => {
   const app = await pictures("one.png"), tree = ".claude/worktrees/w";
   await ask(app, app.make(`${tree}/art/two.png`, png(60, 30)));
   await app.lists(">two.png", "one.png");

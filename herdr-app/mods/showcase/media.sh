@@ -34,6 +34,7 @@
 #   media.sh sweep <dir>...                   makes the folders, deletes files in them older than two days
 here=$(cd "$(dirname "$0")" && pwd)
 LIMIT=30
+MOST_MADE=10 # of each kind, from the worktrees of a project
 MAX_EDGE=4096
 MAX_TEXT=65536
 MAX_STASH=10000000
@@ -148,8 +149,27 @@ git_of() {
   shared=$own
   [ ! -f "$own/commondir" ] || shared=$(path_in "$own/commondir" "$own")
 }
-# As a pattern that only matches the text itself
-literal() { printf '%s\n' "$1" | sed 's/[][*?\\]/\\&/g'; }
+# Whether the Git folder $1 belongs to no files of its own: it is there for worktrees only.
+bare() { [ ! -f "$1/index" ] || grep -qsE '^[[:space:]]*bare *= *true' "$1/config" "$1/config.worktree"; }
+# Of these .git files, the folders of those in other worktrees of the project $1, or of one in it.
+worktrees() {
+  git_of "$1"
+  project=$shared
+  tr '\n' '\0' | xargs -0 grep -l '/worktrees/[^/]*$' 2>/dev/null | while IFS= read -r file; do
+    [ "$file" != "$1/.git" ] || continue
+    case "${file#"$1"}" in
+    */.worktrees/* | */.*/worktrees/*) ;; # where tools hide them
+    *)
+      git_of "${file%/.git}"
+      # shellcheck disable=SC3013 # every sh here knows -ef, and the same folder may be written in two ways
+      if ! [ "$shared" -ef "$project" ]; then
+        case "$(cd "$shared" 2>/dev/null && pwd -P)" in "$1"/*) ! bare "$shared" || continue ;; *) continue ;; esac
+      fi
+      ;;
+    esac
+    printf '%s\n' "${file%/.git}"
+  done
+}
 
 case "$1" in
 root)
@@ -171,37 +191,47 @@ scan)
   [ "$3" = shallow ] && depth=1
   shift 4
   kinds=$*
-  set -- -name node_modules -o -name .git -o -name .venv -o -name venv -o -name site-packages -o -name __MACOSX \
-    -o -name Pods -o -name DerivedData -o -name .gradle -o -name .next -o -name .cache \
-    -o -path '*/build/intermediates' -o -path "$skip"
-  # Worktrees as well, as each is a whole copy: where tools hide them by name, and elsewhere those of this project.
-  # Not if the project has no files of its own in Git: then it is there to hold them.
+  set --
+  for ext in $(echo "$kinds" | tr ',' ' '); do set -- "$@" -o -iname "*.$ext"; done
+  found=$(find "$dir" -mindepth 1 -maxdepth "$depth" \
+    -type d \( -name node_modules -o -name .git -o -name .venv -o -name venv -o -name site-packages -o -name __MACOSX \
+      -o -name Pods -o -name DerivedData -o -name .gradle -o -name .next -o -name .cache \
+      -o -path '*/build/intermediates' -o -path "$skip" \) -prune -o \
+    -type f -size +0 ! -name '._*' ! -name '~$*' \( -name .git "$@" \) -print0 2>/dev/null | facts | sort -rn)
+  # Worktrees are whole copies of the project: of them only what was made there is listed. Not in a folder that is there
+  # to hold them.
   git_of "$dir"
-  project=$shared
-  if [ "$depth" -gt 1 ] && { [ ! -d "$own" ] || [ "$own" != "$shared" ] ||
-    { [ -f "$own/index" ] && ! grep -qsE '^[[:space:]]*bare *= *true' "$own/config" "$own/config.worktree"; }; }; then
-    set -- "$@" -o -name .worktrees -o -path "$(literal "$dir")*/.*/worktrees"
-    trees=
-    [ ! -d "$project" ] || trees=$(find "$dir" -mindepth 1 -maxdepth 5 -type d \( "$@" \) -prune -o -type f -name .git -print 2>/dev/null)
-    while IFS= read -r at; do
-      [ -n "$at" ] && [ "$at" != "$dir/.git" ] || continue
-      git_of "${at%/.git}"
-      # shellcheck disable=SC3013 # every sh here knows -ef, and the same folder may be written in two ways
-      [ ! "$shared" -ef "$project" ] || set -- "$@" -o -path "$(literal "${at%/.git}")"
-    done <<END
-$trees
-END
-  fi
-  set -- -type d \( "$@" \) -prune -o -type f -size +0 ! -name '._*' ! -name '~$*' \(
-  or=
-  for ext in $(echo "$kinds" | tr ',' ' '); do
-    set -- "$@" $or -iname "*.$ext"
-    or=-o
-  done
-  find "$dir" -mindepth 1 -maxdepth "$depth" "$@" \) -print0 2>/dev/null |
-    facts | sort -rn | awk -v kinds="$kinds" -v limit="$LIMIT" '
-      BEGIN { n = split(kinds, list, " "); for (k = 1; k <= n; k++) { m = split(list[k], types, ","); for (i = 1; i <= m; i++) kind[types[i]] = k } }
-      { type = tolower($0); sub(/.*\./, "", type); if (kind[type] && seen[kind[type]]++ < limit) print }'
+  holds=
+  [ -d "$own" ] && [ "$own" = "$shared" ] && bare "$own" && holds=1
+  { [ -n "$holds" ] || printf '%s\n' "$found" | cut -f 3- | grep '/\.git$' | worktrees "$dir"; echo; printf '%s\n' "$found"; } |
+    DIR=$dir LC_ALL=C awk -v kinds="$kinds" -v limit="$LIMIT" -v more="$MOST_MADE" -v holds="$holds" '
+      BEGIN { FS = "\t"; n = split(kinds, list, " "); for (k = 1; k <= n; k++) { m = split(list[k], types, ","); for (i = 1; i <= m; i++) kind[types[i]] = k } }
+      !listed { if ($0 == "") listed = 1; else tree[++trees] = $0; next }
+      {
+        path = substr($0, length($1) + length($2) + 3)
+        if (path ~ /\/\.git$/) { made[substr(path, 1, length(path) - 5)] = $1; next }
+        type = tolower(path); sub(/.*\./, "", type)
+        if (!kind[type]) next
+        at = ""; name = path; sub(/.*\//, "", name); name = name "/" $2
+        for (i = 1; i <= trees; i++) if (index(path, tree[i] "/") == 1 && length(tree[i]) > length(at)) at = tree[i]
+        if (at == "") {
+          rest = substr(path, length(ENVIRON["DIR"]) + 1) # what is left of a worktree, where tools hide them
+          if (!holds && (rest ~ /\/\.worktrees\// || rest ~ /\/\..*\/worktrees\//)) next
+          if (!(name in known)) known[name] = $1 # the newest comes first
+        }
+        line[++count] = $0; time[count] = $1; is[count] = kind[type]; from[count] = at; named[count] = name
+        loose[count] = type ~ /^(svg|bmp|tiff?|wav|aiff?|caf|md|markdown|txt|[ct]sv|html?|rtf)$/
+      }
+      END {
+        for (i = 1; i <= count; i++) {
+          k = is[i]; name = named[i]; age = time[i] - made[from[i]]
+          if (from[i] == "") { if (seen[k]++ < limit) print line[i]; continue }
+          # It was made there if it came after the worktree, and the project has none with its name and size. Of text and
+          # sound as it is, the size says little: that only has to be newer, and not from a checkout that took long.
+          if (age <= 10 || name in known && !(loose[i] && age > 60 && time[i] > known[name])) continue
+          if (seen[k] < limit && extra[k]++ < more) { print line[i]; known[name] = time[i] }
+        }
+      }'
   exit 0
   ;;
 facts)

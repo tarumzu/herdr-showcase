@@ -177,11 +177,18 @@ Change the TypeScript, not them.
   or a whole disk: scan only its top level every 5 seconds, without watching.
 - Leave out folders such as `node_modules`, `.git` and build output. Judge a path by its place in the project: the
   project may itself be in such a folder. A file that an agent showed is kept up to date wherever it is.
-- Leave out worktrees too, as each is a whole copy, without a list of tools: `.worktrees`, any `worktrees` in a hidden
-  folder of the project, and elsewhere each folder whose `.git` file leads to the Git folder that the project has or
-  shares (`commondir`). Compare those as folders, not as text: a path may be typed in other upper and lower case. Keep
-  submodules, a plain folder called `worktrees`, and everything if the project has no files of its own in Git (no
-  `index`, or `bare = true`): it is there to hold worktrees.
+- Other worktrees in the project are whole copies, as new as the worktree: they would fill the list. Agents work there
+  too, so list what was made there, up to ten files of each kind beside the 30.
+  - Know a worktree by its `.git` file, which leads to `worktrees/<name>` in a Git folder, without a list of tools. It
+    counts in `.worktrees` and in any `worktrees` in a hidden folder, and elsewhere if its `commondir` is the project's
+    own or that of a project in the same folder. Compare those as folders, not as text: a path may be typed in other
+    upper and lower case. What is left in such a place without a `.git` file isn't listed.
+  - A file was made there if it is more than 10 seconds newer than that `.git` file, and the project has none with its
+    name and size: tests and builds write hundreds of files again as they were. Text, SVG, and sound or pictures without
+    compression can change and stay as long. Those count if they are newer than the project's, and came over a minute
+    after the worktree, as a checkout can take long.
+  - Submodules, worktrees of a project somewhere else, and a plain folder called `worktrees` are like any other folder.
+    So is everything in a project without files of its own in Git (no `index`, or `bare = true`): it holds worktrees.
 - When a folder is moved in or out, only its own path is reported, not the files in it.
 - Find the git root by walking up to `.git`. On a Mac without Apple's developer tools, `git` asks to
   install them.

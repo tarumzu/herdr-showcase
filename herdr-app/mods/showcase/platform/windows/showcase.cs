@@ -44,7 +44,7 @@ class Failure : Exception {
 }
 
 static class Showcase {
-  const int Limit = 30, MaxEdge = 4096, MaxText = 65536, PageEdge = 1600, ListEdge = 160;
+  const int Limit = 30, MostMade = 10, MaxEdge = 4096, MaxText = 65536, PageEdge = 1600, ListEdge = 160;
   static readonly string Exe = Path.Combine(Path.GetDirectoryName(Process.GetCurrentProcess().MainModule.FileName), "showcase.exe");
   static readonly UTF8Encoding Utf8 = new UTF8Encoding(false);
 
@@ -246,49 +246,77 @@ static class Showcase {
     var path = File.ReadAllText(file).Trim();
     return Path.Combine(from, Starts(path, "gitdir: ") ? path.Substring(8) : path);
   }
-  /// <summary>Whether a project has no files of its own in Git: then it is there to hold worktrees.</summary>
-  static bool Holds(string[] git) {
-    return git[0] == git[1] && Directory.Exists(git[0]) && (!File.Exists(Path.Combine(git[0], "index")) ||
-      new[] { "config", "config.worktree" }.Select(name => Path.Combine(git[0], name)).Where(File.Exists).SelectMany(File.ReadAllLines).Any(line => line.Replace(" ", "").Trim() == "bare=true"));
+  /// <summary>Whether a Git folder belongs to no files of its own: it is there for worktrees only.</summary>
+  static bool Bare(string git) {
+    return !File.Exists(Path.Combine(git, "index")) ||
+      new[] { "config", "config.worktree" }.Select(name => Path.Combine(git, name)).Where(File.Exists).SelectMany(File.ReadAllLines).Any(line => line.Replace(" ", "").Trim() == "bare=true");
   }
-  static bool Worktree(string dir, string project) {
-    try { return File.Exists(Path.Combine(dir, ".git")) && GitOf(dir)[1].Equals(project, StringComparison.OrdinalIgnoreCase); }
-    catch (Exception) { return false; } // not as Git writes it
+  /// <summary>Whether a folder is another worktree of the project, or of one in it. Any counts where tools hide them.</summary>
+  static bool Worktree(string dir, bool hidden, string root, string project) {
+    try {
+      var file = Path.Combine(dir, ".git");
+      if (!File.Exists(file) || !Regex.IsMatch(PathIn(file, dir), @"[\\/]worktrees[\\/][^\\/]+$")) return false;
+      if (hidden) return true;
+      var shared = GitOf(dir)[1];
+      return shared.Equals(project, StringComparison.OrdinalIgnoreCase) || Within(shared, root) && !Bare(shared);
+    } catch (Exception) { return false; } // not as Git writes it
   }
+
+  /// <summary>A folder to look into. Made is when its worktree was made: 0 in none, and MaxValue in what is left of one.</summary>
+  class Place { public DirectoryInfo Dir; public int Depth; public long Made; }
+  class Listed { public string Line, Name; public long Time, Made; public int Kind; public bool Loose; }
 
   static void Scan(string root, bool shallow, string skip, string[] kinds) {
     var kind = new Dictionary<string, int>();
     for (int k = 0; k < kinds.Length; k++) foreach (var type in kinds[k].Split(',')) kind[type] = k;
-    var found = new List<KeyValuePair<long, string>>();
+    var found = new List<Listed>();
+    var known = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase); // the newest time, by name and size
     skip = Native(skip);
     var start = new DirectoryInfo(Native(root));
     foreach (var _ in start.EnumerateFileSystemInfos()) break; // says why, if it may not look
     string project = null;
-    bool holds = false;
-    try { var git = GitOf(start.FullName); project = git[1]; holds = Holds(git); } catch (Exception) { } // not as Git writes it
-    var folders = new Stack<KeyValuePair<DirectoryInfo, int>>();
-    folders.Push(new KeyValuePair<DirectoryInfo, int>(start, 1));
+    bool holds = false; // there to hold worktrees: they are like any other folder then
+    try { var git = GitOf(start.FullName); project = git[1]; holds = git[0] == git[1] && Directory.Exists(git[0]) && Bare(git[0]); } catch (Exception) { } // not as Git writes it
+    var folders = new Stack<Place>();
+    folders.Push(new Place { Dir = start, Depth = 1 });
     while (folders.Count > 0) {
       var at = folders.Pop();
       try {
-        foreach (var entry in at.Key.EnumerateFileSystemInfos()) {
+        foreach (var entry in at.Dir.EnumerateFileSystemInfos()) {
           var dir = entry as DirectoryInfo;
           if (dir != null) {
-            if (shallow || at.Value >= 8 || Skipped.Contains(dir.Name) || dir.Name == "intermediates" && at.Key.Name == "build" || Within(dir.FullName, skip) || Link(dir)) continue;
-            // Worktrees, as each is a whole copy: where tools hide them by name, and elsewhere those of this project.
-            bool hidden = dir.Name == ".worktrees" || dir.Name == "worktrees" && dir.FullName.Substring(start.FullName.Length).Contains("\\.");
-            if (holds || !hidden && !Worktree(dir.FullName, project)) folders.Push(new KeyValuePair<DirectoryInfo, int>(dir, at.Value + 1));
+            if (shallow || at.Depth >= 8 || Skipped.Contains(dir.Name) || dir.Name == "intermediates" && at.Dir.Name == "build" || Within(dir.FullName, skip) || Link(dir)) continue;
+            var made = at.Made;
+            if (!holds) {
+              if (dir.Name == ".worktrees" || dir.Name == "worktrees" && dir.FullName.Substring(start.FullName.Length).Contains("\\.")) made = long.MaxValue;
+              if (Worktree(dir.FullName, made == long.MaxValue, start.FullName, project)) made = Seconds(File.GetLastWriteTimeUtc(Path.Combine(dir.FullName, ".git")));
+            }
+            folders.Push(new Place { Dir = dir, Depth = at.Depth + 1, Made = made });
             continue;
           }
-          if (!kind.ContainsKey(Type(entry.Name)) || Starts(entry.Name, "._") || Starts(entry.Name, "~$")) continue;
+          var type = Type(entry.Name);
+          if (at.Made == long.MaxValue || !kind.ContainsKey(type) || Starts(entry.Name, "._") || Starts(entry.Name, "~$")) continue;
           var line = Link(entry) ? Fact(entry.FullName) : Seconds(entry.LastWriteTimeUtc) + "\t" + ((FileInfo)entry).Length + "\t" + Slashes(entry.FullName);
-          if (line != null && line.Split('\t')[1] != "0") found.Add(new KeyValuePair<long, string>(long.Parse(line.Split('\t')[0]), line));
+          if (line == null) continue;
+          var facts = line.Split('\t');
+          if (facts[1] == "0") continue;
+          var file = new Listed { Line = line, Name = entry.Name + "/" + facts[1], Time = long.Parse(facts[0]), Made = at.Made, Kind = kind[type], Loose = Regex.IsMatch(type, "^(svg|bmp|tiff?|wav|aiff?|caf|md|markdown|txt|[ct]sv|html?|rtf)$") };
+          long last;
+          if (file.Made == 0 && (!known.TryGetValue(file.Name, out last) || last < file.Time)) known[file.Name] = file.Time;
+          found.Add(file);
         }
       } catch (UnauthorizedAccessException) { } catch (IOException) { } catch (SecurityException) { } // the rest still counts
     }
-    var seen = new int[kinds.Length];
-    foreach (var line in found.OrderByDescending(f => f.Key).Select(f => f.Value))
-      if (seen[kind[Type(line.Split('\t')[2])]]++ < Limit) Console.WriteLine(line);
+    int[] seen = new int[kinds.Length], more = new int[kinds.Length];
+    foreach (var file in found.OrderByDescending(f => f.Time)) {
+      if (file.Made == 0) { if (seen[file.Kind]++ < Limit) Console.WriteLine(file.Line); continue; }
+      // Worktrees are whole copies of the project, and only what was made there is listed: see media.sh.
+      long age = file.Time - file.Made, twin;
+      if (age <= 10 || known.TryGetValue(file.Name, out twin) && !(file.Loose && age > 60 && file.Time > twin)) continue;
+      if (seen[file.Kind] >= Limit || more[file.Kind]++ >= MostMade) continue;
+      known[file.Name] = file.Time;
+      Console.WriteLine(file.Line);
+    }
   }
 
   static void Inbox(string box, string pane) {
