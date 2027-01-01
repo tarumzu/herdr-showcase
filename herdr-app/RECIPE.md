@@ -184,20 +184,23 @@ Change the TypeScript, not them.
     from a container. Elsewhere it counts if its `commondir` is the project's own or that of a project in the same
     folder. Compare those as folders, not as text: a path may be typed in other upper and lower case. What is left in
     such a place without a `.git` file isn't listed.
-  - What Git wrote there wasn't made there. `logs/HEAD` in that Git folder tells when that was. First from a minute before
-    the worktree was made until all was checked out: that is the entry `reset: moving to HEAD` within a minute of the
-    first one, or else ten seconds. What is older was put there with its old time, as `unzip` and `mv` do. Then whenever
-    an entry leads to a commit where the worktree wasn't before, as a merge or another branch does: take the five seconds
-    before it, but nothing as old as the entry before that one, as an agent may have committed it just then. Commits and
-    rebases don't count, as they note, or write again, what the agent made. A merge that stops at a conflict is only noted
-    once that is solved. Until then there is a `MERGE_HEAD`, and `ORIG_HEAD` has the time when it began: take the five
-    seconds after that. Without a log, go by the time of the `.git` file.
+  - What Git put there wasn't made there. Git knows: its index has the time and size that each file had when it was
+    written (`ls-files --debug`). One that still has both wasn't made there, unless it was added (`diff-index --cached`)
+    or committed there, which the worktree's own log tells (`log -g`). Don't go by times alone: Git notes a merge when it
+    begins and a checkout when it ends, and a rebase also writes the agent's files again.
+  - Git may run programs that the settings of a project name, and fetch what is missing. Turn off `core.fsmonitor` and
+    `log.showSignature`, allow no protocol, and don't let it compare what is in the files, which calls filters. On a Mac,
+    see with `xcode-select -p` whether `/usr/bin/git` is more than a note to install it. On Windows look for `git.exe` in
+    `PATH` yourself, or one in the folder that this runs in would be started.
+  - If Git can't be asked, as in a worktree that was made in a container, all files count as checked out that are no more
+    than ten seconds newer than its `.git` file.
   - Leave out what is the same in the project that the worktree belongs to, at the same place: tests and builds write
     hundreds of files again as they were. Compare what is in them if they are as long, as a package or a text can change
     and stay so. Once five of a kind were the same, take the others for the same, too.
   - Look two folders deeper than usual where worktrees are kept: a project only begins there after two or three.
-  - Submodules, worktrees of a project somewhere else, and a plain folder called `worktrees` are like any other folder.
-    So is everything in a project without files of its own in Git (no `index`, or `bare = true`): it holds worktrees.
+  - Submodules (they have a `.git` file, but no `commondir`), worktrees of a project somewhere else, and a plain folder
+    called `worktrees` are like any other folder. So is everything in a project without files of its own in Git (no
+    `index`, or `bare = true`): it holds worktrees.
 - When a folder is moved in or out, only its own path is reported, not the files in it.
 - Find the git root by walking up to `.git`. On a Mac without Apple's developer tools, `git` asks to
   install them.

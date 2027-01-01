@@ -11,6 +11,8 @@ too_big() {
 # By its full name: Homebrew's stat takes other options, and may come first in PATH.
 facts() { xargs -0 /usr/bin/stat -L -f '%m%t%z%t%N' 2>/dev/null; }
 changed() { /usr/bin/stat -f %m "$1"; }
+# Without Apple's developer tools, the one in /usr/bin only asks to install them.
+has_git() { case "$(command -v git)" in "") return 1 ;; /usr/bin/*) /usr/bin/xcode-select -p ;; esac; } >/dev/null 2>&1
 on_disk() { flags=$(/usr/bin/stat -L -f %f "$1") && [ $((flags & 0x40000000)) -eq 0 ]; } # SF_DATALESS: only in iCloud
 turn() { lock=$1; shift; exec /usr/bin/lockf -k -t 20 "$lock" "$@"; }
 places() {

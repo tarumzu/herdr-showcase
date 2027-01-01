@@ -44,7 +44,11 @@ test("scan lists the newest files of each kind", () => {
   assert.ok(many.some(f => f[2].endsWith("song.mp3")));
 });
 
-test("of the other worktrees of a project only what was made there is listed", () => worktrees(dir => good("scan", dir, "deep", "/none", "png,svg", "wav")));
+test("of the other worktrees of a project only what was made there is listed", () => worktrees((dir, more) => {
+  const r = sh(join(MOD, "media.sh"), ["scan", dir, "deep", "/none", "png,svg", "wav"], { env: more });
+  assert.equal(r.code, 0, r.err);
+  return r.out;
+}));
 
 test("pictures: a thumbnail, and a copy to show", () => {
   const dir = folder(), src = write(join(dir, "a b.png"), png(300, 200)), broken = write(join(dir, "broken.png"), "not a picture");

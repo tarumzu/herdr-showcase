@@ -147,7 +147,11 @@ test("scan lists the newest files of each kind", () => {
   assert.match(bad("scan", join(dir, "gone"), "deep", dir, "png"), /gone/);
 });
 
-test("of the other worktrees of a project only what was made there is listed", () => worktrees(dir => good("scan", dir, "deep", join(home, "none"), "png,svg", "wav")));
+test("of the other worktrees of a project only what was made there is listed", () => worktrees((dir, more) => {
+  const r = media(["scan", dir, "deep", join(home, "none"), "png,svg", "wav"], { env: { ...process.env, ...more } });
+  assert.equal(r.code, 0, r.err);
+  return r.out;
+}));
 
 test("facts, locate and folder", () => {
   const dir = folder(), one = aged(write(join(dir, "Real/a b.txt"), "abc"), 10), line = `${Math.floor(statSync(one).mtimeMs / 1000)}\t3\t${slashes(one)}\n`;

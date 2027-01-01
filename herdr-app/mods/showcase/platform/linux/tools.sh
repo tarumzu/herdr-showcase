@@ -16,6 +16,7 @@ too_big() {
 }
 facts() { xargs -0r stat -L --printf '%Y\t%s\t%n\n' 2>/dev/null; }
 changed() { stat -c %Y "$1"; }
+has_git() { command -v git; } >/dev/null
 on_disk() { :; } # nothing here is only in a cloud
 turn() { lock=$1; shift; exec flock -w 20 "$lock" "$@"; }
 places() {

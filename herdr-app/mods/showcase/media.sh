@@ -171,27 +171,45 @@ within() {
   done
   return 1
 }
-# Of the .git files in a list, those in other worktrees of the project $1, or of one in it: the time of the file, when a
-# merge last began there, the same again if that isn't done yet, Git's folder for the worktree, the folder of the project,
-# and the worktree.
+# Asks Git about the folder $tree. This runs nothing that the project's settings name, and fetches nothing.
+ask() { GIT_ALLOW_PROTOCOL=none git -C "$tree" --icase-pathspecs -c core.fsmonitor=false -c log.showSignature=false "$@" 2>/dev/null; }
+# Of the .git files in a list, those in other worktrees of the project $1, or of one in it: until when all that is there counts
+# as checked out, the folder of the project, and the worktree. If Git can be asked, that is not by time: then come its files
+# of these <types>..., with the time and size that each had when Git wrote or added it, and after a "+" those that were added
+# there.
 worktrees() {
   git_of "$1"
-  project=$shared tab=$(printf '\t')
+  top=$1 project=$shared tab=$(printf '\t') git=
+  shift
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
   LC_ALL=C grep '/\.git$' | while IFS=$tab read -r at _ file; do
-    tree=${file%/.git}
-    [ "$tree" != "$1" ] || continue
+    tree=${file%/.git} until=$((at + 10)) from=
+    [ "$tree" != "$top" ] || continue
     git_of "$tree"
-    case "${own%/*}" in */worktrees) ;; *) continue ;; esac # a submodule has one too
-    from=
-    if same_folder "$shared" "$project"; then from=$1; elif within "$shared" "$1" && ! bare "$shared"; then from=$1${rest%/*}; fi
-    case "${file#"$1"}" in
-    */.worktrees/* | */.*/worktrees/*) from=${from:-$1} ;; # where tools hide them. Git's folder may have another path here, as in a container.
+    case "${own%/*}" in */worktrees) [ ! -d "$own" ] || [ -f "$own/commondir" ] || continue ;; *) continue ;; esac # a submodule has one too
+    if same_folder "$shared" "$project"; then from=$top; elif within "$shared" "$top" && ! bare "$shared"; then from=$top${rest%/*}; fi
+    case "${file#"$top"}" in
+    */.worktrees/* | */.*/worktrees/*) from=${from:-$top} ;; # where tools hide them. Git's folder may have another path here, as in a container.
     *) [ -n "$from" ] || continue ;;
     esac
-    began=$(changed "$own/ORIG_HEAD" 2>/dev/null) still=
-    [ ! -f "$own/MERGE_HEAD" ] || still=$began
-    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$at" "$began" "$still" "$own" "$from" "$tree"
-  done
+    if [ -z "$tmp" ]; then
+      tmp=$(mktemp -d) || exit
+      trap 'rm -rf "$tmp"' EXIT
+      echo + >"$tmp/plus"
+      ! has_git || git=1
+    fi
+    if [ -n "$git" ]; then
+      ask ls-files -z --debug -- "$@" >"$tmp/has" &
+      has=$!
+      ask log -g -E --grep-reflog='^commit' --format= --name-only --no-renames -z -c HEAD >"$tmp/committed" &
+      # While a merge isn't done, what it brought in is staged.
+      if [ -f "$own/MERGE_HEAD" ]; then : >"$tmp/staged"; else ask diff-index --cached --name-only -z HEAD >"$tmp/staged" & fi
+      ! wait "$has" || until=0
+      wait
+    fi
+    printf '\t%s\t%s\t%s\n' "$until" "$from" "$tree"
+    [ "$until" != 0 ] || cat "$tmp/has" "$tmp/plus" "$tmp/committed" "$tmp/staged"
+  done | tr '\0' '\n'
 }
 
 case "$1" in
@@ -229,31 +247,24 @@ scan)
   git_of "$dir"
   holds=
   [ -d "$own" ] && [ "$own" = "$shared" ] && bare "$own" && holds=1
-  { [ -n "$holds" ] || printf '%s\n' "$found" | worktrees "$dir"; echo; printf '%s\n' "$found"; } |
+  set --
+  for ext in $(echo "$kinds" | tr ',' ' '); do set -- "$@" "*.$ext"; done
+  { [ -n "$holds" ] || printf '%s\n' "$found" | worktrees "$dir" "$@"; printf '\t\n%s\n' "$found"; } |
     DIR=$dir MEDIA=$here/media.sh LC_ALL=C awk -v kinds="$kinds" -v limit="$LIMIT" -v more="$MOST_MADE" -v holds="$holds" '
       function quoted(path,  part, n, i, all) { n = split(path, part, "\047"); all = part[1]; for (i = 2; i <= n; i++) all = all "\047\\\047\047" part[i]; return "\047" all "\047" }
       # Whether file i is the same as this one, if any, which is as long. Where five were, a build wrote all of them again:
       # then it looks at no more of that kind. Nor does it read big ones.
       function same(as, i) { return as != "" && (size[i] > 100000000 || alike[is[i]] >= 5 || !system("sh " quoted(ENVIRON["MEDIA"]) " same " quoted(as) " " quoted(file[i])) && ++alike[is[i]]) }
       BEGIN { FS = "\t"; n = split(kinds, list, " "); for (k = 1; k <= n; k++) { m = split(list[k], types, ","); for (i = 1; i <= m; i++) kind[types[i]] = k } }
-      function wrote(a, b) { for (; a <= b; a++) git[trees, a] }
-      # First the worktrees, and when Git wrote files there. Its log tells: until all was checked out, and right before it
-      # notes that a merge, another branch or the like brought in a commit where the worktree was not before. Not when it
-      # notes a commit or a rebase, which also writes what was made there. A merge that stopped is noted when it is committed.
+      # First the worktrees, and what Git has in each. What it has, as it has it, was not made there, unless it was added there.
       !listed {
-        if ($0 == "") { listed = 1; next }
-        from[++trees] = $5; tree[trees] = substr($0, length($1 $2 $3 $4 $5) + 6) "/"; since[trees] = last = 0; until[trees] = $1 + 10
-        for (n = 1; (getline entry < ($4 "/logs/HEAD")) > 0; n++) {
-          split(entry, part, "\t"); words = split(part[1], word, " "); now = word[words - 1] + 0; did = part[2]
-          been[trees, word[1]]
-          if (n == 1 && word[1] ~ /^0+$/ && did !~ /^commit/) { new = trees; since[trees] = now - 60; until[trees] = now + 10 }
-          else if (n == 2 && new == trees && did ~ /^reset: moving to HEAD/ && now <= last + 60) until[trees] = now
-          else if (did ~ /^commit \(merge\)/) { if ($2 != "" && $2 >= last && $2 <= now) wrote($2, $2 + 5) }
-          else if (did !~ /^(commit|rebase)|^pull.* \([a-z]+\): / && !((trees, word[2]) in been)) wrote(last < now - 5 ? now - 5 : last < now ? last + 1 : now, now)
-          last = now
-        }
-        close($4 "/logs/HEAD")
-        if ($3 != "") wrote($3, $3 + 5)
+        if ($0 == "\t") listed = 1
+        else if (/^\t/) { until[++trees] = $2; from[trees] = $3; tree[trees] = substr($0, length($2 $3) + 4) "/"; added = 0 }
+        else if ($0 == "+") added = 1
+        else if (added) delete has[trees, "/" $0]
+        else if (/^  mtime: /) { split($0, part, /[ :]+/); time = part[3] }
+        else if (/^  size: /) { split($0, part, /[ :\t]+/); has[trees, name] = time "\t" part[3] }
+        else if (!/^  /) name = "/" $0
         next
       }
       {
@@ -264,7 +275,7 @@ scan)
         for (i = 1; i <= trees; i++) if (index(path, tree[i]) == 1 && (!at || length(tree[i]) > length(tree[at]))) at = i
         place = substr(path, at ? length(tree[at]) : length(ENVIRON["DIR"]) + 1) # with a slash first
         if (!holds && place ~ /\/\.(.*\/)?worktrees\//) next # left of a worktree, where tools hide them
-        if (at && ($1 + 0 >= since[at] && $1 + 0 <= until[at] || (at, $1) in git)) next
+        if (at && ($1 + 0 <= until[at] || has[at, place] == $1 "\t" $2)) next
         line[++count] = $0; file[count] = path; size[count] = $2; is[count] = kind[type]; tied[count] = at
         if (at) twin[count] = from[at] place; else ours[path] = $2
       }
