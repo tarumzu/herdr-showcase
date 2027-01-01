@@ -214,11 +214,9 @@ scan)
         if (!kind[type]) next
         at = ""; name = path; sub(/.*\//, "", name); name = name "/" $2
         for (i = 1; i <= trees; i++) if (index(path, tree[i] "/") == 1 && length(tree[i]) > length(at)) at = tree[i]
-        if (at == "") {
-          rest = substr(path, length(ENVIRON["DIR"]) + 1) # what is left of a worktree, where tools hide them
-          if (!holds && (rest ~ /\/\.worktrees\// || rest ~ /\/\..*\/worktrees\//)) next
-          if (!(name in known)) known[name] = $1 # the newest comes first
-        }
+        rest = substr(path, length(at == "" ? ENVIRON["DIR"] : at) + 1) # what is left of a worktree, where tools hide them
+        if (!holds && (rest ~ /\/\.worktrees\// || rest ~ /\/\..*\/worktrees\//)) next
+        if (at == "" && !(name in known)) known[name] = $1 # the newest comes first
         line[++count] = $0; time[count] = $1; is[count] = kind[type]; from[count] = at; named[count] = name
         loose[count] = type ~ /^(svg|bmp|tiff?|wav|aiff?|caf|md|markdown|txt|[ct]sv|html?|rtf)$/
       }

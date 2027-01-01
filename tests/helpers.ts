@@ -153,6 +153,9 @@ export function worktrees(scan: (dir: string) => string) {
 
   const made = trees.slice(0, -1).map((at, i) => `${at}/new/${i}.png`);
   for (const name of made) writeAt(join(repo, name), "abcd", now + 90);
+  made.push(`${trees[0]}/docs/worktrees/plain.png`); // a folder that is only called so
+  writeAt(join(repo, made.at(-1)!), "abcdefg", now + 90);
+  writeAt(join(repo, trees[0]!, ".any/worktrees/left/over.png"), "abcdefgh", now + 90); // of one in the worktree
   writeAt(join(repo, trees[1]!, own), "changed", now + 90);
   writeAt(join(repo, trees[3]!, own), "abc", now + 90); // written again, but the project has the same
   writeAt(join(repo, trees[4]!, "copy/mine.png"), "abc", now + 90); // here it is in another folder
