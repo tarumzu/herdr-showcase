@@ -146,6 +146,8 @@ export function worktrees(scan: (dir: string) => string) {
   write(join(repo, "sub/.git"), "gitdir: ../.git/modules/sub\n"); // a submodule
   git(other, 0, "-c", "worktree.useRelativePaths=true", "worktree", "add", "-q", "-b", "o", join(repo, "lib/other")); // of a project that isn't here
   write(join(repo, ".any/worktrees/left/over.png"), "abc"); // of one that was removed
+  made(join(repo, ".any/worktrees/w/.git"), "gitdir: /nowhere/.git/worktrees/w\n", 0); // it has another path in a container
+  made(join(repo, ".any/worktrees/w", own), "abc");
   sees(repo, own, ...mine, lib);
   if (typed(join(dir, "repo [1]"))) sees(join(dir, "repo [1]"), own, ...mine, lib);
 
@@ -187,8 +189,8 @@ export function worktrees(scan: (dir: string) => string) {
   sees(join(dir, ".hidden/venv"), "worktrees/mine.png");
 
   // What Git brings in later wasn't made there either. Its log tells.
-  const app = project("app"), two = "art/two.png", three = "art/three.png";
-  git(app, 0, "checkout", "-q", "-b", "more");
+  const app = project("app"), two = "art/two.png", three = "art/three.png", more = "more(of)/it";
+  git(app, 0, "checkout", "-q", "-b", more);
   for (const name of [two, three]) write(join(app, name), "abcd");
   commit(app);
   git(app, 0, "checkout", "-q", "-");
@@ -202,20 +204,27 @@ export function worktrees(scan: (dir: string) => string) {
     rmSync(at, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); // Windows may still look at what is new
   };
   for (const args of [["merge"], ["pull", "."], ["reset", "--hard"], ["checkout", "--detach"]])
-    check(["1.png", "94.png", "101.png"], at => git(at, 100, args[0]!, "-q", ...args.slice(1), "more"), [1, 94, 101], 95, 100);
+    check(["1.png", "94.png", "101.png"], at => git(at, 100, args[0]!, "-q", ...args.slice(1), more), [1, 94, 101], 95, 100);
   for (const args of [["rebase"], ["pull", "--rebase", "."]]) check(["99.png", two, three], at => { // also writes what was made there
     commit(at, 50);
-    git(at, 100, args[0]!, "-q", ...args.slice(1), "more");
+    git(at, 100, args[0]!, "-q", ...args.slice(1), more);
     utimesSync(join(at, "99.png"), now + 99, now + 99);
   }, [99], 95, 100);
   check(["99.png"], at => git(at, 100, "checkout", "-q", "-b", "same"), [99]); // brings in nothing
-  const merge = (at: string, second: number) => { commit(at, second); git(at, 100, "merge", "-q", "--no-edit", "more"); };
+  const merge = (at: string, second: number) => { commit(at, second); git(at, 100, "merge", "-q", "--no-edit", more); };
   check(["97.png"], at => merge(at, 97), [97], 98, 100); // what was made there last, and then a merge
   check(["99.png"], at => merge(at, 100), [99], 100, 100);
+  check(["97.png"], at => { // away from what was made there, and back
+    commit(at, 97);
+    git(at, 100, "checkout", "-q", "--detach", "HEAD~1");
+    git(at, 103, "checkout", "-q", "-");
+    utimesSync(join(at, "97.png"), now + 103, now + 103);
+  }, [97]);
   const lines = (log: string, change: (first: string, second: string) => string) => { const [first, second] = readFileSync(log, "utf8").split("\n"); writeFileSync(log, change(first!, second!)); };
   check(["41.png"], (_, log) => lines(log, (first, second) => `${first}\n${second.replace(String(now), String(now + 40))}\n`), [40, 41]); // it took long
   check(["11.png"], (_, log) => lines(log, first => `${first}\n`), [10, 11]); // not noted when it was done
   check(["31.png"], (_, log) => lines(log, (_, second) => `${second.replace(String(now), String(now + 50))}\n`.repeat(2)), [30, 31]); // nor when it began
+  check(["31.png"], (_, log) => lines(log, first => `${first.replace(String(now), String(now + 50))}\tcommit (initial): a\n`), [30, 31]); // it began empty
   check(["31.png"], (_, log) => rmSync(log), [30, 31]);
 
   // It looks as deep into a worktree as into the project, and not at all that a build has written again.
@@ -230,10 +239,11 @@ export function worktrees(scan: (dir: string) => string) {
   sees(again, own, `${deep}/7/in.png`, ...same, "big.png", `.claude/worktrees/w/${deep}/in.png`, ".claude/worktrees/w/same/2.png", ".claude/worktrees/w/same/7.png");
 
   const several = project("several/app"); // a folder of projects
-  for (const at of [".claude/worktrees/x", "trees/y", "../app-z"]) made(join(tree(several, at), "new.png"), "x".repeat(count));
+  for (const at of [".claude/worktrees/x", "trees/y", "../app-z"]) { made(join(tree(several, at), "new.png"), "x".repeat(count)); made(join(several, at, own), "abc"); }
+  write(join(project("several/b"), own), "xyz"); // another one, with other files
   const bare = (at: string) => { git(dir, 0, "clone", "-q", "--bare", other, join(at, ".bare")); write(join(at, ".git"), "gitdir: ./.bare\n"); tree(at, "main"); tree(at, ".claude/worktrees/h"); return at; };
   made(join(bare(join(dir, "several/hub")), ".claude/worktrees/h/new.png"), "x");
-  for (const at of ["several", "Several"]) if (typed(join(dir, at))) sees(join(dir, at), "app/art/one.png", "app/.claude/worktrees/x/new.png", "app/trees/y/new.png", "app-z/new.png", "hub/main/art/one.png", "hub/.claude/worktrees/h/new.png");
+  for (const at of ["several", "Several"]) if (typed(join(dir, at))) sees(join(dir, at), "app/art/one.png", "b/art/one.png", "app/.claude/worktrees/x/new.png", "app/trees/y/new.png", "app-z/new.png", "hub/main/art/one.png", "hub/.claude/worktrees/h/new.png");
 
   const hub = bare(join(dir, "hub")); // a folder that is there to hold them
   sees(hub, "main/art/one.png", ".claude/worktrees/h/art/one.png");

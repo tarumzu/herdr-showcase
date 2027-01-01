@@ -160,15 +160,18 @@ bare() { [ ! -f "$1/index" ] || grep -qsE '^[[:space:]]*bare *= *true' "$1/confi
 # A Mac takes a path in other upper and lower case as well, so this isn't a matter of text.
 # shellcheck disable=SC3013 # every sh here knows -ef
 same_folder() { [ "$1" -ef "$2" ]; }
+# Whether the folder $1 is in $2. Then $rest is the way from there.
 within() {
-  up=$(cd "$1" 2>/dev/null && pwd -P)
+  real=$(cd "$1" 2>/dev/null && pwd -P)
+  up=$real
   while [ -n "$up" ]; do
-    ! same_folder "$up" "$2" || return 0
+    if same_folder "$up" "$2"; then rest=${real#"$up"}; return 0; fi
     up=${up%/*}
   done
   return 1
 }
-# Of the .git files in a list, those in other worktrees of the project $1, or of one in it, with Git's folder for each.
+# Of the .git files in a list, those in other worktrees of the project $1, or of one in it: with Git's folder for the
+# worktree, and the folder of the project.
 worktrees() {
   git_of "$1"
   project=$shared
@@ -177,11 +180,13 @@ worktrees() {
     [ "$tree" != "$1" ] || continue
     git_of "$tree"
     case "${own%/*}" in */worktrees) ;; *) continue ;; esac # a submodule has one too
+    from=
+    if same_folder "$shared" "$project"; then from=$1; elif within "$shared" "$1" && ! bare "$shared"; then from=$1${rest%/*}; fi
     case "${file#"$1"}" in
-    */.worktrees/* | */.*/worktrees/*) ;; # where tools hide them
-    *) same_folder "$shared" "$project" || { within "$shared" "$1" && ! bare "$shared"; } || continue ;;
+    */.worktrees/* | */.*/worktrees/*) from=${from:-$1} ;; # where tools hide them. Git's folder may have another path here, as in a container.
+    *) [ -n "$from" ] || continue ;;
     esac
-    printf '%s\t%s\t%s\n' "$at" "$own" "$tree"
+    printf '%s\t%s\t%s\t%s\n' "$at" "$own" "$from" "$tree"
   done
 }
 
@@ -227,23 +232,25 @@ scan)
       # then it looks at no more of that kind. Nor does it read big ones.
       function same(as, i) { return as != "" && (size[i] > 100000000 || alike[is[i]] >= 5 || !system("sh " quoted(ENVIRON["MEDIA"]) " same " quoted(as) " " quoted(file[i])) && ++alike[is[i]]) }
       BEGIN { FS = "\t"; n = split(kinds, list, " "); for (k = 1; k <= n; k++) { m = split(list[k], types, ","); for (i = 1; i <= m; i++) kind[types[i]] = k } }
-      { path = substr($0, length($1) + length($2) + 3) }
       # First the worktrees. The log of each tells when Git wrote files there: until all was checked out, and when a merge,
-      # a pull, a reset or another branch brought something in. A rebase also writes what was made there, so it does not count.
+      # a pull, a reset or another branch brought something in. That does not count if it also wrote what was made there, as
+      # a rebase does, and going back to a commit of its own.
       !listed {
         if ($0 == "") { listed = 1; next }
-        tree[++trees] = path "/"; until[trees] = $1 + 10; last = 0
+        from[++trees] = $3; tree[trees] = substr($0, length($1) + length($2) + length($3) + 4) "/"; until[trees] = $1 + 10; last = 0
         for (n = 1; (getline entry < ($2 "/logs/HEAD")) > 0; n++) {
           split(entry, part, "\t"); words = split(part[1], word, " "); now = word[words - 1] + 0
-          if (n == 1 && word[1] ~ /^0+$/) { new = trees; until[trees] = now + 10 }
+          if (n == 1 && word[1] ~ /^0+$/ && part[2] !~ /^commit/) { new = trees; until[trees] = now + 10 }
           else if (n == 2 && new == trees && part[2] ~ /^reset: moving to HEAD/) until[trees] = now
-          else if (word[1] != word[2] && part[2] ~ /^(merge|pull|checkout|reset)[^(]*:/) for (at = now; at == now || at > last && at > now - 6; at--) wrote[trees, at]
+          else if (part[2] !~ /^(merge|pull|checkout|reset)[ :]/ || part[2] ~ /^[^:]* \([a-z]+\):/) its[trees, word[2]]
+          else if (word[1] != word[2] && !((trees, word[2]) in its)) for (at = now; at == now || at > last && at > now - 6; at--) wrote[trees, at]
           last = now
         }
         close($2 "/logs/HEAD")
         next
       }
       {
+        path = substr($0, length($1) + length($2) + 3)
         type = tolower(path); sub(/.*\./, "", type)
         if (!(type in kind)) next
         at = 0 # the innermost that it is in
@@ -251,16 +258,16 @@ scan)
         place = substr(path, at ? length(tree[at]) : length(ENVIRON["DIR"]) + 1) # with a slash first
         if (!holds && place ~ /\/\.(.*\/)?worktrees\//) next # left of a worktree, where tools hide them
         if (at && ($1 + 0 <= until[at] || (at, $1) in wrote)) next
-        line[++count] = $0; file[count] = path; size[count] = $2; is[count] = kind[type]; tied[count] = at; key[count] = place "/" $2
-        if (!at) ours[key[count]] = path
+        line[++count] = $0; file[count] = path; size[count] = $2; is[count] = kind[type]; tied[count] = at
+        if (at) twin[count] = from[at] place; else ours[path] = $2
       }
       END {
         for (i = 1; i <= count; i++) {
           k = is[i]
           if (!tied[i]) { if (seen[k]++ < limit) print line[i]; continue }
           # Made there, unless the project or a newer worktree has the same.
-          if (seen[k] >= limit || extra[k] >= more || same(ours[key[i]], i) || same(theirs[key[i]], i)) continue
-          extra[k]++; print line[i]; theirs[key[i]] = file[i]
+          if (seen[k] >= limit || extra[k] >= more || ours[twin[i]] == size[i] && same(twin[i], i) || same(theirs[twin[i], size[i]], i)) continue
+          extra[k]++; print line[i]; theirs[twin[i], size[i]] = file[i]
         }
       }'
   exit 0
