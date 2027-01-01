@@ -234,7 +234,7 @@ test("what is made in a worktree comes up in its project, but not the copies tha
 });
 
 test("a file that was shown from a folder that is left out goes with it, and comes back with it", async () => {
-  const app = await pictures("one.png"), tree = ".claude/worktrees/w";
+  const app = await pictures("one.png"), tree = "node_modules/w";
   await ask(app, app.make(`${tree}/art/two.png`, png(60, 30)));
   await app.lists(">two.png", "one.png");
   await app.until(() => app.about.includes("60×30"));
@@ -248,7 +248,7 @@ test("a file that was shown from a folder that is left out goes with it, and com
 });
 
 test("files that are gone don't push out those that were shown before them", async () => {
-  const app = await pictures("one.png"), kept = write(join(app.dir, "elsewhere/kept.png"), png(80, 40)), tree = ".claude/worktrees/w", soon = Date.now() / 1000 + 5;
+  const app = await pictures("one.png"), kept = write(join(app.dir, "elsewhere/kept.png"), png(80, 40)), tree = "node_modules/w", soon = Date.now() / 1000 + 5;
   await ask(app, kept);
   await app.until(() => app.rows.length === 2);
   await ask(app, ...Array.from({ length: 19 }, (_, i) => app.make(`${tree}/${i}.png`, png(60, 30))));

@@ -132,7 +132,7 @@ test("root is the repository's folder, and never a whole home folder or disk", (
 test("scan lists the newest files of each kind", () => {
   const dir = folder();
   for (let i = 0; i < 40; i++) aged(write(join(dir, `p${i}.png`), "abc"), i);
-  for (const [name, age] of [["sub/a.PNG", 5.5], ["sub/s o ü 日本.mp3", 500], ["node_modules/x.png", 0], ["build/intermediates/x.png", 0], [".claude/worktrees/w/x.png", 0], ["__MACOSX/b.png", 0], ["skip/x.png", 0], ["._p.png", 0], ["code.js", 0]] as const) aged(write(join(dir, name), "abc"), age);
+  for (const [name, age] of [["sub/a.PNG", 5.5], ["sub/s o ü 日本.mp3", 500], ["node_modules/x.png", 0], ["build/intermediates/x.png", 0], [".claude/worktrees/w/p0.png", 0], ["__MACOSX/b.png", 0], ["skip/x.png", 0], ["._p.png", 0], ["code.js", 0]] as const) aged(write(join(dir, name), "abc"), age);
   write(join(dir, "empty.png"), "");
   const lines = good("scan", dir, "deep", join(dir, "skip"), "png,jpg", "mp3,wav").trim().split("\n").map(l => l.split("\t"));
   assert.equal(lines.length, 31);
@@ -140,7 +140,7 @@ test("scan lists the newest files of each kind", () => {
   assert.equal(lines[6][2], slashes(join(dir, "sub/a.PNG")));
   assert.deepEqual([lines[30][1], lines[30][2]], ["3", slashes(join(dir, "sub/s o ü 日本.mp3"))]);
   const tree = join(dir, ".claude/worktrees/w"); // unless it is the project itself
-  assert.equal(good("scan", tree, "deep", join(dir, "skip"), "png").trim().split("\t")[2], slashes(join(tree, "x.png")));
+  assert.equal(good("scan", tree, "deep", join(dir, "skip"), "png").trim().split("\t")[2], slashes(join(tree, "p0.png")));
   symlinkSync(dir, join(dir, "sub/again"), "junction");
   assert.equal(good("scan", dir, "deep", join(dir, "skip"), "mp3").trim().split("\n").length, 1);
   assert.equal(good("scan", dir, "shallow", join(dir, "skip"), "mp3"), "");

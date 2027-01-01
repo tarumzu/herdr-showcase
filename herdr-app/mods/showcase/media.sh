@@ -173,17 +173,19 @@ within() {
 }
 # Asks Git about the folder $tree. This runs nothing that the project's settings name, and fetches nothing.
 ask() { GIT_ALLOW_PROTOCOL=none git -C "$tree" --icase-pathspecs -c core.fsmonitor=false -c log.showSignature=false "$@" 2>/dev/null; }
+# What is added there and not in the commit $1. Before the first commit, that is all.
+added() { ask diff-index --cached --name-only -z "$1" || ask ls-files -z; }
 # Of the .git files in a list, those in other worktrees of the project $1, or of one in it: until when all that is there counts
-# as checked out, the folder of the project, and the worktree. If Git can be asked, that is not by time: then come its files
-# of these <types>..., with the time and size that each had when Git wrote or added it, and after a "+" those that were added
-# there.
+# as checked out, since when Git is writing there, the folder of the project, and the worktree. If Git can be asked, it isn't
+# until some time: then come its files of these <types>..., with the time and size that each had when Git wrote or added it,
+# and after a "+" those that were added there.
 worktrees() {
   git_of "$1"
   top=$1 project=$shared tab=$(printf '\t') git=
   shift
   unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
   LC_ALL=C grep '/\.git$' | while IFS=$tab read -r at _ file; do
-    tree=${file%/.git} until=$((at + 10)) from=
+    tree=${file%/.git} until=$((at + 10)) busy='' from=
     [ "$tree" != "$top" ] || continue
     git_of "$tree"
     case "${own%/*}" in */worktrees) [ ! -d "$own" ] || [ -f "$own/commondir" ] || continue ;; *) continue ;; esac # a submodule has one too
@@ -198,17 +200,27 @@ worktrees() {
       echo + >"$tmp/plus"
       ! has_git || git=1
     fi
-    if [ -n "$git" ]; then
+    # There is a lock while Git writes. One that is older than ten minutes was left behind.
+    if [ -f "$own/index.lock" ]; then
+      busy=$(changed "$own/index.lock" 2>/dev/null)
+      [ $(($(date +%s) - ${busy:-0})) -lt 600 ] || busy=
+    fi
+    # Without a log it doesn't know what was committed there.
+    if [ -n "$git" ] && { [ -s "$own/logs/HEAD" ] || [ -d "$own/reftable" ]; }; then
       ask ls-files -z --debug -- "$@" >"$tmp/has" &
       has=$!
-      ask log -g -E --grep-reflog='^commit' --format= --name-only --no-renames -z -c HEAD >"$tmp/committed" &
-      # While a merge isn't done, what it brought in is staged.
-      if [ -f "$own/MERGE_HEAD" ]; then : >"$tmp/staged"; else ask diff-index --cached --name-only -z HEAD >"$tmp/staged" & fi
+      ask log -g -E --grep-reflog='^commit( \((initial|amend|merge)\))?:' --format= --name-only --no-renames -z -c HEAD >"$tmp/committed" &
+      # While a merge or pick isn't done, what it brought in is added, too, and the same as in the other commit.
+      other=
+      for name in MERGE_HEAD CHERRY_PICK_HEAD; do [ ! -f "$own/$name" ] || other=$name; done
+      if [ -z "$other" ]; then added HEAD; else
+        for commit in HEAD "$other"; do added "$commit" | tr '\0' '\n' | LC_ALL=C sort -u; done | LC_ALL=C sort | LC_ALL=C uniq -d
+      fi >"$tmp/added" &
       ! wait "$has" || until=0
       wait
     fi
-    printf '\t%s\t%s\t%s\n' "$until" "$from" "$tree"
-    [ "$until" != 0 ] || cat "$tmp/has" "$tmp/plus" "$tmp/committed" "$tmp/staged"
+    printf '\t%s\t%s\t%s\t%s\n' "$until" "$busy" "$from" "$tree"
+    [ "$until" != 0 ] || cat "$tmp/has" "$tmp/plus" "$tmp/committed" "$tmp/added"
   done | tr '\0' '\n'
 }
 
@@ -259,7 +271,7 @@ scan)
       # First the worktrees, and what Git has in each. What it has, as it has it, was not made there, unless it was added there.
       !listed {
         if ($0 == "\t") listed = 1
-        else if (/^\t/) { until[++trees] = $2; from[trees] = $3; tree[trees] = substr($0, length($2 $3) + 4) "/"; added = 0 }
+        else if (/^\t/) { until[++trees] = $2; busy[trees] = $3; from[trees] = $4; tree[trees] = substr($0, length($2 $3 $4) + 5) "/"; added = 0 }
         else if ($0 == "+") added = 1
         else if (added) delete has[trees, "/" $0]
         else if (/^  mtime: /) { split($0, part, /[ :]+/); time = part[3] }
@@ -273,16 +285,19 @@ scan)
         if (!(type in kind)) next
         at = 0 # the innermost that it is in
         for (i = 1; i <= trees; i++) if (index(path, tree[i]) == 1 && (!at || length(tree[i]) > length(tree[at]))) at = i
-        place = substr(path, at ? length(tree[at]) : length(ENVIRON["DIR"]) + 1) # with a slash first
-        if (!holds && place ~ /\/\.(.*\/)?worktrees\//) next # left of a worktree, where tools hide them
-        if (at && ($1 + 0 <= until[at] || has[at, place] == $1 "\t" $2)) next
-        line[++count] = $0; file[count] = path; size[count] = $2; is[count] = kind[type]; tied[count] = at
-        if (at) twin[count] = from[at] place; else ours[path] = $2
+        home = at ? substr(tree[at], 1, length(tree[at]) - 1) : ENVIRON["DIR"]
+        place = substr(path, length(home) + 1) # with a slash first
+        # Where tools hide them there are also clones, and what is left of a worktree. Git is not asked about those.
+        if (!holds && match(place, /\/\.(.*\/)?worktrees\/[^\/]+\//)) to = home substr(place, 1, RSTART - 1) substr(place, RSTART + RLENGTH - 1)
+        else if (!at) { to = ""; ours[path] = $2 }
+        else if ($1 + 0 <= until[at] || busy[at] != "" && $1 + 0 >= busy[at] + 0 || has[at, place] == $1 "\t" $2) next
+        else to = from[at] place
+        line[++count] = $0; file[count] = path; size[count] = $2; is[count] = kind[type]; twin[count] = to
       }
       END {
         for (i = 1; i <= count; i++) {
           k = is[i]
-          if (!tied[i]) { if (seen[k]++ < limit) print line[i]; continue }
+          if (twin[i] == "") { if (seen[k]++ < limit) print line[i]; continue }
           # Made there, unless the project or a newer worktree has the same.
           if (seen[k] >= limit || extra[k] >= more || ours[twin[i]] == size[i] && same(twin[i], i) || same(theirs[twin[i], size[i]], i)) continue
           extra[k]++; print line[i]; theirs[twin[i], size[i]] = file[i]

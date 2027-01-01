@@ -162,7 +162,6 @@ export function worktrees(scan: (dir: string, more?: Env) => string) {
     write(join(repo, ".git/modules", name, "index"), "");
   }
   git(other, "-c", "worktree.useRelativePaths=true", "worktree", "add", "-q", "-b", "o", join(repo, "lib/other"), "next"); // of a project that isn't here
-  write(join(repo, ".any/worktrees/left/over.png"), "abc"); // of one that was removed
   sees(repo, own, ...mine, ...lib);
   if (typed(join(dir, "repo [1]"))) sees(join(dir, "repo [1]"), own, ...mine, ...lib);
 
@@ -172,7 +171,6 @@ export function worktrees(scan: (dir: string, more?: Env) => string) {
   add(`${trees[1]}/${own}`, "changed");
   add(`${trees[2]}/${own}`, "xyz"); // as long, but not the same
   made(join(repo, trees[3]!, own), "abc"); // only written again
-  made(join(repo, trees[0]!, ".any/worktrees/left/over.png"), "abcd"); // of a worktree in this one
   write(join(repo, trees[0]!, "sub/.git"), `gitdir: ${git(join(repo, trees[0]!), "rev-parse", "--absolute-git-dir")}/modules/sub\n`);
   made(join(repo, trees[0]!, "sub/part.png"), "abc");
   made(join(repo, trees[5]!, "new/1.png"), "abcd", 80); // a newer worktree has the same
@@ -197,6 +195,14 @@ export function worktrees(scan: (dir: string, more?: Env) => string) {
   around = { PATH: WINDOWS ? process.env.PATH!.split(";").filter(at => !existsSync(join(at, "git.exe"))).join(";") : `${dirname(write(join(dir, "bin/git"), "#!/bin/sh\nexit 1\n", 0o755))}:${env().PATH}` };
   sees(repo, own, ...mine, ...lib, ...news, `${far}/11.png`);
   around = undefined;
+
+  // Other copies in such places are only compared with the project: a clone, and what is left of a worktree. It needs no Git.
+  const plain = join(dir, "plain");
+  for (const at of ["", ".any/worktrees/w", ".worktrees/left", "in/app", "in/app/.any/worktrees/w"]) write(join(plain, at, own), at.startsWith("in") ? "xyz" : "abc");
+  git(plain, "clone", "-q", other, ".worktrees/clone");
+  for (const at of [".any/worktrees/w", ".worktrees/clone", "in/app/.any/worktrees/w"]) write(join(plain, at, "docs/mine.png"), at);
+  write(join(plain, "worktrees/w", own), "abc"); // nothing tells that this is one
+  sees(plain, own, "in/app/art/one.png", `worktrees/w/${own}`, ".any/worktrees/w/docs/mine.png", ".worktrees/clone/docs/mine.png", "in/app/.any/worktrees/w/docs/mine.png");
 
   // Not too many, and they take no place of the project's own.
   for (let i = 0; i < 12; i++) made(join(repo, trees[0]!, `many/${i}.png`), "abcd", 100 + i);
@@ -230,16 +236,34 @@ export function worktrees(scan: (dir: string, more?: Env) => string) {
   for (const args of [["merge"], ["pull", "--no-rebase", "."], ["merge", "--no-ff"], ["reset", "--hard"], ["checkout", "--detach"], ["cherry-pick"]]) check(app, ["mine.png"], at => git(at, ...args, more));
   for (const args of [["merge", more], ["rebase", more], ["pull", "--rebase", ".", `${more}:copy`]]) check(app, ["mine.png"], at => { commit(at); git(at, ...args); });
   check(app, ["mine.png"], at => { commit(at); git(at, "checkout", more); git(at, "checkout", "-"); }); // away from it, and back
-  check(app, ["mine.png"], at => { commit(at); commit(at, "--amend"); });
+  check(app, ["mine.png", "new.png"], at => { commit(at); write(join(at, "new.png"), "abcd"); commit(at, "--amend"); });
   check(app, ["mine.png", two], at => { git(at, "merge", more); write(join(at, two), "changed"); });
   check(app, ["mine.png", three], at => { git(at, "merge", more); git(at, "rm", "-q", two); git(at, "commit", "-q", "-m", "a"); write(join(at, three), "added"); git(at, "add", three); });
-  for (const solved of [false, true]) check(app, ["mine.png"], at => { // it stops, as both have something else
-    write(join(at, "code.js"), "b");
-    commit(at);
-    assert.throws(() => git(at, "merge", more));
-    if (solved) { write(join(at, "code.js"), "ab"); commit(at); }
+  for (const how of ["merge", "cherry-pick"]) for (const solved of [false, true]) { // it stops, as both have something else
+    check(app, solved && how !== "merge" ? ["mine.png"] : ["mine.png", "new.png"], at => { // all of a pick looks the same in the end
+      write(join(at, "code.js"), "b");
+      commit(at);
+      assert.throws(() => git(at, how, more));
+      write(join(at, "new.png"), "abcd");
+      if (solved) { write(join(at, "code.js"), "ab"); commit(at); } else git(at, "add", "new.png");
+    });
+  }
+  for (const done of [false, true]) check(app, ["mine.png", out], at => { // all of it is committed there
+    git(at, "checkout", "-q", "--orphan", `empty${done}`);
+    if (done) commit(at); else git(at, "add", ".");
+    git(at, "config", "grep.patternType", "fixed");
   });
-  check(app, ["mine.png", out], at => { git(at, "checkout", "-q", "--orphan", "empty"); commit(at); git(at, "config", "grep.patternType", "fixed"); }); // all of it was committed there
+  check(app, ["late.png"], at => { // nothing tells that, so it goes by the time
+    git(at, "config", "core.logAllRefUpdates", "false");
+    rmSync(join(git(at, "rev-parse", "--absolute-git-dir"), "logs/HEAD"));
+    made(join(at, "late.png"), "abcd");
+    commit(at);
+    git(at, "config", "--unset", "core.logAllRefUpdates");
+  });
+  for (const age of [0, 700]) check(app, ["mine.png", ...age ? [two] : []], at => { // Git is writing there, or was stopped in the middle
+    made(join(at, two), "abcd");
+    writeAt(join(git(at, "rev-parse", "--absolute-git-dir"), "index.lock"), "", now + 80 - 2 * age);
+  });
   let store = true; // where Git keeps what it notes: older ones don't know another way
   try { git(dir, "init", "-q", "--ref-format=reftable", "try"); } catch { store = false; }
   if (store) {
@@ -287,7 +311,9 @@ export function worktrees(scan: (dir: string, more?: Env) => string) {
   for (const at of ["several", "Several"]) if (typed(join(dir, at))) sees(join(dir, at), "app/art/one.png", "b/art/one.png", "app/.claude/worktrees/x/new.png", "app/trees/y/new.png", "app-z/new.png", "hub/main/art/one.png", "hub/.claude/worktrees/h/new.png");
 
   const hub = bare(join(dir, "hub")); // a folder that is there to hold them
-  sees(hub, "main/art/one.png", ".claude/worktrees/h/art/one.png");
+  const all12 = Array.from({ length: 12 }, (_, i) => `.claude/worktrees/h/${i}.png`);
+  for (const name of all12) write(join(hub, name), "abc");
+  sees(hub, "main/art/one.png", ".claude/worktrees/h/art/one.png", ...all12);
   tree(join(hub, "main"), "wt/n");
   sees(join(hub, "main"), own);
   const turned = project("turned"); // and one that became that

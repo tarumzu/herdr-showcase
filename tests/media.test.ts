@@ -28,7 +28,7 @@ test("scan lists the newest files of each kind", () => {
   const dir = folder(), skip = join(dir, "cache");
   const names = { "old.png": 30, "new one.PNG": 1, "deep/er/song.mp3": 10, "cache/copy.png": 0, "node_modules/x/logo.png": 0, ".git/x.png": 0, ".git/index": 0, "code.js": 0, "empty.png": 0,
     "app/build/intermediates/half.png": 0, "app/build/outputs/app.apk": 20,
-    ".claude/worktrees/w/art/copy.png": 0, ".claude/worktrees/w/.git": 0, "worktrees/mine.apk": 25 };
+    ".claude/worktrees/w/old.png": 0, "worktrees/mine.apk": 25 };
   for (const [name, minutes] of Object.entries(names)) { const path = write(join(dir, name), name === "empty.png" ? "" : "abc"); aged(path, minutes); }
   const scan = (mode: string, ...kinds: string[]) => good("scan", dir, mode, skip, ...kinds).split("\n").filter(Boolean).map(l => l.split("\t"));
   const all = scan("deep", "png,jpg", "mp3");
@@ -36,7 +36,7 @@ test("scan lists the newest files of each kind", () => {
   assert.equal(all[0][1], "3");
   assert.deepEqual(scan("deep", "apk,zip").map(f => f[2]), ["app/build/outputs/app.apk", "worktrees/mine.apk"].map(f => join(dir, f)));
   const tree = join(dir, ".claude/worktrees/w"); // unless it is the project itself
-  assert.deepEqual(good("scan", tree, "deep", skip, "png,jpg").trim().split("\t").at(-1), join(tree, "art/copy.png"));
+  assert.deepEqual(good("scan", tree, "deep", skip, "png,jpg").trim().split("\t").at(-1), join(tree, "old.png"));
   assert.deepEqual(scan("shallow", "png,jpg", "mp3").map(f => f[2]), ["new one.PNG", "old.png"].map(f => join(dir, f)));
   for (let i = 0; i < 35; i++) write(join(dir, `many/${i}.png`), "abc");
   const many = scan("deep", "png,jpg", "mp3");

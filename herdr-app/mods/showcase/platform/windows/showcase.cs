@@ -252,8 +252,8 @@ static class Showcase {
     return !File.Exists(Path.Combine(git, "index")) ||
       new[] { "config", "config.worktree" }.Select(name => Path.Combine(git, name)).Where(File.Exists).SelectMany(File.ReadAllLines).Any(line => line.Replace(" ", "").Trim() == "bare=true");
   }
-  /// <summary>Whether a folder is in a place where tools hide worktrees, as seen from the one that it is in.</summary>
-  static bool Hidden(string dir, string from) { return Regex.IsMatch(dir.Substring(from.TrimEnd('\\').Length) + "\\", @"\\\.worktrees\\|\\\..*\\worktrees\\"); }
+  /// <summary>Where tools hide worktrees, with the folder of one: \.claude\worktrees\name\</summary>
+  static readonly Regex Hidden = new Regex(@"\\\.(.*\\)?worktrees\\[^\\]+\\");
   /// <summary>What Git says about a folder, if only until something was missing, or null. This runs nothing that the project's settings name, and fetches nothing.</summary>
   static string Git(string dir, IEnumerable<string> arguments) {
     // Windows would look for it in the folder that this runs in first.
@@ -270,12 +270,16 @@ static class Showcase {
       return p.ExitCode == 0 || output != "" ? output : null;
     }
   }
-  /// <summary>A worktree: the folder of its project, and what Git put there, each with its time and size. Without Git, all that is there until some time counts.</summary>
+  /// <summary>What is added there and not in a commit. Before the first commit, that is all.</summary>
+  static string[] Added(string dir, string commit) {
+    return (Git(dir, new[] { "diff-index", "--cached", "--name-only", "-z", commit }) ?? Git(dir, new[] { "ls-files", "-z" }) ?? "").Split('\0');
+  }
+  /// <summary>A worktree: the folder of its project, and what Git put there, each with its time and size. Without Git, all that is there until some time counts. Busy is since when Git is writing there.</summary>
   class Tree {
     public string Home;
-    public long Until;
+    public long Until, Busy = long.MaxValue;
     public readonly Dictionary<string, string> Has = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-    public bool Put(string place, string time, string size) { string has; return long.Parse(time) <= Until || Has.TryGetValue(place, out has) && has == time + "\t" + size; }
+    public bool Put(string place, long time, long size) { string has; return time <= Until || time >= Busy || Has.TryGetValue(place, out has) && has == time + "\t" + size; }
   }
   /// <summary>Another worktree of the project, or one of a project in it. Null for any other folder. Any worktree counts where tools hide them.</summary>
   static Tree Worktree(string dir, string root, string project, string[] types) {
@@ -286,26 +290,34 @@ static class Showcase {
       var git = GitOf(dir);
       if (!Regex.IsMatch(git[0], @"\\worktrees\\[^\\]+$") || Directory.Exists(git[0]) && !File.Exists(Path.Combine(git[0], "commondir"))) return null; // a submodule has one too
       var home = git[1].Equals(project, StringComparison.OrdinalIgnoreCase) ? root : Within(git[1], root) && !Bare(git[1]) ? Path.GetDirectoryName(git[1]) : null;
-      if (home == null && !Hidden(dir, root)) return null;
+      if (home == null && !Hidden.IsMatch(dir.Substring(root.TrimEnd('\\').Length) + "\\")) return null;
       tree = new Tree { Home = (home ?? root).TrimEnd('\\'), Until = Seconds(File.GetLastWriteTimeUtc(file)) + 10 };
-      // As in media.sh. While a merge isn't done, what it brought in is staged.
-      string has = null, committed = null, staged = null;
+      // As in media.sh: a lock that is older than ten minutes was left behind, without a log Git doesn't know what was committed
+      // there, and what a merge or pick that isn't done brought in is the same as in the other commit.
+      var busy = new FileInfo(Path.Combine(git[0], "index.lock"));
+      if (busy.Exists && DateTime.UtcNow - busy.LastWriteTimeUtc < TimeSpan.FromMinutes(10)) tree.Busy = Seconds(busy.LastWriteTimeUtc);
+      var log = new FileInfo(Path.Combine(git[0], @"logs\HEAD"));
+      if (!(log.Exists && log.Length > 0) && !Directory.Exists(Path.Combine(git[0], "reftable"))) return tree;
+      var other = new[] { "MERGE_HEAD", "CHERRY_PICK_HEAD" }.FirstOrDefault(name => File.Exists(Path.Combine(git[0], name)));
+      string has = null, committed = null;
+      string[] added = null, there = null;
       Parallel.Invoke(
         () => has = Git(dir, new[] { "ls-files", "-z", "--debug", "--" }.Concat(types.Select(type => "*." + type))),
-        () => committed = Git(dir, new[] { "log", "-g", "-E", "--grep-reflog=^commit", "--format=", "--name-only", "--no-renames", "-z", "-c", "HEAD" }),
-        () => staged = File.Exists(Path.Combine(git[0], "MERGE_HEAD")) ? null : Git(dir, new[] { "diff-index", "--cached", "--name-only", "-z", "HEAD" }));
+        () => committed = Git(dir, new[] { "log", "-g", "-E", @"--grep-reflog=^commit( \((initial|amend|merge)\))?:", "--format=", "--name-only", "--no-renames", "-z", "-c", "HEAD" }),
+        () => added = Added(dir, "HEAD"),
+        () => there = other == null ? null : Added(dir, other));
       if (has == null) return tree;
       foreach (Match m in Regex.Matches(has, @"([^\0\n]+)\0[^\0]*?  mtime: (\d+)[^\0]*?  size: (\d+)")) tree.Has[m.Groups[1].Value] = m.Groups[2].Value + "\t" + m.Groups[3].Value;
-      foreach (var name in (committed + "\0" + staged).Split('\0')) tree.Has.Remove(name);
+      foreach (var name in (committed ?? "").Split('\0').Concat(there == null ? added : added.Intersect(there))) tree.Has.Remove(name);
       tree.Until = 0;
     } catch (Exception) { } // not as Git writes it, or it can't be asked
     return tree;
   }
 
-  /// <summary>A folder to look into, the worktree or project that it is in, and what is known of that if it is a worktree. Left is for what is left of a removed one.</summary>
-  class Folder { public DirectoryInfo Dir; public int Depth; public string In; public Tree Tree; public bool Left; }
-  /// <summary>Twin is the same place in the project, for a file in a worktree.</summary>
-  class Listed { public string Line, File, Twin; public long Time, Size; public int Kind; public bool There; }
+  /// <summary>A folder to look into, the worktree or project that it is in, and what is known of that if it is a worktree.</summary>
+  class Folder { public DirectoryInfo Dir; public int Depth; public string In; public Tree Tree; }
+  /// <summary>Twin is the same place in the project, for a file in a worktree or another copy.</summary>
+  class Listed { public string Line, File, Twin; public long Time, Size; public int Kind; }
 
   static void Scan(string root, bool shallow, string skip, string[] kinds) {
     var kind = new Dictionary<string, int>();
@@ -330,19 +342,23 @@ static class Showcase {
           if (dir != null) {
             if (shallow || at.Depth >= 8 && (at.Depth >= 10 || !Regex.IsMatch(dir.FullName.Substring(start.FullName.Length), @"worktrees\\")) || Skipped.Contains(dir.Name) || dir.Name == "intermediates" && at.Dir.Name == "build" || Within(dir.FullName, skip) || Link(dir)) continue;
             var tree = holds ? null : Worktree(dir.FullName, start.FullName, project, types);
-            folders.Push(new Folder { Dir = dir, Depth = at.Depth + 1, In = tree == null ? at.In : dir.FullName, Tree = tree ?? at.Tree, Left = tree == null && !holds && Hidden(dir.FullName, at.In) });
+            folders.Push(new Folder { Dir = dir, Depth = at.Depth + 1, In = tree == null ? at.In : dir.FullName, Tree = tree ?? at.Tree });
             continue;
           }
           var type = Type(entry.Name);
-          if (at.Left || !kind.ContainsKey(type) || Starts(entry.Name, "._") || Starts(entry.Name, "~$")) continue;
+          if (!kind.ContainsKey(type) || Starts(entry.Name, "._") || Starts(entry.Name, "~$")) continue;
           var line = Link(entry) ? Fact(entry.FullName) : Seconds(entry.LastWriteTimeUtc) + "\t" + ((FileInfo)entry).Length + "\t" + Slashes(entry.FullName);
           if (line == null) continue;
           var facts = line.Split('\t');
           if (facts[1] == "0") continue;
-          var file = new Listed { Line = line, File = entry.FullName, Time = long.Parse(facts[0]), Size = long.Parse(facts[1]), Kind = kind[type], There = at.Tree != null };
-          if (!file.There) ours[file.File] = file.Size;
-          else if (at.Tree.Put(Slashes(file.File.Substring(at.In.Length + 1)), facts[0], facts[1])) continue;
-          else file.Twin = at.Tree.Home + file.File.Substring(at.In.Length);
+          var file = new Listed { Line = line, File = entry.FullName, Time = long.Parse(facts[0]), Size = long.Parse(facts[1]), Kind = kind[type] };
+          string home = at.In.TrimEnd('\\'), place = file.File.Substring(home.Length);
+          // Where tools hide them there are also clones, and what is left of a worktree. Git isn't asked about those.
+          var copy = holds ? Match.Empty : Hidden.Match(place);
+          if (copy.Success) file.Twin = home + place.Remove(copy.Index, copy.Length - 1);
+          else if (at.Tree == null) ours[file.File] = file.Size;
+          else if (at.Tree.Put(Slashes(place.Substring(1)), file.Time, file.Size)) continue;
+          else file.Twin = at.Tree.Home + place;
           found.Add(file);
         }
       } catch (UnauthorizedAccessException) { } catch (IOException) { } catch (SecurityException) { } // the rest still counts
@@ -350,7 +366,7 @@ static class Showcase {
     int[] seen = new int[kinds.Length], more = new int[kinds.Length], alike = new int[kinds.Length];
     foreach (var file in found.OrderByDescending(f => f.Time)) {
       int k = file.Kind;
-      if (!file.There) { if (seen[k]++ < Limit) Console.WriteLine(file.Line); continue; }
+      if (file.Twin == null) { if (seen[k]++ < Limit) Console.WriteLine(file.Line); continue; }
       // Worktrees are whole copies of the project, and only what was made there is listed: see media.sh.
       if (seen[k] >= Limit || more[k] >= MostMade) continue;
       var key = file.Twin + "/" + file.Size;
