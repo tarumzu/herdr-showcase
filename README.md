@@ -503,8 +503,8 @@ only. The parts for the others follow their documentation but haven't been tried
 - It lists the newest 30 files of each kind, up to eight folders deep, and skips folders such as
   `node_modules`. In a home folder or at the top of a disk it only looks at the folder itself.
 - Other Git worktrees inside the project are whole copies of it. Of those it lists only what was made there, up to ten
-  more files of each kind: not what is as old as the worktree, or has the name and size of a file in the project. What an
-  agent shows you always comes up, and a terminal inside a worktree lists all the files of that worktree.
+  more files of each kind: not what Git put there, or what the project has as well. What an agent shows you always comes
+  up, and a terminal inside a worktree lists all the files of that worktree.
 - Earlier versions are the ones Showcase saw while it was open, of pictures up to 10 MB and of documents you looked at.
   It keeps up to ten of each, for about two days.
 - Text is shown up to 64 KB. What is inside a package isn't shown.

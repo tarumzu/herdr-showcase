@@ -253,26 +253,44 @@ static class Showcase {
   }
   /// <summary>Whether a folder is in a place where tools hide worktrees, as seen from the one that it is in.</summary>
   static bool Hidden(string dir, string from) { return Regex.IsMatch(dir.Substring(from.TrimEnd('\\').Length) + "\\", @"\\\.worktrees\\|\\\..*\\worktrees\\"); }
-  /// <summary>Whether a folder is another worktree of the project, or of one in it. Any counts where tools hide them.</summary>
-  static bool Worktree(string dir, string root, string project) {
+  /// <summary>When Git wrote files into a worktree, in seconds: until all was checked out, and when it brought something in later.</summary>
+  class History { public long Until; public readonly HashSet<long> Later = new HashSet<long>(); }
+  /// <summary>Of another worktree of the project, or of one in it. Null for any other folder. Any worktree counts where tools hide them.</summary>
+  static History Worktree(string dir, string root, string project) {
+    History history = null;
     try {
       var file = Path.Combine(dir, ".git");
-      if (!File.Exists(file) || !Regex.IsMatch(PathIn(file, dir), @"[\\/]worktrees[\\/][^\\/]+$")) return false;
-      if (Hidden(dir, root)) return true;
-      var shared = GitOf(dir)[1];
-      return shared.Equals(project, StringComparison.OrdinalIgnoreCase) || Within(shared, root) && !Bare(shared);
-    } catch (Exception) { return false; } // not as Git writes it
+      if (!File.Exists(file)) return null;
+      var git = GitOf(dir);
+      if (!Regex.IsMatch(git[0], @"\\worktrees\\[^\\]+$")) return null; // a submodule has one too
+      if (!Hidden(dir, root) && !git[1].Equals(project, StringComparison.OrdinalIgnoreCase) && !(Within(git[1], root) && !Bare(git[1]))) return null;
+      // As in media.sh, from Git's log.
+      history = new History { Until = Seconds(File.GetLastWriteTimeUtc(file)) + 10 };
+      bool made = false;
+      long last = 0;
+      var entries = Regex.Matches(Encoding.UTF8.GetString(Content(Path.Combine(git[0], @"logs\HEAD"))), @"^(\S+) (\S+) [^\t\n]* (\d+) \S+(?:\t(.*))?$", RegexOptions.Multiline);
+      for (int n = 0; n < entries.Count; n++) {
+        string from = entries[n].Groups[1].Value, to = entries[n].Groups[2].Value, what = entries[n].Groups[4].Value;
+        var now = long.Parse(entries[n].Groups[3].Value);
+        if (n == 0 && from.Trim('0') == "") { made = true; history.Until = now + 10; }
+        else if (n == 1 && made && Starts(what, "reset: moving to HEAD")) history.Until = now;
+        else if (from != to && Regex.IsMatch(what, @"^(merge|pull|checkout|reset)[^(]*:")) for (var at = now; at == now || at > last && at > now - 6; at--) history.Later.Add(at);
+        last = now;
+      }
+    } catch (Exception) { } // not as Git writes it, or it keeps no log
+    return history;
   }
 
-  /// <summary>A folder to look into, and the worktree or project that it is in. Made is when that worktree was made: 0 in none, and MaxValue in what is left of one.</summary>
-  class Folder { public DirectoryInfo Dir; public int Depth; public string In; public long Made; }
-  class Listed { public string Line, Name; public long Time, Made; public int Kind; public bool Loose; }
+  /// <summary>A folder to look into, the worktree or project that it is in, and when Git wrote there if it is a worktree. Left is for what is left of a removed one.</summary>
+  class Folder { public DirectoryInfo Dir; public int Depth; public string In; public History Git; public bool Left; }
+  class Listed { public string Line, File, Key; public long Time, Size; public int Kind; public bool There; }
 
   static void Scan(string root, bool shallow, string skip, string[] kinds) {
     var kind = new Dictionary<string, int>();
     for (int k = 0; k < kinds.Length; k++) foreach (var type in kinds[k].Split(',')) kind[type] = k;
     var found = new List<Listed>();
-    var known = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase); // the newest time, by name and size
+    // Files by their place in the project or worktree, and their size
+    Dictionary<string, string> ours = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase), theirs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     skip = Native(skip);
     var start = new DirectoryInfo(Native(root));
     foreach (var _ in start.EnumerateFileSystemInfos()) break; // says why, if it may not look
@@ -287,36 +305,40 @@ static class Showcase {
         foreach (var entry in at.Dir.EnumerateFileSystemInfos()) {
           var dir = entry as DirectoryInfo;
           if (dir != null) {
-            if (shallow || at.Depth >= 8 || Skipped.Contains(dir.Name) || dir.Name == "intermediates" && at.Dir.Name == "build" || Within(dir.FullName, skip) || Link(dir)) continue;
-            var into = new Folder { Dir = dir, Depth = at.Depth + 1, In = at.In, Made = at.Made };
-            if (!holds && Worktree(dir.FullName, start.FullName, project)) { into.In = dir.FullName; into.Made = Seconds(File.GetLastWriteTimeUtc(Path.Combine(dir.FullName, ".git"))); }
-            else if (!holds && Hidden(dir.FullName, at.In)) into.Made = long.MaxValue;
-            folders.Push(into);
+            if (shallow || at.Depth >= 8 && (at.Depth >= 10 || !Regex.IsMatch(dir.FullName.Substring(start.FullName.Length), @"worktrees\\")) || Skipped.Contains(dir.Name) || dir.Name == "intermediates" && at.Dir.Name == "build" || Within(dir.FullName, skip) || Link(dir)) continue;
+            var git = holds ? null : Worktree(dir.FullName, start.FullName, project);
+            folders.Push(new Folder { Dir = dir, Depth = at.Depth + 1, In = git == null ? at.In : dir.FullName, Git = git ?? at.Git, Left = git == null && !holds && Hidden(dir.FullName, at.In) });
             continue;
           }
           var type = Type(entry.Name);
-          if (at.Made == long.MaxValue || !kind.ContainsKey(type) || Starts(entry.Name, "._") || Starts(entry.Name, "~$")) continue;
+          if (at.Left || !kind.ContainsKey(type) || Starts(entry.Name, "._") || Starts(entry.Name, "~$")) continue;
           var line = Link(entry) ? Fact(entry.FullName) : Seconds(entry.LastWriteTimeUtc) + "\t" + ((FileInfo)entry).Length + "\t" + Slashes(entry.FullName);
           if (line == null) continue;
           var facts = line.Split('\t');
           if (facts[1] == "0") continue;
-          var file = new Listed { Line = line, Name = entry.Name + "/" + facts[1], Time = long.Parse(facts[0]), Made = at.Made, Kind = kind[type], Loose = Regex.IsMatch(type, "^(svg|bmp|tiff?|wav|aiff?|caf|md|markdown|txt|[ct]sv|html?|rtf)$") };
-          long last;
-          if (file.Made == 0 && (!known.TryGetValue(file.Name, out last) || last < file.Time)) known[file.Name] = file.Time;
+          var file = new Listed { Line = line, File = entry.FullName, Key = entry.FullName.Substring(at.In.TrimEnd('\\').Length) + "/" + facts[1], Time = long.Parse(facts[0]), Size = long.Parse(facts[1]), Kind = kind[type], There = at.Git != null };
+          if (!file.There) ours[file.Key] = file.File;
+          else if (file.Time <= at.Git.Until || at.Git.Later.Contains(file.Time)) continue;
           found.Add(file);
         }
       } catch (UnauthorizedAccessException) { } catch (IOException) { } catch (SecurityException) { } // the rest still counts
     }
-    int[] seen = new int[kinds.Length], more = new int[kinds.Length];
+    int[] seen = new int[kinds.Length], more = new int[kinds.Length], alike = new int[kinds.Length];
     foreach (var file in found.OrderByDescending(f => f.Time)) {
-      if (file.Made == 0) { if (seen[file.Kind]++ < Limit) Console.WriteLine(file.Line); continue; }
+      int k = file.Kind;
+      if (!file.There) { if (seen[k]++ < Limit) Console.WriteLine(file.Line); continue; }
       // Worktrees are whole copies of the project, and only what was made there is listed: see media.sh.
-      long age = file.Time - file.Made, twin;
-      if (age <= 10 || known.TryGetValue(file.Name, out twin) && !(file.Loose && age > 60 && file.Time > twin)) continue;
-      if (seen[file.Kind] >= Limit || more[file.Kind]++ >= MostMade) continue;
-      known[file.Name] = file.Time;
+      if (seen[k] >= Limit || more[k] >= MostMade) continue;
+      if (new[] { ours, theirs }.Any(some => some.ContainsKey(file.Key) && (file.Size > 100000000 || alike[k] >= 5 || Twins(some[file.Key], file.File) && ++alike[k] > 0))) continue;
+      more[k]++;
+      theirs[file.Key] = file.File;
       Console.WriteLine(file.Line);
     }
+  }
+
+  /// <summary>For the list: whether two files are the same, without having OneDrive download them.</summary>
+  static bool Twins(string a, string b) {
+    try { OnDisk(a); OnDisk(b); return Same(a, b); } catch (Exception) { return false; }
   }
 
   static void Inbox(string box, string pane) {
@@ -555,7 +577,15 @@ static class Showcase {
     return Time(next.Name) - Time(copy.Name) >= 2 && !Same(copy.FullName, next.FullName);
   }
   static bool Same(string a, string b) {
-    return Length(a) == Length(b) && Content(a).SequenceEqual(Content(b));
+    using (var one = new BinaryReader(Reading(a))) using (var two = new BinaryReader(Reading(b))) {
+      if (one.BaseStream.Length != two.BaseStream.Length) return false;
+      for (;;) {
+        byte[] x = one.ReadBytes(1 << 16), y = two.ReadBytes(1 << 16);
+        if (x.Length != y.Length) return false;
+        for (int i = 0; i < x.Length; i++) if (x[i] != y[i]) return false;
+        if (x.Length == 0) return true;
+      }
+    }
   }
   /// <summary>The copies of one picture, oldest first. A key is name-time-size.</summary>
   static FileInfo[] Copies(string cache, string key, string type) {
