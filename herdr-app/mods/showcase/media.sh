@@ -139,6 +139,24 @@ thin() (
     while read -r old; do rm -f "$old" "${old%.*}.thumb.png" "${old%.*}.s.png"; done # not what is shown of an earlier one
 )
 png_size() { LC_ALL=C od -An -tu1 -j16 -N8 "$1" | awk 'NF { print ($1 * 256 + $2) * 65536 + $3 * 256 + $4, ($5 * 256 + $6) * 65536 + $7 * 256 + $8 }'; }
+# The other worktrees of a project, as Git keeps them: each is a whole copy, wherever a tool made it. None if the
+# folder has no files of its own in Git: then they are what it is there for.
+worktrees() (
+  cd "$1" || exit 0
+  git=.git
+  [ ! -f .git ] || git=$(sed -n 's/^gitdir: //p' .git)
+  [ -f "$git/index" ] || exit 0
+  if [ -f "$git/commondir" ]; then # it is a worktree itself
+    common=$(cat "$git/commondir")
+    case "$common" in /*) git=$common ;; *) git=$git/$common ;; esac
+  fi
+  for at in "$git"/worktrees/*/gitdir; do
+    [ -f "$at" ] || continue
+    tree=$(cat "$at")
+    case "$tree" in /*) ;; *) tree=${at%/*}/$tree ;; esac
+    [ ! -f "$tree" ] || (cd "${tree%/.git}" && pwd -P)
+  done | grep -vxF -- "$(pwd -P)"
+)
 
 case "$1" in
 root)
@@ -161,15 +179,20 @@ scan)
   shift 4
   kinds=$*
   set --
+  while IFS= read -r tree; do [ -z "$tree" ] || set -- "$@" -o -path "$tree"; done <<END
+$(worktrees "$dir" 2>/dev/null | sed 's/[][*?\\]/\\&/g')
+END
+  set -- "$@" \) -prune \) -o \( -type f -size +0 ! -name '._*' ! -name '~$*' \(
+  or=
   for ext in $(echo "$kinds" | tr ',' ' '); do
-    [ $# -gt 0 ] && set -- "$@" -o
-    set -- "$@" -iname "*.$ext"
+    set -- "$@" $or -iname "*.$ext"
+    or=-o
   done
   find "$dir" -maxdepth "$depth" \
     \( -type d \( -name node_modules -o -name .git -o -name .venv -o -name venv -o -name site-packages \
        -o -name __MACOSX -o -name Pods -o -name DerivedData -o -name .gradle -o -name .next -o -name .cache \
-       -o -path '*/build/intermediates' -o -path '*/.claude/worktrees' -o -path "$skip" \) -prune \) -o \
-    \( -type f -size +0 ! -name '._*' ! -name '~$*' \( "$@" \) -print0 \) 2>/dev/null |
+       -o -path '*/build/intermediates' -o -path '*/.claude/worktrees' -o -path "$skip" \
+       "$@" \) -print0 \) 2>/dev/null |
     facts | sort -rn | awk -v kinds="$kinds" -v limit="$LIMIT" '
       BEGIN { n = split(kinds, list, " "); for (k = 1; k <= n; k++) { m = split(list[k], types, ","); for (i = 1; i <= m; i++) kind[types[i]] = k } }
       { type = tolower($0); sub(/.*\./, "", type); if (kind[type] && seen[kind[type]]++ < limit) print }'

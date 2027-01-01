@@ -235,11 +235,32 @@ static class Showcase {
   // As in media.sh and common.js.
   static readonly HashSet<string> Skipped = new HashSet<string>(new[] { "node_modules", ".git", ".venv", "venv", "site-packages", "__MACOSX", "Pods", "DerivedData", ".gradle", ".next", ".cache", "$RECYCLE.BIN", "System Volume Information" }, StringComparer.OrdinalIgnoreCase);
 
+  /// <summary>The other worktrees of a project, as in media.sh.</summary>
+  static HashSet<string> Worktrees(string root) {
+    var trees = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+    try {
+      var git = Path.Combine(root, ".git");
+      if (File.Exists(git)) git = Path.Combine(root, File.ReadAllText(git).Trim().Substring("gitdir: ".Length));
+      if (!File.Exists(Path.Combine(git, "index"))) return trees;
+      var common = Path.Combine(git, "commondir");
+      if (File.Exists(common)) git = Path.Combine(git, File.ReadAllText(common).Trim());
+      var all = Path.Combine(git, "worktrees");
+      if (Directory.Exists(all)) foreach (var at in Directory.GetDirectories(all)) {
+        var file = Path.Combine(at, "gitdir");
+        if (!File.Exists(file)) continue;
+        var tree = Native(Path.Combine(at, File.ReadAllText(file).Trim()));
+        if (File.Exists(tree)) trees.Add(RealFolder(Path.GetDirectoryName(tree)));
+      }
+    } catch (Exception) { } // Git's files are not as expected: then the worktrees are listed too
+    return trees;
+  }
+
   static void Scan(string root, bool shallow, string skip, string[] kinds) {
     var kind = new Dictionary<string, int>();
     for (int k = 0; k < kinds.Length; k++) foreach (var type in kinds[k].Split(',')) kind[type] = k;
     var found = new List<KeyValuePair<long, string>>();
     skip = Native(skip);
+    var trees = Worktrees(Native(root));
     foreach (var _ in new DirectoryInfo(Native(root)).EnumerateFileSystemInfos()) break; // says why, if it may not look
     var folders = new Stack<KeyValuePair<DirectoryInfo, int>>();
     folders.Push(new KeyValuePair<DirectoryInfo, int>(new DirectoryInfo(Native(root)), 1));
@@ -250,7 +271,7 @@ static class Showcase {
           var dir = entry as DirectoryInfo;
           if (dir != null) {
             bool skipped = dir.Name == "intermediates" && at.Key.Name == "build" || dir.Name == "worktrees" && at.Key.Name == ".claude";
-            if (!shallow && at.Value < 8 && !skipped && !Skipped.Contains(dir.Name) && !Within(dir.FullName, skip) && !Link(dir)) folders.Push(new KeyValuePair<DirectoryInfo, int>(dir, at.Value + 1));
+            if (!shallow && at.Value < 8 && !skipped && !Skipped.Contains(dir.Name) && !trees.Contains(dir.FullName) && !Within(dir.FullName, skip) && !Link(dir)) folders.Push(new KeyValuePair<DirectoryInfo, int>(dir, at.Value + 1));
             continue;
           }
           if (!kind.ContainsKey(Type(entry.Name)) || Starts(entry.Name, "._") || Starts(entry.Name, "~$")) continue;

@@ -117,6 +117,39 @@ export async function keptWhileWritten(program: string, before: string[], cache:
   for (const { file, content } of kept) assert.ok(content?.equals(readFileSync(join(cache, file))), `${file} isn't what it says`);
 }
 
+/** Looks for pictures in projects with worktrees: they are left out, wherever they are, but nothing else is. */
+export function worktreesLeftOut(scan: (dir: string) => string) {
+  const dir = folder(), repo = join(dir, "repo [1]"), vars = env({ GIT_CONFIG_GLOBAL: join(dir, "none"), GIT_CONFIG_NOSYSTEM: "1" });
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd, env: vars, stdio: "pipe" });
+  const sees = (from: string, ...names: string[]) => assert.deepEqual(scan(from).split("\n").filter(Boolean).map(line => line.split("\t")[2]!).sort(), names.map(name => join(from, name).replaceAll("\\", "/")).sort());
+  mkdirSync(repo);
+  git(repo, "init", "-q");
+  write(join(repo, "art/one.png"), "abc");
+  git(repo, "add", ".");
+  git(repo, "commit", "-q", "-m", "a");
+  sees(repo, "art/one.png");
+  const trees = [".gemini/worktrees/a", ".worktrees/b c", "in [x]/c", "../outside"]; // also with what is special to find
+  trees.forEach((tree, i) => git(repo, "-c", `worktree.useRelativePaths=${i % 2 === 1}`, "worktree", "add", "-q", "-b", `b${i}`, tree));
+  sees(repo, "art/one.png");
+  write(join(repo, "in [x]/mine.png"), "abc");
+  write(join(repo, "in x/c/mine.png"), "abc");
+  write(join(repo, "sub/.git"), "gitdir: ../.git/modules/sub\n"); // a submodule is a part of the project
+  write(join(repo, "sub/part.png"), "abc");
+  sees(repo, "art/one.png", "in [x]/mine.png", "in x/c/mine.png", "sub/part.png");
+
+  const tree = join(repo, trees[0]!); // one of them is the project now, with another in it
+  git(tree, "worktree", "add", "-q", "-b", "inner", "made/here");
+  sees(tree, "art/one.png");
+  rmSync(join(tree, "made/here/.git")); // no longer one
+  sees(tree, "art/one.png", "made/here/art/one.png");
+
+  const hub = join(dir, "hub"); // a folder that is there to hold them
+  git(dir, "clone", "-q", "--bare", repo, join(hub, ".bare"));
+  write(join(hub, ".git"), "gitdir: ./.bare\n");
+  git(hub, "worktree", "add", "-q", "-b", "main2", "main2");
+  sees(hub, "main2/art/one.png");
+}
+
 /** The width and height that a PNG says it has. */
 export const size = (file: string) => { const b = readFileSync(file); return [b.readUInt32BE(16), b.readUInt32BE(20)]; };
 

@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, 
 import { join } from "node:path";
 import { test as each, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { type Env, REPO, WRITTEN, aiff, caf, copy, folder, keptWhileWritten, pdf, png, read, size, until, wav, write, writeAt } from "./helpers.ts";
+import { type Env, REPO, WRITTEN, aiff, caf, copy, folder, keptWhileWritten, pdf, png, read, size, until, wav, worktreesLeftOut, write, writeAt } from "./helpers.ts";
 
 const win = process.platform === "win32", test = (name: string, run: (t: TestContext) => void | Promise<void>) => each(name, { skip: !win }, run);
 const home = win ? folder() : "", app = join(home, "herdr app"), bin = join(app, "data/showcase/bin"), exe = join(bin, "showcase.exe");
@@ -146,6 +146,8 @@ test("scan lists the newest files of each kind", () => {
   assert.equal(good("scan", dir, "shallow", join(dir, "skip"), "mp3"), "");
   assert.match(bad("scan", join(dir, "gone"), "deep", dir, "png"), /gone/);
 });
+
+test("the other worktrees of a project are left out", () => worktreesLeftOut(dir => good("scan", dir, "deep", join(home, "none"), "png")));
 
 test("facts, locate and folder", () => {
   const dir = folder(), one = aged(write(join(dir, "Real/a b.txt"), "abc"), 10), line = `${Math.floor(statSync(one).mtimeMs / 1000)}\t3\t${slashes(one)}\n`;
