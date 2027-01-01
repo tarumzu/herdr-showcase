@@ -23,8 +23,9 @@
 #   media.sh play  <src> <from-seconds> <marker> [volume file]  starts playing, prints the pid
 #   media.sh stop  <pid> [marker]             stops a player started by "play"; creating the marker
 #                                             stops every player that was given it, even a later one
-#   media.sh volume <file> [text]             writes the volume file, which players look at all the time: how
-#                                             loud, 0 to 1, then what the view notes; prints what is in it
+#   media.sh setting <file> [text]            writes the text to the file if there is one, and prints what is in it.
+#                                             Players look at the volume file all the time: how loud, 0 to 1,
+#                                             then what the view notes
 #   media.sh open|reveal <file>               in the default app, or in the file manager
 #   media.sh copy  <text>                     to the clipboard
 #   media.sh language                         "ja" or "en"
@@ -203,11 +204,12 @@ bitmap)
   ;;
 full)
   # An agent may be writing it right now: then it is tried again. If that goes on, it is shown as it happens to be, but
-  # not under a name that counts as a version.
+  # not under a name that counts as a version. One that is empty is only begun, however long it stays so.
   for wait in 0.1 0.3 1 0 ''; do
     if [ -n "$wait" ]; then now=$(stamp "$2") name=$3; else now='' name=$3.now; fi
     if said=$(full "$2" "$name"); then echo "$said"; exit 0; else code=$?; fi
-    if [ -z "$wait" ] || [ "$(stamp "$2")" = "$now" ]; then break; fi
+    [ -n "$wait" ] || break
+    case "$now" in *-0) ;; *) [ "$(stamp "$2")" != "$now" ] || break ;; esac
     sleep "$wait"
   done
   exit "$code"
@@ -317,7 +319,7 @@ stop)
   case "$(ps -o command= -p "$2" 2>/dev/null)" in *"$PLAYER"*) kill "$2" ;; esac
   exit 0
   ;;
-volume)
+setting)
   if [ -n "$3" ]; then mkdir -p "$(dirname "$2")" && printf '%s\n' "$3" >"$2" || exit 1; fi
   cat "$2" 2>/dev/null
   exit 0
@@ -341,5 +343,5 @@ sweep)
   mkdir -p "$@" && find "$@" -type f -mtime +2 -delete 2>/dev/null
   exit 0
   ;;
-*) echo "usage: media.sh root|scan|facts|locate|folder|thumb|stash|before|bitmap|full|look|page|text|wave|play|stop|volume|hush|open|reveal|copy|language|inbox|sweep" >&2; exit 2 ;;
+*) echo "usage: media.sh root|scan|facts|locate|folder|thumb|stash|before|bitmap|full|look|page|text|wave|play|stop|setting|hush|open|reveal|copy|language|inbox|sweep" >&2; exit 2 ;;
 esac

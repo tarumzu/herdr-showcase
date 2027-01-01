@@ -106,6 +106,12 @@ export async function keptWhileWritten(program: string, before: string[], cache:
     assert.match(said, new RegExp(`^${name}-(1-1\\.now|\\d{9,}-\\d+)${w > 4096 ? "\\.s" : ""}\\.png ${w} ${h}\n$`));
     assert.equal(readdirSync(cache).length, all + 1);
   }
+  // One that is only begun: it is empty until there is something to write.
+  const src = write(join(dir, "begun.png"), ""), begun = ask("full", src, `${cache}/begun-1-1`), content = png(30, 20);
+  written.set(`begun ${content.length}`, content);
+  await sleep(500);
+  writeFileSync(src, content);
+  assert.match(await begun, /^begun-\d{9,}-\d+\.png 30 20\n$/);
   const kept = readdirSync(cache).flatMap(file => { const [, name, long] = file.match(/^(\w+)-\d+-(\d+)\.png$/) ?? []; return name ? [{ file, content: written.get(`${name} ${long}`) }] : []; });
   assert.ok(kept.length);
   for (const { file, content } of kept) assert.ok(content?.equals(readFileSync(join(cache, file))), `${file} isn't what it says`);

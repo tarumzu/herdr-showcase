@@ -12,11 +12,12 @@ import { FITTED, HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes
 const CACHE = "data/showcase/cache";
 const OPEN = "data/showcase/open"; // see inboxLoop
 const BARS = 72;
-const HEADER = 40, DETAILS = 44, ROW = 48, PAGER = 32, CAPTION = 20, MOST_PICKS = 4;
+const HEADER = 40, DETAILS = 44, ORDER = 30, ROW = 48, PAGER = 32, CAPTION = 20, MOST_PICKS = 4;
 const PLAYER_START = 250; // ms from asking for a player until it is heard
 
 let words = WORDS.en;
 let volume = volumeFrom(""), known = false; // one for all sounds, in all tabs; known once it is read or set
+let order = null; // of the list, in all tabs; null until it is read or chosen
 let fresh = true; // no copy of this version of the mod has started yet
 
 const hash = (text) => { let h = 5381; for (const c of text) h = ((h * 33) ^ c.codePointAt(0)) >>> 0; return h.toString(36); };
@@ -56,14 +57,18 @@ const files = (out) => out.split("\n").filter(Boolean).map(line => {
   return { path, mtime: Number(mtime), size: Number(size), kind: kindOf(path) ?? "other" };
 });
 
-const volumeFile = () => `${own()}/data/showcase/volume`;
+const volumeFile = () => `${own()}/data/showcase/volume`, orderFile = () => `${own()}/data/showcase/order`;
 let saving = null, unsaved = false;
 /** Players hear of it through the file, while they play. A slider moves faster than it is written: the last one counts. */
 async function saveVolume() {
   unsaved = true;
-  saving ??= (async () => { while (unsaved) { unsaved = false; await media("volume", volumeFile(), volumeText(volume)).catch(() => null); } })().finally(() => { saving = null; });
+  saving ??= (async () => { while (unsaved) { unsaved = false; await media("setting", volumeFile(), volumeText(volume)).catch(() => null); } })().finally(() => { saving = null; });
   await saving;
 }
+
+let ordering = Promise.resolve();
+/** One after the other, or a slow one could bring back what was chosen before. */
+const saveOrder = () => { ordering = ordering.then(() => media("setting", orderFile(), order)).catch(() => null); };
 
 /** Says why something didn't work: a program that is missing, or else `what`. */
 function complain(error, what) {
@@ -88,7 +93,8 @@ export default class Showcase extends View {
     this.handle = cx.focus_handle();
     this.listScroll = ScrollHandle.new();
     this.items = [];      // { path, mtime, size, kind }
-    this.extra = [];      // from outside the list: links, drops, commands, agents
+    this.extra = [];      // what was asked for, the latest first: links, drops, commands, agents. See shared()
+    this.ordered = order;
     this.given = null;    // what an agent asked to show: { path, at }, the latest until a newer file
     this.thumbs = {};     // key -> cached file, or false when it can't be drawn
     this.filter = "all";
@@ -124,8 +130,10 @@ export default class Showcase extends View {
     fresh = false;
     cx.spawn(async cx => {
       words = (await media("language").catch(() => "en")).trim() === "ja" ? WORDS.ja : WORDS.en;
-      const kept = known ? null : await media("volume", volumeFile()).catch(() => null);
+      const read = (file) => media("setting", file).catch(() => null);
+      const [kept, sorted] = await Promise.all([known ? null : read(volumeFile()), order ? null : read(orderFile())]);
       if (kept !== null && !known) { volume = volumeFrom(kept); known = true; }
+      order ??= sorted?.trim() === "shared" ? "shared" : "updated";
       this.worded = true;
       cx.notify();
     });
@@ -140,7 +148,7 @@ export default class Showcase extends View {
     if (p.file) cx.spawn(async cx => { await this.open(p.file, cx); });
     if (p.overlay) this.handle.focus();
     this.watchLoop(cx);
-    // Only the clock and playhead need this; it does nothing while no sound plays.
+    // For the clock and the playhead, and for the order of the list. Else it does nothing.
     cx.timer.every(250, cx => this.tick(cx));
     // On Linux Herdr doesn't watch folders that Git ignores, and that is where builds go.
     cx.timer.every(5000, cx => {
@@ -169,6 +177,7 @@ export default class Showcase extends View {
         if (this.where !== where || root === this.root) return; // another folder of the same project
         this.leave("loading", cx);
         this.root = root;
+        for (const e of this.extra) e.root ??= root;
         this.mode = mode;
         moved = true;
         this.found?.(); // it is watched from here on: a file made during the scan counts too
@@ -245,7 +254,7 @@ export default class Showcase extends View {
     if (!now && !top) this.stop(cx); // its file is gone, and there is nothing else
     if (!now || this.shown?.key !== keyOf(now)) this.marking = null; // what was there may be elsewhere now
     this.late = !this.sound.playing && (this.held !== null || this.before !== null || this.marking !== null); // what the pointer is on stays there
-    if (top && (!now || (!this.sound.playing && !this.late && (!this.passes(now) || (this.follow && now.path !== top.path))))) this.select(top, cx, false);
+    if (top && (!now || (!this.sound.playing && !this.late && (!this.passes(now) || (this.follow && now.path !== top.path))))) { this.select(top, cx, false); this.reveal(); }
     else if (now && this.shown?.key !== keyOf(now)) { // rewritten on disk
       const old = this.picks && (this.wanted ?? versionShown(this.shown)?.file); // stays chosen in the list
       this.show(now, cx);
@@ -314,12 +323,13 @@ export default class Showcase extends View {
     });
   }
 
+  ask(found) { this.extra = [...found.map(item => ({ ...item, root: this.root })), ...this.extra.filter(e => !found.some(f => f.path === e.path))].slice(0, 20); }
+
   async give(paths, at, cx) {
-    this.extra = [...paths.map((path) => ({ path, mtime: 0, size: 0, kind: kindOf(path) ?? "other" })), ...this.extra.filter(e => !paths.includes(e.path))].slice(0, 20);
-    await this.recheck();
-    const first = paths.find(path => this.extra.some(e => e.path === path));
-    if (!first) return;
-    this.given = { path: first, at };
+    const found = files(await media("facts", ...new Set(paths))); // in the same order, without those that don't exist
+    if (!found.length) return;
+    this.ask(found);
+    this.given = { path: found[0].path, at };
     this.follow = true;
     this.setPicks(null);
     this.filter = "all";
@@ -398,7 +408,7 @@ export default class Showcase extends View {
     if (path.startsWith("~/") || (windows() && path.startsWith("~\\"))) path = `${home()}${path.slice(1)}`;
     const [found] = files(await media("locate", path).catch(() => ""));
     if (!found) { notify({ title: "Showcase", body: words.missing(path), level: "error" }); return; }
-    this.extra = [found, ...this.extra.filter(e => e.path !== found.path)].slice(0, 20);
+    this.ask([found]);
     this.filter = "all";
     this.setPicks(null);
     this.select(found, cx);
@@ -409,10 +419,25 @@ export default class Showcase extends View {
 
   // ---- choosing
 
+  /** What was asked for while this project was shown, or is in it. The rest is there again when its project is. */
+  shared() { return this.extra.filter(e => e.root === this.root || (this.root !== null && e.path.startsWith(`${this.root}/`))); }
+  /** Every file once, the newest first. Or first what was asked for, the latest at the top, and then the others. */
   all() {
-    const known = new Set(this.items.map(i => i.path)), rest = [];
-    for (const item of [...this.extra, ...this.picks?.map(p => p.item) ?? []]) if (!known.has(item.path)) { known.add(item.path); rest.push(item); }
-    return [...rest, ...this.items];
+    const found = new Set(this.items.map(i => i.path)), ticked = this.picks?.map(p => p.item).filter(i => !found.has(i.path)) ?? [];
+    const all = [...new Map([...this.shared(), ...ticked, ...this.items].map(i => [i.path, i])).values()]; // in the place of the first, as the last has it
+    return order === "shared" ? all : all.sort((a, b) => b.mtime - a.mtime);
+  }
+  setOrder(to, cx) {
+    order = to;
+    saveOrder();
+    this.reorder(cx);
+  }
+  /** Each order has a latest file of its own. */
+  reorder(cx) {
+    this.ordered = order;
+    this.settle(cx);
+    this.reveal();
+    cx.notify();
   }
   passes(item) { return this.picks ? this.tickable(item) : this.filter === "all" || item.kind === this.filter; }
   visible() { return this.all().filter(i => this.passes(i)); }
@@ -431,10 +456,11 @@ export default class Showcase extends View {
     if (version) { this.wanted = version.file; this.turnToWanted(cx); } else this.toVersion(Infinity, cx);
   }
   reveal() { const at = this.rows().findIndex(r => this.chosen(r)); if (at >= 0) this.listScroll.scroll_to_item(at); }
+  /** The file to follow: the first in the list, so the one that was shared last, or the newest. What an agent asks for is shown in any case, until there is a newer one. */
   latest() {
-    const top = this.items.find(i => this.passes(i));
-    const { given } = this, asked = given && (!top || top.mtime <= given.at) ? this.visible().find(i => i.path === given.path) : null;
-    return asked ?? top ?? null;
+    const list = this.visible(), top = list[0] ?? null, { given } = this;
+    if (order === "shared" || !given || (top && top.mtime > given.at)) return top;
+    return list.find(i => i.path === given.path) ?? top;
   }
   current() { return this.all().find(i => i.path === this.selected) ?? null; }
 
@@ -677,6 +703,7 @@ export default class Showcase extends View {
   }
 
   tick(cx) {
+    if (this.ordered !== order) this.reorder(cx); // it was read, or chosen in another tab
     if (!this.sound.playing) return;
     const seen = `${clock(this.position())} ${Math.round(this.position() / (this.shown?.duration || 1) * 200)}`;
     if (this.held === null && this.position() >= (this.shown?.duration ?? 0)) { // while it is dragged, that decides how it goes on
@@ -1089,7 +1116,8 @@ export default class Showcase extends View {
     const list = this.rows(), item = this.current(), have = new Set(this.all().map(i => i.kind));
     const narrow = size.width < 340, pad = size.width >= 380 ? 8 : have.size < KINDS.length ? 5 : 3; // the header's buttons just fit at 300
     const rows = item ? clamp(Math.round(size.height * 0.36), ROW + 12, list.length * ROW + 12) : 0;
-    const box = { width: size.width - 24, height: size.height - HEADER - DETAILS - rows - 24 };
+    const choice = Boolean(item) && this.shared().length > 0; // without these both orders are the same
+    const box = { width: size.width - 24, height: size.height - HEADER - DETAILS - (choice ? ORDER : 0) - rows - 24 };
     return v_flex().id("showcase").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13).opacity(this.worded ? 1 : 0)
       .track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .on_mouse_down("left", () => {
@@ -1119,7 +1147,9 @@ export default class Showcase extends View {
         .when(Boolean(overlay), el => el.child(this.button("close", words.close, t, () => closeOverlay(overlay)))))
       .child(div().flex_1().min_h(0).p(12).child(this.preview(item, box, t)))
       .when(Boolean(item), el => el.child(this.details(item, size.width < 400, t))
-        .child(v_flex().id("list").h(rows).flex_none().p(6).border_t(1).border_color(t.border)
+        .when(choice, el => el.child(h_flex().id("order").h(ORDER).flex_none().px(narrow ? 8 : 12).gap(2).items_center().justify_end().border_t(1).border_color(t.border)
+          .children((["updated", "shared"]).map(to => this.button(`order-${to}`, words[to], t, cx => this.setOrder(to, cx), (order ?? "updated") === to)))))
+        .child(v_flex().id("list").h(rows).flex_none().p(6).when(!choice, el => el.border_t(1).border_color(t.border))
           .overflow_y_scroll().track_scroll(this.listScroll)
           .children(list.map(r => r.version ? this.versionRow({ ...r, version: r.version }, t) : this.row(r, t)))));
   }
