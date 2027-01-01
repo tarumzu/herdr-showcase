@@ -26,7 +26,7 @@ test("root is the repository's folder, and never a whole home folder or disk", (
 
 test("scan lists the newest files of each kind", () => {
   const dir = folder(), skip = join(dir, "cache");
-  const names = { "old.png": 30, "new one.PNG": 1, "deep/er/song.mp3": 10, "cache/copy.png": 0, "node_modules/x/logo.png": 0, ".git/x.png": 0, "code.js": 0, "empty.png": 0,
+  const names = { "old.png": 30, "new one.PNG": 1, "deep/er/song.mp3": 10, "cache/copy.png": 0, "node_modules/x/logo.png": 0, ".git/x.png": 0, ".git/index": 0, "code.js": 0, "empty.png": 0,
     "app/build/intermediates/half.png": 0, "app/build/outputs/app.apk": 20,
     ".claude/worktrees/w/art/copy.png": 0, ".claude/worktrees/w/.git": 0, "worktrees/mine.apk": 25 };
   for (const [name, minutes] of Object.entries(names)) { const path = write(join(dir, name), name === "empty.png" ? "" : "abc"); aged(path, minutes); }

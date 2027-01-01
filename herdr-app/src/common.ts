@@ -33,9 +33,9 @@ export const KINDS: { id: Kind; types: string }[] = [
   { id: "doc", types: "pdf md markdown txt csv tsv html htm docx xlsx pptx rtf" },
   { id: "other", types: "apk aab ipa zip dmg" }, // and any other file that is opened by hand
 ];
-const SKIPPED = /\/(node_modules|\.git|\.venv|venv|site-packages|__MACOSX|Pods|DerivedData|\.gradle|\.next|\.cache|build\/intermediates|\.claude\/worktrees)(\/|$)/;
-/** In a folder of the project where media.sh doesn't look either. The project itself may be in one, as a worktree is.
- *  Worktrees in other places aren't known here: what changes in them only makes it look once more. */
+const SKIPPED = /\/(node_modules|\.git|\.venv|venv|site-packages|__MACOSX|Pods|DerivedData|\.gradle|\.next|\.cache|build\/intermediates)(\/|$)/;
+/** In a folder of the project where media.sh doesn't look either. The project itself may be in one.
+ *  Worktrees aren't known here: what changes in them only makes it look once more. */
 export const skipped = (root: string, path: string) => SKIPPED.test(path.startsWith(root) ? path.slice(root.length) : path);
 export const HTML = /\.html?$/i, SVG = /\.svg$/i;
 export const MARKDOWN = /\.(md|markdown)$/i, PLAIN = /\.(txt|csv|tsv)$/i, PDF = /\.pdf$/i;

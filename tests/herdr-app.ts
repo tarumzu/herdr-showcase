@@ -173,6 +173,7 @@ export class App {
     symlinkSync(MOD, join(this.home, "mods/showcase"), "junction");
     if (made) cpSync(made, join(this.home, "data/showcase/bin"), { recursive: true });
     write(join(this.project, ".git/HEAD"), "ref: refs/heads/main\n");
+    write(join(this.project, ".git/index"), "DIRC");
   }
 
   /** Opens the view, as a copy of its own: nothing is left from the test before. */

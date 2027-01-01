@@ -177,9 +177,11 @@ Change the TypeScript, not them.
   or a whole disk: scan only its top level every 5 seconds, without watching.
 - Leave out folders such as `node_modules`, `.git` and build output. Judge a path by its place in the project: the
   project may itself be in such a folder. A file that an agent showed is kept up to date wherever it is.
-- Leave out the project's other worktrees too, as each is a whole copy. Git lists them in `.git/worktrees/*/gitdir`, so
-  no names of tools are needed. Keep submodules, the worktree that is the project itself, and everything if the folder
-  has no `index` in Git: it may be there only to hold worktrees.
+- Leave out worktrees too, as each is a whole copy, without a list of tools: `.worktrees`, any `worktrees` in a hidden
+  folder of the project, and elsewhere each folder whose `.git` file leads to the Git folder that the project has or
+  shares (`commondir`). Compare those as folders, not as text: a path may be typed in other upper and lower case. Keep
+  submodules, a plain folder called `worktrees`, and everything if the project has no files of its own in Git (no
+  `index`, or `bare = true`): it is there to hold worktrees.
 - When a folder is moved in or out, only its own path is reported, not the files in it.
 - Find the git root by walking up to `.git`. On a Mac without Apple's developer tools, `git` asks to
   install them.

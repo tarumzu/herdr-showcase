@@ -139,24 +139,17 @@ thin() (
     while read -r old; do rm -f "$old" "${old%.*}.thumb.png" "${old%.*}.s.png"; done # not what is shown of an earlier one
 )
 png_size() { LC_ALL=C od -An -tu1 -j16 -N8 "$1" | awk 'NF { print ($1 * 256 + $2) * 65536 + $3 * 256 + $4, ($5 * 256 + $6) * 65536 + $7 * 256 + $8 }'; }
-# The other worktrees of a project, as Git keeps them: each is a whole copy, wherever a tool made it. None if the
-# folder has no files of its own in Git: then they are what it is there for.
-worktrees() (
-  cd "$1" || exit 0
-  git=.git
-  [ ! -f .git ] || git=$(sed -n 's/^gitdir: //p' .git)
-  [ -f "$git/index" ] || exit 0
-  if [ -f "$git/commondir" ]; then # it is a worktree itself
-    common=$(cat "$git/commondir")
-    case "$common" in /*) git=$common ;; *) git=$git/$common ;; esac
-  fi
-  for at in "$git"/worktrees/*/gitdir; do
-    [ -f "$at" ] || continue
-    tree=$(cat "$at")
-    case "$tree" in /*) ;; *) tree=${at%/*}/$tree ;; esac
-    [ ! -f "$tree" ] || (cd "${tree%/.git}" && pwd -P)
-  done | grep -vxF -- "$(pwd -P)"
-)
+# The path in a file of Git's, which may start from the folder $2
+path_in() { to=$(sed 's/^gitdir: //' "$1"); case "$to" in /*) ;; *) to=$2/$to ;; esac; printf '%s\n' "$to"; }
+# Git's folder for the project $1, and the one that all its worktrees share: in each, .git is a file that leads there.
+git_of() {
+  own=$1/.git
+  [ ! -f "$own" ] || own=$(path_in "$own" "$1")
+  shared=$own
+  [ ! -f "$own/commondir" ] || shared=$(path_in "$own/commondir" "$own")
+}
+# As a pattern that only matches the text itself
+literal() { printf '%s\n' "$1" | sed 's/[][*?\\]/\\&/g'; }
 
 case "$1" in
 root)
@@ -178,21 +171,34 @@ scan)
   [ "$3" = shallow ] && depth=1
   shift 4
   kinds=$*
-  set --
-  while IFS= read -r tree; do [ -z "$tree" ] || set -- "$@" -o -path "$tree"; done <<END
-$(worktrees "$dir" 2>/dev/null | sed 's/[][*?\\]/\\&/g')
+  set -- -name node_modules -o -name .git -o -name .venv -o -name venv -o -name site-packages -o -name __MACOSX \
+    -o -name Pods -o -name DerivedData -o -name .gradle -o -name .next -o -name .cache \
+    -o -path '*/build/intermediates' -o -path "$skip"
+  # Worktrees as well, as each is a whole copy: where tools hide them by name, and elsewhere those of this project.
+  # Not if the project has no files of its own in Git: then it is there to hold them.
+  git_of "$dir"
+  project=$shared
+  if [ "$depth" -gt 1 ] && { [ ! -d "$own" ] || [ "$own" != "$shared" ] ||
+    { [ -f "$own/index" ] && ! grep -qsE '^[[:space:]]*bare *= *true' "$own/config" "$own/config.worktree"; }; }; then
+    set -- "$@" -o -name .worktrees -o -path "$(literal "$dir")*/.*/worktrees"
+    trees=
+    [ ! -d "$project" ] || trees=$(find "$dir" -mindepth 1 -maxdepth 5 -type d \( "$@" \) -prune -o -type f -name .git -print 2>/dev/null)
+    while IFS= read -r at; do
+      [ -n "$at" ] && [ "$at" != "$dir/.git" ] || continue
+      git_of "${at%/.git}"
+      # shellcheck disable=SC3013 # every sh here knows -ef, and the same folder may be written in two ways
+      [ ! "$shared" -ef "$project" ] || set -- "$@" -o -path "$(literal "${at%/.git}")"
+    done <<END
+$trees
 END
-  set -- "$@" \) -prune \) -o \( -type f -size +0 ! -name '._*' ! -name '~$*' \(
+  fi
+  set -- -type d \( "$@" \) -prune -o -type f -size +0 ! -name '._*' ! -name '~$*' \(
   or=
   for ext in $(echo "$kinds" | tr ',' ' '); do
     set -- "$@" $or -iname "*.$ext"
     or=-o
   done
-  find "$dir" -maxdepth "$depth" \
-    \( -type d \( -name node_modules -o -name .git -o -name .venv -o -name venv -o -name site-packages \
-       -o -name __MACOSX -o -name Pods -o -name DerivedData -o -name .gradle -o -name .next -o -name .cache \
-       -o -path '*/build/intermediates' -o -path '*/.claude/worktrees' -o -path "$skip" \
-       "$@" \) -print0 \) 2>/dev/null |
+  find "$dir" -mindepth 1 -maxdepth "$depth" "$@" \) -print0 2>/dev/null |
     facts | sort -rn | awk -v kinds="$kinds" -v limit="$LIMIT" '
       BEGIN { n = split(kinds, list, " "); for (k = 1; k <= n; k++) { m = split(list[k], types, ","); for (i = 1; i <= m; i++) kind[types[i]] = k } }
       { type = tolower($0); sub(/.*\./, "", type); if (kind[type] && seen[kind[type]]++ < limit) print }'
