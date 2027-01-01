@@ -18,6 +18,8 @@ type Point = { x: number; y: number };
 type Status = "loading" | "ready" | "error" | "remote" | "wsl";
 type Filter = "all" | Kind;
 type Order = "shared" | "updated";
+/** A file that was asked for, and the project that was shown then, if one was. */
+type Asked = Item & { root: string | null };
 
 const CACHE = "data/showcase/cache";
 const OPEN = "data/showcase/open"; // see inboxLoop
@@ -105,7 +107,8 @@ export default class Showcase extends View {
   declare handle: FocusHandle;
   declare listScroll: ScrollHandle;
   declare items: Item[];
-  declare extra: Item[];
+  declare extra: Asked[];
+  declare ordered: Order | null; // the order that this view goes by already
   declare given: { path: string; at: number } | null;
   declare thumbs: Record<string, string | false>;
   declare filter: Filter;
@@ -158,7 +161,8 @@ export default class Showcase extends View {
     this.handle = cx.focus_handle();
     this.listScroll = ScrollHandle.new();
     this.items = [];      // { path, mtime, size, kind }
-    this.extra = [];      // what was asked for, the latest first: links, drops, commands, agents
+    this.extra = [];      // what was asked for, the latest first: links, drops, commands, agents. See shared()
+    this.ordered = order;
     this.given = null;    // what an agent asked to show: { path, at }, the latest until a newer file
     this.thumbs = {};     // key -> cached file, or false when it can't be drawn
     this.filter = "all";
@@ -212,7 +216,7 @@ export default class Showcase extends View {
     if (p.file) cx.spawn(async cx => { await this.open(p.file, cx); });
     if (p.overlay) this.handle.focus();
     this.watchLoop(cx);
-    // Only the clock and playhead need this; it does nothing while no sound plays.
+    // For the clock and the playhead, and for the order of the list. Else it does nothing.
     cx.timer.every(250, cx => this.tick(cx));
     // On Linux Herdr doesn't watch folders that Git ignores, and that is where builds go.
     cx.timer.every(5000, cx => {
@@ -241,6 +245,7 @@ export default class Showcase extends View {
         if (this.where !== where || root === this.root) return; // another folder of the same project
         this.leave("loading", cx);
         this.root = root!;
+        for (const e of this.extra) e.root ??= root!;
         this.mode = mode!;
         moved = true;
         this.found?.(); // it is watched from here on: a file made during the scan counts too
@@ -386,12 +391,13 @@ export default class Showcase extends View {
     });
   }
 
+  ask(found: Item[]) { this.extra = [...found.map(item => ({ ...item, root: this.root })), ...this.extra.filter(e => !found.some(f => f.path === e.path))].slice(0, 20); }
+
   async give(paths: string[], at: number, cx: Context) {
-    this.extra = [...paths.map((path): Item => ({ path, mtime: 0, size: 0, kind: kindOf(path) ?? "other" })), ...this.extra.filter(e => !paths.includes(e.path))].slice(0, 20);
-    await this.recheck();
-    const first = paths.find(path => this.extra.some(e => e.path === path));
-    if (!first) return;
-    this.given = { path: first, at };
+    const found = files(await media("facts", ...new Set(paths))); // in the same order, without those that don't exist
+    if (!found.length) return;
+    this.ask(found);
+    this.given = { path: found[0]!.path, at };
     this.follow = true;
     this.setPicks(null);
     this.filter = "all";
@@ -470,7 +476,7 @@ export default class Showcase extends View {
     if (path.startsWith("~/") || (windows() && path.startsWith("~\\"))) path = `${home()}${path.slice(1)}`;
     const [found] = files(await media("locate", path).catch(() => ""));
     if (!found) { notify({ title: "Showcase", body: words.missing(path), level: "error" }); return; }
-    this.extra = [found, ...this.extra.filter(e => e.path !== found.path)].slice(0, 20);
+    this.ask([found]);
     this.filter = "all";
     this.setPicks(null);
     this.select(found, cx);
@@ -481,17 +487,25 @@ export default class Showcase extends View {
 
   // ---- choosing
 
+  /** What was asked for while this project was shown, or is in it. The rest is there again when its project is. */
+  shared() { return this.extra.filter(e => e.root === this.root || (this.root !== null && e.path.startsWith(`${this.root}/`))); }
   /** Every file once, the newest first. Or first what was asked for, the latest at the top, and then the others. */
   all() {
     const found = new Set(this.items.map(i => i.path)), ticked = this.picks?.map(p => p.item).filter(i => !found.has(i.path)) ?? [];
-    const all = [...new Map([...this.extra, ...ticked, ...this.items].map(i => [i.path, i])).values()]; // in the place of the first, as the last has it
+    const all = [...new Map([...this.shared(), ...ticked, ...this.items].map(i => [i.path, i])).values()]; // in the place of the first, as the last has it
     return order === "shared" ? all : all.sort((a, b) => b.mtime - a.mtime);
   }
   setOrder(to: Order, cx: Context) {
     order = to;
     saveOrder();
-    this.settle(cx); // each has a latest file of its own
+    this.reorder(cx);
+  }
+  /** Each order has a latest file of its own. */
+  reorder(cx: Context) {
+    this.ordered = order;
+    this.settle(cx);
     this.reveal();
+    cx.notify();
   }
   passes(item: Item) { return this.picks ? this.tickable(item) : this.filter === "all" || item.kind === this.filter; }
   visible() { return this.all().filter(i => this.passes(i)); }
@@ -510,12 +524,11 @@ export default class Showcase extends View {
     if (version) { this.wanted = version.file; this.turnToWanted(cx); } else this.toVersion(Infinity, cx);
   }
   reveal() { const at = this.rows().findIndex(r => this.chosen(r)); if (at >= 0) this.listScroll.scroll_to_item(at); }
-  /** The file to follow: the one that was shared last, or the newest. What an agent asks for is shown in any case, until there is a newer one. */
+  /** The file to follow: the first in the list, so the one that was shared last, or the newest. What an agent asks for is shown in any case, until there is a newer one. */
   latest() {
-    if (order === "shared") return this.visible()[0] ?? null;
-    const top = this.items.find(i => this.passes(i));
-    const { given } = this, asked = given && (!top || top.mtime <= given.at) ? this.visible().find(i => i.path === given.path) : null;
-    return asked ?? top ?? null;
+    const list = this.visible(), top = list[0] ?? null, { given } = this;
+    if (order === "shared" || !given || (top && top.mtime > given.at)) return top;
+    return list.find(i => i.path === given.path) ?? top;
   }
   current() { return this.all().find(i => i.path === this.selected) ?? null; }
 
@@ -758,6 +771,7 @@ export default class Showcase extends View {
   }
 
   tick(cx: Context) {
+    if (this.ordered !== order) this.reorder(cx); // it was read, or chosen in another tab
     if (!this.sound.playing) return;
     const seen = `${clock(this.position())} ${Math.round(this.position() / (this.shown?.duration || 1) * 200)}`;
     if (this.held === null && this.position() >= (this.shown?.duration ?? 0)) { // while it is dragged, that decides how it goes on
@@ -1170,7 +1184,7 @@ export default class Showcase extends View {
     const list = this.rows(), item = this.current(), have = new Set(this.all().map(i => i.kind));
     const narrow = size.width < 340, pad = size.width >= 380 ? 8 : have.size < KINDS.length ? 5 : 3; // the header's buttons just fit at 300
     const rows = item ? clamp(Math.round(size.height * 0.36), ROW + 12, list.length * ROW + 12) : 0;
-    const choice = Boolean(item) && this.extra.length > 0; // without these both orders are the same
+    const choice = Boolean(item) && this.shared().length > 0; // without these both orders are the same
     const box = { width: size.width - 24, height: size.height - HEADER - DETAILS - (choice ? ORDER : 0) - rows - 24 };
     return v_flex().id("showcase").size_full().min_h(0).overflow_hidden().bg(t.background).text_color(t.foreground).text_size(13).opacity(this.worded ? 1 : 0)
       .track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))

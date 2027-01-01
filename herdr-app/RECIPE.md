@@ -71,7 +71,7 @@ be previewed, and a program that has to be installed first.
   as well, until there is a newer file. With Shared first, the shared files are at the top, the last one first and up to 20
   of them, and the others below. Latest then follows the top one, so a file that is only saved doesn't take its place,
   unless none was shared yet. The choice is one for all tabs, kept for the next time in `data/showcase/order`. Which files were
-  shared isn't kept. When another file takes over the preview, the list scrolls to it.
+  shared isn't kept, and each project has its own: in another one only those that are in it count. When another file takes over the preview, the list scrolls to it.
 - **Changed files:** a file rewritten on disk is loaded again. A deleted one leaves the list.
 - **Clicks:** a row shows that file. A picture or page switches between fitted and actual size. A video opens in the default app. The waveform seeks. The
   seek bar moves the position when it is let go, the volume bar is heard at once. Dragged to nothing it mutes, and
