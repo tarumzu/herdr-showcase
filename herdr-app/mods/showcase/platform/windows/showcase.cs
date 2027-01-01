@@ -399,7 +399,7 @@ static class Showcase {
     foreach (var dir in dirs) {
       Directory.CreateDirectory(dir);
       foreach (var file in new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories))
-        if (file.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-2)) try { file.Delete(); } catch (Exception) { } // in use
+        if (file.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-3)) try { file.Delete(); } catch (Exception) { } // in use
     }
   }
 

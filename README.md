@@ -506,7 +506,7 @@ only. The parts for the others follow their documentation but haven't been tried
   more files of each kind: not what Git put there, or what the project has as well. What an agent shows you always comes
   up, and a terminal inside a worktree lists all the files of that worktree.
 - Earlier versions are the ones Showcase saw while it was open, of pictures up to 10 MB and of documents you looked at.
-  It keeps up to ten of each, for about two days.
+  It keeps up to ten of each, for about three days.
 - Text is shown up to 64 KB. What is inside a package isn't shown.
 - A program or script that an agent shows you can be read, but not opened from here, as that would run it.
 - A file that is only in iCloud or OneDrive has no small picture in the list until it is downloaded.
@@ -516,7 +516,7 @@ only. The parts for the others follow their documentation but haven't been tried
 
 **What it touches.** Showcase doesn't use the network. It reads the files it lists, plus any you or an agent open in
 it, and runs programs of your system, the ones named under [Set up](#set-up), and Herdr's own. Copies for display
-and for comparing are kept in `~/.config/herdr-app/data/showcase`, or for the TUI in the plugin's state folder. Those older than two days are deleted the next time it opens.
+and for comparing are kept in `~/.config/herdr-app/data/showcase`, or for the TUI in the plugin's state folder. Those older than three days are deleted the next time it opens.
 
 **To remove it** from the desktop app, delete `~/.config/herdr-app/mods/showcase` and
 `~/.config/herdr-app/data/showcase`. From the TUI, run `herdr plugin uninstall tarumzu.showcase`. Then take out

@@ -300,10 +300,10 @@ test("copy takes the path as Windows writes it", () => {
 
 test("inbox and sweep", () => {
   const dir = folder(), box = join(dir, "open/tab"), old = write(join(dir, "cache/old.png"), "x");
-  aged(old, 47 * 60);
+  aged(old, 71 * 60);
   good("sweep", join(dir, "cache"), join(dir, "open"));
   assert.ok(existsSync(old));
-  aged(old, 49 * 60);
+  aged(old, 73 * 60);
   good("sweep", join(dir, "cache"), join(dir, "open"));
   assert.ok(!existsSync(old));
   assert.equal(good("inbox", box, "p 1"), "");

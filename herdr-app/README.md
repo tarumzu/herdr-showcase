@@ -30,7 +30,7 @@ Then press `Ctrl+Shift+P` (`Cmd+Shift+P` on macOS), type `showcase`, and choose 
   write to your project.
 - **It runs** programs of your system, and `git` only to read. On Windows it first makes a small program from
   [its source](mods/showcase/platform/windows/showcase.cs), and again after an update, with the compiler that is part of Windows.
-- **It keeps** copies for display and for comparing in `~/.config/herdr-app/data/showcase`. Those older than two days
+- **It keeps** copies for display and for comparing in `~/.config/herdr-app/data/showcase`. Those older than three days
   are deleted the next time it opens.
 
 Nothing outside of Herdr is changed. Two extras would do that, and they are [up to you](../README.md#set-up): files that
