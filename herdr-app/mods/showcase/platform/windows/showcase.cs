@@ -263,7 +263,7 @@ static class Showcase {
   }
 
   /// <summary>A folder to look into. Made is when its worktree was made: 0 in none, and MaxValue in what is left of one.</summary>
-  class Place { public DirectoryInfo Dir; public int Depth; public long Made; }
+  class Folder { public DirectoryInfo Dir; public int Depth; public long Made; }
   class Listed { public string Line, Name; public long Time, Made; public int Kind; public bool Loose; }
 
   static void Scan(string root, bool shallow, string skip, string[] kinds) {
@@ -277,8 +277,8 @@ static class Showcase {
     string project = null;
     bool holds = false; // there to hold worktrees: they are like any other folder then
     try { var git = GitOf(start.FullName); project = git[1]; holds = git[0] == git[1] && Directory.Exists(git[0]) && Bare(git[0]); } catch (Exception) { } // not as Git writes it
-    var folders = new Stack<Place>();
-    folders.Push(new Place { Dir = start, Depth = 1 });
+    var folders = new Stack<Folder>();
+    folders.Push(new Folder { Dir = start, Depth = 1 });
     while (folders.Count > 0) {
       var at = folders.Pop();
       try {
@@ -291,7 +291,7 @@ static class Showcase {
               if (dir.Name == ".worktrees" || dir.Name == "worktrees" && dir.FullName.Substring(start.FullName.Length).Contains("\\.")) made = long.MaxValue;
               if (Worktree(dir.FullName, made == long.MaxValue, start.FullName, project)) made = Seconds(File.GetLastWriteTimeUtc(Path.Combine(dir.FullName, ".git")));
             }
-            folders.Push(new Place { Dir = dir, Depth = at.Depth + 1, Made = made });
+            folders.Push(new Folder { Dir = dir, Depth = at.Depth + 1, Made = made });
             continue;
           }
           var type = Type(entry.Name);
