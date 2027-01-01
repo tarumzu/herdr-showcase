@@ -302,14 +302,13 @@ export default class Showcase extends View {
 
   // Files from outside the list aren't watched: see which still exist, and as what.
   async recheck() {
-    const asked = [...this.extra, ...this.picks ?? []].map(e => e.path);
+    const before = this.extra, asked = [...before, ...this.picks ?? []].map(e => e.path);
     if (!asked.length) return;
     const out = await media("facts", ...asked).catch(() => null);
     if (out === null) return;
     const found = new Map(files(out).map(f => [f.path, f]));
-    // Others may have come in meanwhile: they stay.
-    // What is gone is only hidden, as a build may make it again.
-    this.extra = this.extra.map(e => { const f = found.get(e.path); return f ? { ...e, mtime: f.mtime, size: f.size, gone: false } : asked.includes(e.path) ? { ...e, gone: true } : e; });
+    // What came in meanwhile stays as it is. What is gone is only hidden, as a build may make it again.
+    this.extra = this.extra.map(e => { const f = found.get(e.path); return !before.includes(e) ? e : f ? { ...e, mtime: f.mtime, size: f.size, gone: false } : { ...e, gone: true }; });
     if (!this.picks?.length) return;
     const picks = this.picks.filter(p => p.version || found.has(p.path) || !asked.includes(p.path));
     for (const pick of picks) { const f = found.get(pick.path); if (f) pick.item = { ...pick.item, mtime: f.mtime, size: f.size }; }

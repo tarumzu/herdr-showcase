@@ -266,6 +266,30 @@ test("files that are gone don't push out those that were shown before them", asy
   await app.lists(">last.png", "0.png", "kept.png", "one.png"); // back in its place
 });
 
+test("a file that is shown again isn't hidden by an older answer", async () => {
+  const app = await pictures("one.png"), file = write(join(app.dir, "elsewhere/given.png"), png(80, 40)), soon = Date.now() / 1000 + 5;
+  await ask(app, file);
+  await app.until(() => app.rows.length === 2);
+  rmSync(file);
+  app.changed("one.png");
+  await app.lists(">one.png");
+  const run = app.exec.bind(app);
+  let asked = false, answer = () => {};
+  const late = new Promise<void>(go => { answer = go; });
+  app.exec = async (program, args, timeout) => {
+    const ran = await run(program, args, timeout);
+    if (args.includes("facts") && !asked) { asked = true; await late; }
+    return ran;
+  };
+  app.make("two.png", png(60, 30));
+  await app.until(() => asked); // it was looked for, and wasn't there
+  utimesSync(write(file, png(81, 40)), soon, soon);
+  await ask(app, file, file); // twice, as the same request in the same second would pass for the one before
+  await app.lists(">given.png", "one.png");
+  answer();
+  await app.lists(">given.png", "two.png", "one.png");
+});
+
 test("a file isn't missed that is made while another project comes in", async () => {
   const app = await pictures("one.png"), other = join(app.dir, "other"), there = /^scan .*other/;
   write(join(other, ".git/HEAD"), "ref: refs/heads/main\n");
