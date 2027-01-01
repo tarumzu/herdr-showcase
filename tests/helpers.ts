@@ -236,6 +236,8 @@ export function worktrees(scan: (dir: string, more?: Env) => string) {
   for (const args of [["merge"], ["pull", "--no-rebase", "."], ["merge", "--no-ff"], ["reset", "--hard"], ["checkout", "--detach"], ["cherry-pick"]]) check(app, ["mine.png"], at => git(at, ...args, more));
   for (const args of [["merge", more], ["rebase", more], ["pull", "--rebase", ".", `${more}:copy`]]) check(app, ["mine.png"], at => { commit(at); git(at, ...args); });
   check(app, ["mine.png"], at => { commit(at); git(at, "checkout", more); git(at, "checkout", "-"); }); // away from it, and back
+  branch(app, "kept", { ".any/worktrees/w/kept.png": "abcd" }); // a place for worktrees, but it is in Git
+  check(app, ["mine.png"], at => git(at, "merge", "kept"));
   check(app, ["mine.png", "new.png"], at => { commit(at); write(join(at, "new.png"), "abcd"); commit(at, "--amend"); });
   check(app, ["mine.png", two], at => { git(at, "merge", more); write(join(at, two), "changed"); });
   check(app, ["mine.png", three], at => { git(at, "merge", more); git(at, "rm", "-q", two); git(at, "commit", "-q", "-m", "a"); write(join(at, three), "added"); git(at, "add", three); });
@@ -252,6 +254,7 @@ export function worktrees(scan: (dir: string, more?: Env) => string) {
     git(at, "checkout", "-q", "--orphan", `empty${done}`);
     if (done) commit(at); else git(at, "add", ".");
     git(at, "config", "grep.patternType", "fixed");
+    git(at, "config", "log.showRoot", "false");
   });
   check(app, ["late.png"], at => { // nothing tells that, so it goes by the time
     git(at, "config", "core.logAllRefUpdates", "false");

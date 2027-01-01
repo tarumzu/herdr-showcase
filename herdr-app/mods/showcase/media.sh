@@ -172,7 +172,7 @@ within() {
   return 1
 }
 # Asks Git about the folder $tree. This runs nothing that the project's settings name, and fetches nothing.
-ask() { GIT_ALLOW_PROTOCOL=none git -C "$tree" --icase-pathspecs -c core.fsmonitor=false -c log.showSignature=false "$@" 2>/dev/null; }
+ask() { GIT_ALLOW_PROTOCOL=none git -C "$tree" --icase-pathspecs -c core.fsmonitor=false -c log.showSignature=false -c log.showRoot=true "$@" 2>/dev/null; }
 # What is added there and not in the commit $1. Before the first commit, that is all.
 added() { ask diff-index --cached --name-only -z "$1" || ask ls-files -z; }
 # Of the .git files in a list, those in other worktrees of the project $1, or of one in it: until when all that is there counts
@@ -287,10 +287,10 @@ scan)
         for (i = 1; i <= trees; i++) if (index(path, tree[i]) == 1 && (!at || length(tree[i]) > length(tree[at]))) at = i
         home = at ? substr(tree[at], 1, length(tree[at]) - 1) : ENVIRON["DIR"]
         place = substr(path, length(home) + 1) # with a slash first
+        if (at && ($1 + 0 <= until[at] || busy[at] != "" && $1 + 0 >= busy[at] + 0 || has[at, place] == $1 "\t" $2)) next
         # Where tools hide them there are also clones, and what is left of a worktree. Git is not asked about those.
         if (!holds && match(place, /\/\.(.*\/)?worktrees\/[^\/]+\//)) to = home substr(place, 1, RSTART - 1) substr(place, RSTART + RLENGTH - 1)
         else if (!at) { to = ""; ours[path] = $2 }
-        else if ($1 + 0 <= until[at] || busy[at] != "" && $1 + 0 >= busy[at] + 0 || has[at, place] == $1 "\t" $2) next
         else to = from[at] place
         line[++count] = $0; file[count] = path; size[count] = $2; is[count] = kind[type]; twin[count] = to
       }

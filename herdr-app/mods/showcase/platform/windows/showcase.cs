@@ -259,7 +259,7 @@ static class Showcase {
     // Windows would look for it in the folder that this runs in first.
     var program = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';').Select(at => at.Trim(' ', '"')).Where(at => at.Contains(@":\")).Select(at => Path.Combine(at, "git.exe")).FirstOrDefault(File.Exists);
     if (program == null) return null;
-    var start = new ProcessStartInfo(program, Line(new[] { "-C", dir, "--icase-pathspecs", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false" }.Concat(arguments))) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Utf8 };
+    var start = new ProcessStartInfo(program, Line(new[] { "-C", dir, "--icase-pathspecs", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false", "-c", "log.showRoot=true" }.Concat(arguments))) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Utf8 };
     foreach (var name in new[] { "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE" }) start.EnvironmentVariables.Remove(name);
     start.EnvironmentVariables["GIT_ALLOW_PROTOCOL"] = "none";
     using (var p = Process.Start(start)) {
@@ -353,11 +353,11 @@ static class Showcase {
           if (facts[1] == "0") continue;
           var file = new Listed { Line = line, File = entry.FullName, Time = long.Parse(facts[0]), Size = long.Parse(facts[1]), Kind = kind[type] };
           string home = at.In.TrimEnd('\\'), place = file.File.Substring(home.Length);
+          if (at.Tree != null && at.Tree.Put(Slashes(place.Substring(1)), file.Time, file.Size)) continue;
           // Where tools hide them there are also clones, and what is left of a worktree. Git isn't asked about those.
           var copy = holds ? Match.Empty : Hidden.Match(place);
           if (copy.Success) file.Twin = home + place.Remove(copy.Index, copy.Length - 1);
           else if (at.Tree == null) ours[file.File] = file.Size;
-          else if (at.Tree.Put(Slashes(place.Substring(1)), file.Time, file.Size)) continue;
           else file.Twin = at.Tree.Home + place;
           found.Add(file);
         }
