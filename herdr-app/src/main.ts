@@ -19,7 +19,7 @@ type Status = "loading" | "ready" | "error" | "remote" | "wsl";
 type Filter = "all" | Kind;
 type Order = "shared" | "updated";
 /** A file that was asked for, and the project that was shown then, if one was. */
-type Asked = Item & { root: string | null };
+type Asked = Item & { root: string | null; gone?: boolean };
 
 const CACHE = "data/showcase/cache";
 const OPEN = "data/showcase/open"; // see inboxLoop
@@ -308,7 +308,8 @@ export default class Showcase extends View {
     if (out === null) return;
     const found = new Map(files(out).map(f => [f.path, f]));
     // Others may have come in meanwhile: they stay.
-    this.extra = this.extra.filter(e => found.has(e.path) || !asked.includes(e.path)).map(e => { const f = found.get(e.path); return f ? { ...e, mtime: f.mtime, size: f.size } : e; });
+    // What is gone is only hidden, as a build may make it again.
+    this.extra = this.extra.map(e => { const f = found.get(e.path); return f ? { ...e, mtime: f.mtime, size: f.size, gone: false } : asked.includes(e.path) ? { ...e, gone: true } : e; });
     if (!this.picks?.length) return;
     const picks = this.picks.filter(p => p.version || found.has(p.path) || !asked.includes(p.path));
     for (const pick of picks) { const f = found.get(pick.path); if (f) pick.item = { ...pick.item, mtime: f.mtime, size: f.size }; }
@@ -491,7 +492,7 @@ export default class Showcase extends View {
   // ---- choosing
 
   /** What was asked for while this project was shown, or is in it. The rest is there again when its project is. */
-  shared() { return this.extra.filter(e => e.root === this.root || (this.root !== null && e.path.startsWith(`${this.root}/`))); }
+  shared() { return this.extra.filter(e => !e.gone && (e.root === this.root || (this.root !== null && e.path.startsWith(`${this.root}/`)))); }
   /** Every file once, the newest first. Or first what was asked for, the latest at the top, and then the others. */
   all() {
     const found = new Set(this.items.map(i => i.path)), ticked = this.picks?.map(p => p.item).filter(i => !found.has(i.path)) ?? [];

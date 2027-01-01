@@ -233,7 +233,7 @@ test("a worktree's files are left out of its project, unless one is asked for", 
   await app.lists(">five.png", "four.png", "two.png", "old.png");
 });
 
-test("a file that was shown from a worktree goes with the worktree", async () => {
+test("a file that was shown from a worktree goes with the worktree, and comes back with it", async () => {
   const app = await pictures("one.png"), tree = ".claude/worktrees/w";
   await ask(app, app.make(`${tree}/art/two.png`, png(60, 30)));
   await app.lists(">two.png", "one.png");
@@ -241,6 +241,10 @@ test("a file that was shown from a worktree goes with the worktree", async () =>
   rmSync(join(app.project, tree), { recursive: true });
   app.changed(tree); // only the folder is reported
   await app.lists(">one.png");
+  assert.ok(!app.has("order")); // nothing shared is left
+  app.make(`${tree}/art/two.png`, png(61, 30), -5); // made again, by a build
+  await app.lists(">two.png", "one.png");
+  await app.until(() => app.about.includes("61×30"));
 });
 
 test("a file isn't missed that is made while another project comes in", async () => {
