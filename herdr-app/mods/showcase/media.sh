@@ -33,7 +33,7 @@
 #   media.sh language                         "ja" or "en"
 #   media.sh hush                            stops every player
 #   media.sh inbox <file> <pane>              notes the pane in <file>.pane; the file's mtime, then its lines
-#   media.sh sweep <dir>...                   makes the folders, deletes files in them older than two days
+#   media.sh sweep <dir>...                   makes the folders, deletes files in them older than three days
 here=$(cd "$(dirname "$0")" && pwd)
 LIMIT=30
 MOST_MADE=10 # of each kind, from the worktrees of a project

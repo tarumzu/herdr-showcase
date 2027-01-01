@@ -23,6 +23,19 @@ first, and they are listed there.
 
 Then press `Ctrl+Shift+P` (`Cmd+Shift+P` on macOS), type `showcase`, and choose **Showcase: Open beside**.
 
+## What it touches
+
+- **No network.** Nothing is sent, and nothing is fetched.
+- **It reads** the files of your terminal's project that it lists, and any that you or an agent open in it. It doesn't
+  write to your project.
+- **It runs** programs of your system, and `git` only to read. On Windows it first makes a small program from
+  [its source](mods/showcase/platform/windows/showcase.cs), and again after an update, with the compiler that is part of Windows.
+- **It keeps** copies for display and for comparing in `~/.config/herdr-app/data/showcase`. Those older than three days
+  are deleted the next time it opens.
+
+Nothing outside of Herdr is changed. Two extras would do that, and they are [up to you](../README.md#set-up): files that
+agents open come up in Showcase, and so do the pictures that they look at.
+
 ## More
 
 - [Everything it does](../README.md), with the kinds of files and the [keys](../README.md#keys)

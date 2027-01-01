@@ -157,7 +157,7 @@ Change the TypeScript, not them.
 ## Watch out
 
 - `image()` only reads files inside Herdr's folder and doesn't follow links. Copy what you show to
-  `data/showcase/cache`, named by path, time and size, and delete copies older than two days.
+  `data/showcase/cache`, named by path, time and size, and delete copies older than three days.
 - Opening the pane moves the focus to it, so "the focused terminal" is gone at once. Fall back to the
   terminal used last, then to the first one in the tab, or it stays on "looking" forever.
 - `afplay` can't start partway through a file, so seeking needs `AVAudioPlayer`. That refuses the Ogg
