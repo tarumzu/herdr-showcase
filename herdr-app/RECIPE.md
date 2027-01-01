@@ -175,6 +175,38 @@ Change the TypeScript, not them.
   which is lost when another file replaces it: focus the view again, if its pane is the focused one.
 - Start `watchFolder` before the scan, or a file made in between is missed. Never walk a home folder
   or a whole disk: scan only its top level every 5 seconds, without watching.
+- Leave out folders such as `node_modules`, `.git` and build output. Judge a path by its place in the project: the
+  project may itself be in such a folder. A file that an agent showed is kept up to date wherever it is.
+- Other worktrees in the project are whole copies, as new as the worktree: they would fill the list. Agents work there
+  too, so list what was made there, up to ten files of each kind beside the 30.
+  - Know a worktree by its `.git` file, which leads to `worktrees/<name>` in a Git folder, without a list of tools. It
+    counts in `.worktrees` and in any `worktrees` in a hidden folder, even if that Git folder isn't found, as with a path
+    from a container. Elsewhere it counts if its `commondir` is the project's own or that of a project in the same
+    folder. Compare those as folders, not as text: a path may be typed in other upper and lower case. In such a place
+    there are also copies without a `.git` file, as a clone or what is left of a worktree. Compare those with the project.
+  - What Git put there wasn't made there. Git knows: its index has the time and size that each file had when it was
+    written (`ls-files --debug`). One that still has both wasn't made there, unless it was added (`diff-index --cached`)
+    or committed there, which the worktree's own log tells (`log -g`). Don't go by times alone: Git notes a merge when it
+    begins and a checkout when it ends, and a rebase also writes the agent's files again.
+  - What a merge or cherry-pick brings in is added, too, if it stops at a conflict. It is the same as in `MERGE_HEAD` or
+    `CHERRY_PICK_HEAD` then. In the log, `commit (cherry-pick)` isn't a commit of the agent's own.
+  - While Git writes files, its folder for the worktree has an `index.lock`, and the index tells nothing of them yet:
+    leave out what is newer than the lock, or the list would jump to it. Nothing tells when Git is done: as long as
+    something was left out for that, look again every 5 seconds. A lock older than ten minutes was left behind.
+  - Git may run programs that the settings of a project name, and fetch what is missing. Turn off `core.fsmonitor` and
+    `log.showSignature`, allow no protocol, and don't let it compare what is in the files, which calls filters. On a Mac,
+    see with `xcode-select -p` whether `/usr/bin/git` is more than a note to install it. On Windows look for `git.exe` in
+    `PATH` yourself, or one in the folder that this runs in would be started.
+  - If Git can't be asked, as in a worktree that was made in a container, or keeps no log there, all files count as
+    checked out that are no more than ten seconds newer than its `.git` file.
+  - Leave out what is the same in the project that the worktree belongs to, at the same place: tests and builds write
+    hundreds of files again as they were. Compare what is in them if they are as long, as a package or a text can change
+    and stay so. Once five of a kind were the same, take the others for the same, too.
+  - Look two folders deeper than usual where worktrees are kept: a project only begins there after two or three.
+  - Submodules (they have a `.git` file, but no `commondir`), worktrees of a project somewhere else, and a plain folder
+    called `worktrees` are like any other folder. So is everything in a project without files of its own in Git (no
+    `index`, or `bare = true`): it holds worktrees. Of a submodule in a worktree, what the project doesn't have as well
+    counts as made there.
 - When a folder is moved in or out, only its own path is reported, not the files in it.
 - Find the git root by walking up to `.git`. On a Mac without Apple's developer tools, `git` asks to
   install them.

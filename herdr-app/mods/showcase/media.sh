@@ -3,10 +3,12 @@
 # "needs: <name>" among the errors says which program is missing.
 #   media.sh root  <dir>                      repo root of dir (or dir), and "deep" or "shallow"
 #   media.sh scan  <dir> <deep|shallow> <skip> <types>...  "mtime<TAB>size<TAB>path", newest first;
-#                                             each argument is one kind ("png,jpg") with its own limit
+#                                             each argument is one kind ("png,jpg") with its own limit.
+#                                             Then "busy" if something was left out that Git may just be writing
 #   media.sh facts <file>...                  the same for these files, without those that are gone
 #   media.sh locate <file>                    the same for one file, by the real path of its folder
 #   media.sh folder <path>...                 succeeds if one of them is a folder
+#   media.sh same  <file> <file>              succeeds if what is in both is the same
 #   media.sh thumb <src> <out.png> <edge>     small picture for the list
 #   media.sh full  <src> <out-without-ext>    copy to show: "<file name> <width> <height>"
 #   media.sh stash <cache> (<src> <key>)...   copies to compare with later, <cache>/<key>.<type>; not of big files
@@ -34,6 +36,7 @@
 #   media.sh sweep <dir>...                   makes the folders, deletes files in them older than two days
 here=$(cd "$(dirname "$0")" && pwd)
 LIMIT=30
+MOST_MADE=10 # of each kind, from the worktrees of a project
 MAX_EDGE=4096
 MAX_TEXT=65536
 MAX_STASH=10000000
@@ -139,6 +142,88 @@ thin() (
     while read -r old; do rm -f "$old" "${old%.*}.thumb.png" "${old%.*}.s.png"; done # not what is shown of an earlier one
 )
 png_size() { LC_ALL=C od -An -tu1 -j16 -N8 "$1" | awk 'NF { print ($1 * 256 + $2) * 65536 + $3 * 256 + $4, ($5 * 256 + $6) * 65536 + $7 * 256 + $8 }'; }
+# The path in a file of Git's, which may start from the folder $2, in $to.
+lead() {
+  to=
+  IFS= read -r to 2>/dev/null <"$1"
+  to=${to#gitdir: }
+  case "$to" in /*) ;; *) to=$2/$to ;; esac
+}
+# Git's folder for the project $1, in $own, and the one that all its worktrees share, in $shared. In a worktree, .git is a
+# file that leads there.
+git_of() {
+  own=$1/.git
+  [ ! -f "$own" ] || { lead "$own" "$1"; own=$to; }
+  shared=$own
+  [ ! -f "$own/commondir" ] || { lead "$own/commondir" "$own"; shared=$to; }
+}
+# Whether a Git folder belongs to no files of its own: it is there for worktrees only.
+bare() { [ ! -f "$1/index" ] || grep -qsE '^[[:space:]]*bare *= *true' "$1/config" "$1/config.worktree"; }
+# A Mac takes a path in other upper and lower case as well, so this isn't a matter of text.
+# shellcheck disable=SC3013 # every sh here knows -ef
+same_folder() { [ "$1" -ef "$2" ]; }
+# Whether the folder $1 is in $2. Then $rest is the way from there.
+within() {
+  real=$(cd "$1" 2>/dev/null && pwd -P)
+  up=$real
+  while [ -n "$up" ]; do
+    if same_folder "$up" "$2"; then rest=${real#"$up"}; return 0; fi
+    up=${up%/*}
+  done
+  return 1
+}
+# Asks Git about the folder $tree. This runs nothing that the project's settings name, and fetches nothing.
+ask() { GIT_ALLOW_PROTOCOL=none git -C "$tree" --icase-pathspecs -c core.fsmonitor=false -c log.showSignature=false -c log.showRoot=true "$@" 2>/dev/null; }
+# What is added there and not in the commit $1. Before the first commit, that is all.
+added() { ask diff-index --cached --name-only -z "$1" || ask ls-files -z; }
+# Of the .git files in a list, those in other worktrees of the project $1, or of one in it: until when all that is there counts
+# as checked out, since when Git is writing there, the folder of the project, and the worktree. If Git can be asked, it isn't
+# until some time: then come its files of these <types>..., with the time and size that each had when Git wrote or added it,
+# and after a "+" those that were added there.
+worktrees() {
+  git_of "$1"
+  top=$1 project=$shared tab=$(printf '\t') git=
+  shift
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+  LC_ALL=C grep '/\.git$' | while IFS=$tab read -r at _ file; do
+    tree=${file%/.git} until=$((at + 10)) busy='' from=
+    [ "$tree" != "$top" ] || continue
+    git_of "$tree"
+    case "${own%/*}" in */worktrees) [ ! -d "$own" ] || [ -f "$own/commondir" ] || continue ;; *) continue ;; esac # a submodule has one too
+    if same_folder "$shared" "$project"; then from=$top; elif within "$shared" "$top" && ! bare "$shared"; then from=$top${rest%/*}; fi
+    case "${file#"$top"}" in
+    */.worktrees/* | */.*/worktrees/*) from=${from:-$top} ;; # where tools hide them. Git's folder may have another path here, as in a container.
+    *) [ -n "$from" ] || continue ;;
+    esac
+    if [ -z "$tmp" ]; then
+      tmp=$(mktemp -d) || exit
+      trap 'rm -rf "$tmp"' EXIT
+      echo + >"$tmp/plus"
+      ! has_git || git=1
+    fi
+    # There is a lock while Git writes. One that is older than ten minutes was left behind.
+    if [ -f "$own/index.lock" ]; then
+      busy=$(changed "$own/index.lock" 2>/dev/null)
+      [ $(($(date +%s) - ${busy:-0})) -lt 600 ] || busy=
+    fi
+    # Without a log it doesn't know what was committed there.
+    if [ -n "$git" ] && { [ -s "$own/logs/HEAD" ] || [ -d "$own/reftable" ]; }; then
+      ask ls-files -z --debug -- "$@" >"$tmp/has" &
+      has=$!
+      ask log -g -E --grep-reflog='^commit( \((initial|amend|merge)\))?:' --format= --name-only --no-renames -z -c HEAD >"$tmp/committed" &
+      # While a merge or pick isn't done, what it brought in is added, too, and the same as in the other commit.
+      other=
+      for name in MERGE_HEAD CHERRY_PICK_HEAD; do [ ! -f "$own/$name" ] || other=$name; done
+      if [ -z "$other" ]; then added HEAD; else
+        for commit in HEAD "$other"; do added "$commit" | tr '\0' '\n' | LC_ALL=C sort -u; done | LC_ALL=C sort | LC_ALL=C uniq -d
+      fi >"$tmp/added" &
+      ! wait "$has" || until=0
+      wait
+    fi
+    printf '\t%s\t%s\t%s\t%s\n' "$until" "$busy" "$from" "$tree"
+    [ "$until" != 0 ] || cat "$tmp/has" "$tmp/plus" "$tmp/committed" "$tmp/added"
+  done | tr '\0' '\n'
+}
 
 case "$1" in
 root)
@@ -155,26 +240,75 @@ root)
   printf '%s\n%s\n' "$dir" "$mode"
   ;;
 scan)
-  dir=$2 skip=$4 depth=8
+  dir=$2 skip=$4 depth=10
   ls "$dir" >/dev/null || exit 1 # macOS may not let Herdr in: ls says why
   [ "$3" = shallow ] && depth=1
   shift 4
   kinds=$*
   set --
-  for ext in $(echo "$kinds" | tr ',' ' '); do
-    [ $# -gt 0 ] && set -- "$@" -o
-    set -- "$@" -iname "*.$ext"
-  done
-  find "$dir" -maxdepth "$depth" \
-    \( -type d \( -name node_modules -o -name .git -o -name .venv -o -name venv -o -name site-packages \
-       -o -name __MACOSX -o -name Pods -o -name DerivedData -o -name .gradle -o -name .next -o -name .cache \
-       -o -path '*/build/intermediates' -o -path "$skip" \) -prune \) -o \
-    \( -type f -size +0 ! -name '._*' ! -name '~$*' \( "$@" \) -print0 \) 2>/dev/null |
-    facts | sort -rn | awk -v kinds="$kinds" -v limit="$LIMIT" '
-      BEGIN { n = split(kinds, list, " "); for (k = 1; k <= n; k++) { m = split(list[k], types, ","); for (i = 1; i <= m; i++) kind[types[i]] = k } }
-      { type = tolower($0); sub(/.*\./, "", type); if (kind[type] && seen[kind[type]]++ < limit) print }'
+  for ext in $(echo "$kinds" | tr ',' ' '); do set -- "$@" -o -iname "*.$ext"; done
+  # Eight folders deep, or ten where worktrees are kept: there a project only begins after two or three.
+  at=$(printf '%s\n' "$dir" | sed 's/[][*?\\]/\\&/g')
+  found=$(find "$dir" -mindepth 1 -maxdepth "$depth" \
+    -type d \( -name node_modules -o -name .git -o -name .venv -o -name venv -o -name site-packages -o -name __MACOSX \
+      -o -name Pods -o -name DerivedData -o -name .gradle -o -name .next -o -name .cache \
+      -o -path '*/build/intermediates' -o -path "$skip" \
+      -o -path "$at/*/*/*/*/*/*/*/*" ! -path "$at/*worktrees/*" \) -prune -o \
+    -type f -size +0 ! -name '._*' ! -name '~$*' \( -name .git "$@" \) -print0 2>/dev/null | facts | sort -rn)
+  # Worktrees are whole copies of the project: of them only what was made there is listed. Not in a folder that is there
+  # to hold them.
+  git_of "$dir"
+  holds=
+  [ -d "$own" ] && [ "$own" = "$shared" ] && bare "$own" && holds=1
+  set --
+  for ext in $(echo "$kinds" | tr ',' ' '); do set -- "$@" "*.$ext"; done
+  { [ -n "$holds" ] || printf '%s\n' "$found" | worktrees "$dir" "$@"; printf '\t\n%s\n' "$found"; } |
+    DIR=$dir MEDIA=$here/media.sh LC_ALL=C awk -v kinds="$kinds" -v limit="$LIMIT" -v more="$MOST_MADE" -v holds="$holds" '
+      function quoted(path,  part, n, i, all) { n = split(path, part, "\047"); all = part[1]; for (i = 2; i <= n; i++) all = all "\047\\\047\047" part[i]; return "\047" all "\047" }
+      # Whether file i is the same as this one, if any, which is as long. Where five were, a build wrote all of them again:
+      # then it looks at no more of that kind. Nor does it read big ones.
+      function same(as, i) { return as != "" && (size[i] > 100000000 || alike[is[i]] >= 5 || !system("sh " quoted(ENVIRON["MEDIA"]) " same " quoted(as) " " quoted(file[i])) && ++alike[is[i]]) }
+      BEGIN { FS = "\t"; n = split(kinds, list, " "); for (k = 1; k <= n; k++) { m = split(list[k], types, ","); for (i = 1; i <= m; i++) kind[types[i]] = k } }
+      # First the worktrees, and what Git has in each. What it has, as it has it, was not made there, unless it was added there.
+      !listed {
+        if ($0 == "\t") listed = 1
+        else if (/^\t/) { until[++trees] = $2; busy[trees] = $3; from[trees] = $4; tree[trees] = substr($0, length($2 $3 $4) + 5) "/"; added = 0 }
+        else if ($0 == "+") added = 1
+        else if (added) delete has[trees, "/" $0]
+        else if (/^  mtime: /) { split($0, part, /[ :]+/); time = part[3] }
+        else if (/^  size: /) { split($0, part, /[ :\t]+/); has[trees, name] = time "\t" part[3] }
+        else if (!/^  /) name = "/" $0
+        next
+      }
+      {
+        path = substr($0, length($1) + length($2) + 3)
+        type = tolower(path); sub(/.*\./, "", type)
+        if (!(type in kind)) next
+        at = 0 # the innermost that it is in
+        for (i = 1; i <= trees; i++) if (index(path, tree[i]) == 1 && (!at || length(tree[i]) > length(tree[at]))) at = i
+        home = at ? substr(tree[at], 1, length(tree[at]) - 1) : ENVIRON["DIR"]
+        place = substr(path, length(home) + 1) # with a slash first
+        if (at && ($1 + 0 <= until[at] || has[at, place] == $1 "\t" $2)) next
+        if (at && busy[at] != "" && $1 + 0 >= busy[at] + 0) { early = 1; next }
+        # Where tools hide them there are also clones, and what is left of a worktree. Git is not asked about those.
+        if (!holds && match(place, /\/\.(.*\/)?worktrees\/[^\/]+\//)) to = home substr(place, 1, RSTART - 1) substr(place, RSTART + RLENGTH - 1)
+        else if (!at) { to = ""; ours[path] = $2 }
+        else to = from[at] place
+        line[++count] = $0; file[count] = path; size[count] = $2; is[count] = kind[type]; twin[count] = to
+      }
+      END {
+        for (i = 1; i <= count; i++) {
+          k = is[i]
+          if (twin[i] == "") { if (seen[k]++ < limit) print line[i]; continue }
+          # Made there, unless the project or a newer worktree has the same.
+          if (seen[k] >= limit || extra[k] >= more || ours[twin[i]] == size[i] && same(twin[i], i) || same(theirs[twin[i], size[i]], i)) continue
+          extra[k]++; print line[i]; theirs[twin[i], size[i]] = file[i]
+        }
+        if (early) print "busy"
+      }'
   exit 0
   ;;
+same) on_disk "$2" && on_disk "$3" && cmp -s "$2" "$3" ;;
 facts)
   shift
   printf '%s\0' "$@" | facts

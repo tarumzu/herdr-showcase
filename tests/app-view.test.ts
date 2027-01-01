@@ -1,12 +1,12 @@
 // The app's view, in the stand-in for Herdr of herdr-app.ts.
 import assert from "node:assert/strict";
-import { mkdirSync, utimesSync } from "node:fs";
+import { mkdirSync, rmSync, utimesSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { typed } from "../herdr-app/src/common.ts";
 import { App } from "./herdr-app.ts";
-import { WINDOWS, pdf, png, read, until, wav, write } from "./helpers.ts";
+import { WINDOWS, pdf, png, read, until, wav, write, writeAt } from "./helpers.ts";
 
 /** A project with some pictures, the last one the newest, each as wide as its place in the list says. */
 async function pictures(...names: string[]) {
@@ -211,6 +211,114 @@ test("the newest file is followed, also if it is elsewhere", async () => {
   utimesSync(write(file, png(90, 45)), at(10), at(10)); // it isn't watched, but looked at with the others
   app.changed("two.png");
   await app.lists(">given.png", "two.png", "one.png");
+});
+
+test("what is made in a worktree comes up in its project, but not the copies that are there", async () => {
+  const app = await pictures("one.png"), at = ".claude/worktrees/w", hour = Date.now() / 1000 - 3600;
+  utimesSync(write(join(app.project, at, ".git"), "gitdir: ../../../.git/worktrees/w\n"), hour, hour);
+  app.make(`${at}/old.png`, png(30, 15), 3600); // as it was checked out
+  app.make(`${at}/one.png`, png(100, 50)); // the same as the project's, and newer
+  app.make("three.png", png(50, 25), 5);
+  await app.lists(">three.png", "one.png");
+  app.make(`${at}/art/two.png`, png(60, 30), -5);
+  await app.lists(">two.png", "three.png", "one.png"); // nobody asked for it
+  await app.until(() => app.about.includes("60×30"));
+  app.make(`${at}/art/two.png`, png(90, 45), -10);
+  await app.until(() => app.screen.text.includes("90×45"));
+  app.panes[0]!.cwd = join(app.project, at); app.cx.notify(); // a terminal in the worktree
+  await app.lists(">two.png", "one.png", "old.png");
+  app.make(`${at}/art/four.png`, png(40, 20), -20);
+  await app.lists(">four.png", "two.png", "one.png", "old.png");
+  app.make(`${at}/art/five.png`, png(41, 20), -30); // the first may be found by a look that was due anyway
+  await app.lists(">five.png", "four.png", "two.png", "one.png", "old.png");
+});
+
+test("what is made in a worktree while Git writes there comes up once that is done", async () => {
+  const app = await pictures("one.png"), at = join(app.project, ".claude/worktrees/w"), now = Date.now() / 1000;
+  writeAt(join(at, ".git"), "gitdir: ../../../.git/worktrees/w\n", now - 3600);
+  write(join(app.project, ".git/worktrees/w/commondir"), "../..\n");
+  const lock = write(join(app.project, ".git/worktrees/w/index.lock"), "");
+  writeAt(join(at, "two.png"), png(60, 30), now + 5);
+  app.make("three.png", png(50, 25), 5); // it looks once for this, and finds both
+  await app.lists(">three.png", "one.png");
+  rmSync(lock); // nobody tells of that
+  await app.lists(">two.png", "three.png", "one.png");
+});
+
+test("a file that was shown from a folder that is left out goes with it, and comes back with it", async () => {
+  const app = await pictures("one.png"), tree = "node_modules/w";
+  await ask(app, app.make(`${tree}/art/two.png`, png(60, 30)));
+  await app.lists(">two.png", "one.png");
+  await app.until(() => app.about.includes("60×30"));
+  rmSync(join(app.project, tree), { recursive: true });
+  app.changed(tree); // only the folder is reported
+  await app.lists(">one.png");
+  assert.ok(!app.has("order")); // nothing shared is left
+  app.make(`${tree}/art/two.png`, png(61, 30), -5); // made again, by a build
+  await app.lists(">two.png", "one.png");
+  await app.until(() => app.about.includes("61×30"));
+});
+
+test("files that are gone don't push out those that were shown before them", async () => {
+  const app = await pictures("one.png"), kept = write(join(app.dir, "elsewhere/kept.png"), png(80, 40)), tree = "node_modules/w", soon = Date.now() / 1000 + 5;
+  await ask(app, kept);
+  await app.until(() => app.rows.length === 2);
+  await ask(app, ...Array.from({ length: 19 }, (_, i) => app.make(`${tree}/${i}.png`, png(60, 30))));
+  await app.until(() => app.rows.length === 21);
+  rmSync(join(app.project, tree), { recursive: true });
+  app.changed(tree);
+  await app.until(() => app.rows.length === 2);
+  const last = write(join(app.dir, "elsewhere/last.png"), png(81, 40));
+  utimesSync(last, soon, soon);
+  await ask(app, last);
+  await app.until(() => app.about.includes("81×40"));
+  assert.deepEqual([...app.rows].sort(), [">last.png", "kept.png", "one.png"]);
+  await app.click("order-shared");
+  app.make(`${tree}/0.png`, png(60, 30));
+  await app.lists(">last.png", "0.png", "kept.png", "one.png"); // back in its place
+});
+
+test("a file that is shown again isn't hidden by an older answer", async () => {
+  const app = await pictures("one.png"), file = write(join(app.dir, "elsewhere/given.png"), png(80, 40)), soon = Date.now() / 1000 + 5;
+  await ask(app, file);
+  await app.until(() => app.rows.length === 2);
+  rmSync(file);
+  app.changed("one.png");
+  await app.lists(">one.png");
+  const run = app.exec.bind(app);
+  let asked = false, answer = () => {};
+  const late = new Promise<void>(go => { answer = go; });
+  app.exec = async (program, args, timeout) => {
+    const ran = await run(program, args, timeout);
+    if (args.includes("facts") && !asked) { asked = true; await late; }
+    return ran;
+  };
+  app.make("two.png", png(60, 30));
+  await app.until(() => asked); // it was looked for, and wasn't there
+  utimesSync(write(file, png(81, 40)), soon, soon);
+  await ask(app, file, file); // twice, as the same request in the same second would pass for the one before
+  await app.lists(">given.png", "one.png");
+  answer();
+  await app.lists(">given.png", "two.png", "one.png");
+});
+
+test("a file isn't missed that is made while another project comes in", async () => {
+  const app = await pictures("one.png"), other = join(app.dir, "other"), there = /^scan .*other/;
+  write(join(other, ".git/HEAD"), "ref: refs/heads/main\n");
+  write(join(other, "theirs.png"), png(70, 35));
+  app.hold(/^scan/);
+  app.make("two.png", png(60, 30));
+  await app.waits(/^scan/); // what changed is being looked at
+  app.panes[0]!.cwd = other; app.cx.notify();
+  await app.until(() => app.view.root?.endsWith("other"));
+  await app.release(/^scan/);
+  await app.waits(there);
+  await app.release(there);
+  await app.lists(">theirs.png");
+  const late = write(join(other, "late.png"), png(40, 20)), soon = Date.now() / 1000 + 5; // after the scan, and nobody watched yet
+  utimesSync(late, soon, soon);
+  await app.release();
+  await app.lists(">late.png", "theirs.png");
 });
 
 test("what was shared belongs to its project, and is there again with it", async () => {

@@ -6,7 +6,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, 
 import { join } from "node:path";
 import { test as each, type TestContext } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
-import { type Env, REPO, WRITTEN, aiff, caf, copy, folder, keptWhileWritten, pdf, png, read, size, until, wav, write, writeAt } from "./helpers.ts";
+import { type Env, REPO, WRITTEN, aiff, caf, copy, folder, keptWhileWritten, pdf, png, read, size, until, wav, worktrees, write, writeAt } from "./helpers.ts";
 
 const win = process.platform === "win32", test = (name: string, run: (t: TestContext) => void | Promise<void>) => each(name, { skip: !win }, run);
 const home = win ? folder() : "", app = join(home, "herdr app"), bin = join(app, "data/showcase/bin"), exe = join(bin, "showcase.exe");
@@ -132,18 +132,26 @@ test("root is the repository's folder, and never a whole home folder or disk", (
 test("scan lists the newest files of each kind", () => {
   const dir = folder();
   for (let i = 0; i < 40; i++) aged(write(join(dir, `p${i}.png`), "abc"), i);
-  for (const [name, age] of [["sub/a.PNG", 5.5], ["sub/s o ü 日本.mp3", 500], ["node_modules/x.png", 0], ["build/intermediates/x.png", 0], ["__MACOSX/b.png", 0], ["skip/x.png", 0], ["._p.png", 0], ["code.js", 0]] as const) aged(write(join(dir, name), "abc"), age);
+  for (const [name, age] of [["sub/a.PNG", 5.5], ["sub/s o ü 日本.mp3", 500], ["node_modules/x.png", 0], ["build/intermediates/x.png", 0], [".claude/worktrees/w/p0.png", 0], ["__MACOSX/b.png", 0], ["skip/x.png", 0], ["._p.png", 0], ["code.js", 0]] as const) aged(write(join(dir, name), "abc"), age);
   write(join(dir, "empty.png"), "");
   const lines = good("scan", dir, "deep", join(dir, "skip"), "png,jpg", "mp3,wav").trim().split("\n").map(l => l.split("\t"));
   assert.equal(lines.length, 31);
   assert.deepEqual(lines.slice(0, 3).map(l => l[2]), ["p0.png", "p1.png", "p2.png"].map(n => slashes(join(dir, n))));
   assert.equal(lines[6][2], slashes(join(dir, "sub/a.PNG")));
   assert.deepEqual([lines[30][1], lines[30][2]], ["3", slashes(join(dir, "sub/s o ü 日本.mp3"))]);
+  const tree = join(dir, ".claude/worktrees/w"); // unless it is the project itself
+  assert.equal(good("scan", tree, "deep", join(dir, "skip"), "png").trim().split("\t")[2], slashes(join(tree, "p0.png")));
   symlinkSync(dir, join(dir, "sub/again"), "junction");
   assert.equal(good("scan", dir, "deep", join(dir, "skip"), "mp3").trim().split("\n").length, 1);
   assert.equal(good("scan", dir, "shallow", join(dir, "skip"), "mp3"), "");
   assert.match(bad("scan", join(dir, "gone"), "deep", dir, "png"), /gone/);
 });
+
+test("of the other worktrees of a project only what was made there is listed", () => worktrees((dir, more) => {
+  const r = media(["scan", dir, "deep", join(home, "none"), "png,svg", "wav"], { env: { ...process.env, ...more } });
+  assert.equal(r.code, 0, r.err);
+  return r.out;
+}));
 
 test("facts, locate and folder", () => {
   const dir = folder(), one = aged(write(join(dir, "Real/a b.txt"), "abc"), 10), line = `${Math.floor(statSync(one).mtimeMs / 1000)}\t3\t${slashes(one)}\n`;

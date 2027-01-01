@@ -8,7 +8,7 @@ import type { AsyncContext, Context, Element, FocusHandle, KeyEvent, MouseMoveEv
 import { v_flex, h_flex, ScrollHandle, Slider, SliderIndicator, SliderState, SliderThumb, SliderTrack, TextView } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, nextCommand, notify, panes, props, run, settings, spaces, theme, watchFolder, window } from "herdr";
 import type { Item, Kind, Loaded, Look, Part, Seen, Shown, Version, Volume, Words } from "./common.ts";
-import { FITTED, HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, captions, clamp, clock, copied, drawnAs, edges, errorText, findVersions, isKept, kindOf, laid, missingFrom, moved, named, nextScale, opens, partner, pointIn, showVersion, since, slashes, stamp, tiled, typed, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia, within, zoomed } from "./common.ts";
+import { FITTED, HTML, KINDS, MARKDOWN, SOURCE, SVG, WORDS, backslashes, baseName, bytes, captions, clamp, clock, copied, drawnAs, edges, errorText, files, findVersions, isKept, kindOf, laid, missingFrom, moved, named, nextScale, opens, partner, pointIn, showVersion, since, skipped, slashes, stamp, tiled, typed, unfinished, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia, within, zoomed } from "./common.ts";
 
 type Color = `#${string}`;
 type Colors = Record<string, Color>; // see theme()
@@ -19,7 +19,7 @@ type Status = "loading" | "ready" | "error" | "remote" | "wsl";
 type Filter = "all" | Kind;
 type Order = "shared" | "updated";
 /** A file that was asked for, and the project that was shown then, if one was. */
-type Asked = Item & { root: string | null };
+type Asked = Item & { root: string | null; gone?: boolean };
 
 const CACHE = "data/showcase/cache";
 const OPEN = "data/showcase/open"; // see inboxLoop
@@ -66,11 +66,6 @@ async function media(...given: (string | number)[]): Promise<string> {
   if (r.code !== 0) throw new Error(r.stderr.trim() || "failed");
   return r.stdout;
 }
-/** Files as the list has them; those that are gone are left out. */
-const files = (out: string): Item[] => out.split("\n").filter(Boolean).map(line => {
-  const [mtime, size, ...rest] = line.split("\t"), path = rest.join("\t");
-  return { path, mtime: Number(mtime), size: Number(size), kind: kindOf(path) ?? "other" };
-});
 
 const volumeFile = () => `${own()}/data/showcase/volume`, orderFile = () => `${own()}/data/showcase/order`;
 let saving: Promise<void> | null = null, unsaved = false;
@@ -148,6 +143,7 @@ export default class Showcase extends View {
   declare scanning: Promise<void> | null;
   declare scanAgain: boolean;
   declare restUntil: number;
+  declare busy: boolean | undefined; // Git was writing in a worktree
   declare drawing: boolean;
   declare drawAgain: boolean;
   declare box: string | undefined; // see inboxLoop
@@ -218,10 +214,10 @@ export default class Showcase extends View {
     this.watchLoop(cx);
     // For the clock and the playhead, and for the order of the list. Else it does nothing.
     cx.timer.every(250, cx => this.tick(cx));
-    // On Linux Herdr doesn't watch folders that Git ignores, and that is where builds go.
+    // On Linux Herdr doesn't watch folders that Git ignores, and that is where builds go. Nor does anything tell when Git is done.
     cx.timer.every(5000, cx => {
       const w = window();
-      if (w?.platform === "linux" && w.visible && this.root && this.mode !== "shallow" && !this.scanning && Date.now() > this.restUntil) cx.spawn(async cx => { await this.scan(cx).catch(() => null); });
+      if (w?.visible && (w.platform === "linux" || this.busy) && this.root && this.mode !== "shallow" && !this.scanning && Date.now() > this.restUntil) cx.spawn(async cx => { await this.scan(cx).catch(() => null); });
     });
   }
 
@@ -292,6 +288,7 @@ export default class Showcase extends View {
     if (this.root !== root) return;
     const first = !this.items.length;
     this.items = files(out);
+    this.busy = unfinished(out);
     this.status = "ready";
     this.settle(cx);
     if (first) this.reveal();
@@ -302,13 +299,13 @@ export default class Showcase extends View {
 
   // Files from outside the list aren't watched: see which still exist, and as what.
   async recheck() {
-    const asked = [...this.extra, ...this.picks ?? []].map(e => e.path);
+    const before = this.extra, asked = [...before, ...this.picks ?? []].map(e => e.path);
     if (!asked.length) return;
     const out = await media("facts", ...asked).catch(() => null);
     if (out === null) return;
     const found = new Map(files(out).map(f => [f.path, f]));
-    // Others may have come in meanwhile: they stay.
-    this.extra = this.extra.filter(e => found.has(e.path) || !asked.includes(e.path)).map(e => { const f = found.get(e.path); return f ? { ...e, mtime: f.mtime, size: f.size } : e; });
+    // What came in meanwhile stays as it is. What is gone is only hidden, as a build may make it again.
+    this.extra = this.extra.map(e => { const f = found.get(e.path); return !before.includes(e) ? e : f ? { ...e, mtime: f.mtime, size: f.size, gone: false } : { ...e, gone: true }; });
     if (!this.picks?.length) return;
     const picks = this.picks.filter(p => p.version || found.has(p.path) || !asked.includes(p.path));
     for (const pick of picks) { const f = found.get(pick.path); if (f) pick.item = { ...pick.item, mtime: f.mtime, size: f.size }; }
@@ -345,7 +342,8 @@ export default class Showcase extends View {
           const watch = this.watch = watchFolder(root); // before the scan, so nothing falls between
           if (due) {
             await cx.sleep(300); // let the file finish
-            await this.scan(cx);
+            if (this.root === root) await this.scan(cx);
+            if (this.root !== root) continue; // moved on: look there once it is watched
           }
           const paths = windows() ? (await watch).map(slashes) : await watch;
           due = this.root === root && await this.matters(root, paths.filter(p => !p.startsWith(cache)));
@@ -359,8 +357,10 @@ export default class Showcase extends View {
 
   // Of a folder that is moved in or out only its own path is reported, not the files in it.
   async matters(root: string, paths: string[]) {
-    if (paths.some(p => p === root || (kindOf(p) && !SKIPPED.test(p)))) return true;
-    let rest = paths.filter(p => !kindOf(p) && !SKIPPED.test(p));
+    if (this.extra.some(e => paths.some(p => e.path === p || e.path.startsWith(`${p}/`)))) return true; // asked for, wherever it is
+    paths = paths.filter(p => !skipped(root, p));
+    if (paths.some(p => p === root || kindOf(p))) return true;
+    let rest = paths.filter(p => !kindOf(p));
     if (rest.some(p => this.items.some(i => i.path.startsWith(`${p}/`)))) return true;
     if (windows()) { // a look at them takes as long as a scan
       if (rest.some(p => !baseName(p).includes("."))) return true;
@@ -391,7 +391,11 @@ export default class Showcase extends View {
     });
   }
 
-  ask(found: Item[]) { this.extra = [...found.map(item => ({ ...item, root: this.root })), ...this.extra.filter(e => !found.some(f => f.path === e.path))].slice(0, 20); }
+  ask(found: Item[]) {
+    const all: Asked[] = [...found.map(item => ({ ...item, root: this.root })), ...this.extra.filter(e => !found.some(f => f.path === e.path))];
+    let here = 0, gone = 0; // those that are gone don't push out the others
+    this.extra = all.filter(e => e.gone ? gone++ < 20 : here++ < 20);
+  }
 
   async give(paths: string[], at: number, cx: Context) {
     const found = files(await media("facts", ...new Set(paths))); // in the same order, without those that don't exist
@@ -488,7 +492,7 @@ export default class Showcase extends View {
   // ---- choosing
 
   /** What was asked for while this project was shown, or is in it. The rest is there again when its project is. */
-  shared() { return this.extra.filter(e => e.root === this.root || (this.root !== null && e.path.startsWith(`${this.root}/`))); }
+  shared() { return this.extra.filter(e => !e.gone && (e.root === this.root || (this.root !== null && e.path.startsWith(`${this.root}/`)))); }
   /** Every file once, the newest first. Or first what was asked for, the latest at the top, and then the others. */
   all() {
     const found = new Set(this.items.map(i => i.path)), ticked = this.picks?.map(p => p.item).filter(i => !found.has(i.path)) ?? [];

@@ -33,8 +33,10 @@ export const KINDS: { id: Kind; types: string }[] = [
   { id: "doc", types: "pdf md markdown txt csv tsv html htm docx xlsx pptx rtf" },
   { id: "other", types: "apk aab ipa zip dmg" }, // and any other file that is opened by hand
 ];
-// Changes in these folders don't matter: media.sh doesn't look there either.
-export const SKIPPED = /\/(node_modules|\.git|\.venv|venv|site-packages|__MACOSX|Pods|DerivedData|\.gradle|\.next|\.cache|build\/intermediates)(\/|$)/;
+const SKIPPED = /\/(node_modules|\.git|\.venv|venv|site-packages|__MACOSX|Pods|DerivedData|\.gradle|\.next|\.cache|build\/intermediates)(\/|$)/;
+/** In a folder of the project where media.sh doesn't look either. The project itself may be in one.
+ *  Worktrees aren't known here: what changes in them only makes it look once more. */
+export const skipped = (root: string, path: string) => SKIPPED.test(path.startsWith(root) ? path.slice(root.length) : path);
 export const HTML = /\.html?$/i, SVG = /\.svg$/i;
 export const MARKDOWN = /\.(md|markdown)$/i, PLAIN = /\.(txt|csv|tsv)$/i, PDF = /\.pdf$/i;
 // Sounds that the system's player can't read: they are played from a copy as WAV.
@@ -113,6 +115,14 @@ const KEPT = /\.(png|jpe?g|gif|webp|bmp|svg)$/i;
 export const isKept = (path: string) => KEPT.test(path);
 export const keptType = (path: string) => KEPT.test(path) ? typeOf(path) : "png";
 type Media = (...args: (string | number)[]) => Promise<string>;
+/** The files that a scan found, or those of some files that are still there. */
+export const files = (out: string) => out.split("\n").filter(line => line.includes("\t")).map((line): Item => {
+  const [mtime, size, ...rest] = line.split("\t"), path = rest.join("\t");
+  return { path, mtime: Number(mtime), size: Number(size), kind: kindOf(path) ?? "other" };
+});
+/** Whether a scan left something out that Git may just be writing in a worktree. Nothing tells when that is done. */
+export const unfinished = (out: string) => /^busy$/m.test(out);
+
 const versions = (out: string) => out.split("\n").filter(Boolean).map((line): Version => {
   const [mtime, name = ""] = line.split("\t");
   return { file: name, mtime: Number(mtime), size: parseInt(name.split("-")[2]!, 10) };
