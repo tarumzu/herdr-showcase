@@ -253,8 +253,14 @@ static class Showcase {
   }
   /// <summary>Whether a folder is in a place where tools hide worktrees, as seen from the one that it is in.</summary>
   static bool Hidden(string dir, string from) { return Regex.IsMatch(dir.Substring(from.TrimEnd('\\').Length) + "\\", @"\\\.worktrees\\|\\\..*\\worktrees\\"); }
-  /// <summary>The folder of the project that a worktree belongs to, and when Git wrote files into the worktree, in seconds: until all was checked out, and when it brought something in later.</summary>
-  class History { public string Home; public long Until; public readonly HashSet<long> Later = new HashSet<long>(); }
+  /// <summary>When Git wrote files into a worktree, in seconds: as it was made, and when something was brought in later. Home is the folder of its project.</summary>
+  class History {
+    public string Home;
+    public long Since, Until;
+    readonly HashSet<long> later = new HashSet<long>();
+    public void Wrote(long from, long to) { for (; from <= to; from++) later.Add(from); }
+    public bool Has(long time) { return time >= Since && time <= Until || later.Contains(time); }
+  }
   /// <summary>Of another worktree of the project, or of one in it. Null for any other folder. Any worktree counts where tools hide them.</summary>
   static History Worktree(string dir, string root, string project) {
     History history = null;
@@ -267,17 +273,20 @@ static class Showcase {
       if (home == null && !Hidden(dir, root)) return null;
       // As in media.sh, from Git's log.
       history = new History { Home = (home ?? root).TrimEnd('\\'), Until = Seconds(File.GetLastWriteTimeUtc(file)) + 10 };
-      var its = new HashSet<string>(); // commits that were made there
+      var head = Path.Combine(git[0], "ORIG_HEAD");
+      long began = File.Exists(head) ? Seconds(File.GetLastWriteTimeUtc(head)) : 0, last = 0;
+      if (File.Exists(Path.Combine(git[0], "MERGE_HEAD"))) history.Wrote(began, began + 5);
+      var been = new HashSet<string>();
       bool made = false;
-      long last = 0;
       var entries = Regex.Matches(Encoding.UTF8.GetString(Content(Path.Combine(git[0], @"logs\HEAD"))), @"^(\S+) (\S+) [^\t\n]* (\d+) \S+(?:\t(.*))?$", RegexOptions.Multiline);
       for (int n = 0; n < entries.Count; n++) {
-        string from = entries[n].Groups[1].Value, to = entries[n].Groups[2].Value, what = entries[n].Groups[4].Value;
+        string from = entries[n].Groups[1].Value, to = entries[n].Groups[2].Value, did = entries[n].Groups[4].Value;
         var now = long.Parse(entries[n].Groups[3].Value);
-        if (n == 0 && from.Trim('0') == "" && !Starts(what, "commit")) { made = true; history.Until = now + 10; }
-        else if (n == 1 && made && Starts(what, "reset: moving to HEAD")) history.Until = now;
-        else if (!Regex.IsMatch(what, "^(merge|pull|checkout|reset)[ :]") || Regex.IsMatch(what, @"^[^:]* \([a-z]+\):")) its.Add(to);
-        else if (from != to && !its.Contains(to)) for (var at = now; at == now || at > last && at > now - 6; at--) history.Later.Add(at);
+        been.Add(from);
+        if (n == 0 && from.Trim('0') == "" && !Starts(did, "commit")) { made = true; history.Since = now - 60; history.Until = now + 10; }
+        else if (n == 1 && made && Starts(did, "reset: moving to HEAD") && now <= last + 60) history.Until = now;
+        else if (Starts(did, "commit (merge)")) { if (began >= last && began <= now) history.Wrote(began, began + 5); }
+        else if (!Regex.IsMatch(did, @"^(commit|rebase)|^pull.* \([a-z]+\): ") && !been.Contains(to)) history.Wrote(Math.Min(now, Math.Max(last + 1, now - 5)), now);
         last = now;
       }
     } catch (Exception) { } // not as Git writes it, or it keeps no log
@@ -322,7 +331,7 @@ static class Showcase {
           if (facts[1] == "0") continue;
           var file = new Listed { Line = line, File = entry.FullName, Time = long.Parse(facts[0]), Size = long.Parse(facts[1]), Kind = kind[type], There = at.Git != null };
           if (!file.There) ours[file.File] = file.Size;
-          else if (file.Time <= at.Git.Until || at.Git.Later.Contains(file.Time)) continue;
+          else if (at.Git.Has(file.Time)) continue;
           else file.Twin = at.Git.Home + file.File.Substring(at.In.Length);
           found.Add(file);
         }

@@ -181,14 +181,17 @@ Change the TypeScript, not them.
   too, so list what was made there, up to ten files of each kind beside the 30.
   - Know a worktree by its `.git` file, which leads to `worktrees/<name>` in a Git folder, without a list of tools. It
     counts in `.worktrees` and in any `worktrees` in a hidden folder, even if that Git folder isn't found, as with a path
-    from a container. Elsewhere it counts if its `commondir` is the project's own or that of a project in the same folder. Compare those as folders, not as text: a path may be typed in other
-    upper and lower case. What is left in such a place without a `.git` file isn't listed.
-  - What Git wrote there wasn't made there. `logs/HEAD` in that Git folder tells when that was. First until all was
-    checked out: that is the entry `reset: moving to HEAD` right after the first one, or else ten seconds. Then whenever
-    a merge, a pull, a reset or another branch brought something in, which is noted right after it: take the five seconds
-    before, but nothing as old as the entry before that one, as an agent may have committed it just then. A rebase, and
-    going back to a commit that was made there, write the agent's own files again, so leave those out. Without a log, go
-    by the time of the `.git` file.
+    from a container. Elsewhere it counts if its `commondir` is the project's own or that of a project in the same
+    folder. Compare those as folders, not as text: a path may be typed in other upper and lower case. What is left in
+    such a place without a `.git` file isn't listed.
+  - What Git wrote there wasn't made there. `logs/HEAD` in that Git folder tells when that was. First from a minute before
+    the worktree was made until all was checked out: that is the entry `reset: moving to HEAD` within a minute of the
+    first one, or else ten seconds. What is older was put there with its old time, as `unzip` and `mv` do. Then whenever
+    an entry leads to a commit where the worktree wasn't before, as a merge or another branch does: take the five seconds
+    before it, but nothing as old as the entry before that one, as an agent may have committed it just then. Commits and
+    rebases don't count, as they note, or write again, what the agent made. A merge that stops at a conflict is only noted
+    once that is solved. Until then there is a `MERGE_HEAD`, and `ORIG_HEAD` has the time when it began: take the five
+    seconds after that. Without a log, go by the time of the `.git` file.
   - Leave out what is the same in the project that the worktree belongs to, at the same place: tests and builds write
     hundreds of files again as they were. Compare what is in them if they are as long, as a package or a text can change
     and stay so. Once five of a kind were the same, take the others for the same, too.

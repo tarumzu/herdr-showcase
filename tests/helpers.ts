@@ -191,40 +191,51 @@ export function worktrees(scan: (dir: string) => string) {
   // What Git brings in later wasn't made there either. Its log tells.
   const app = project("app"), two = "art/two.png", three = "art/three.png", more = "more(of)/it";
   git(app, 0, "checkout", "-q", "-b", more);
-  for (const name of [two, three]) write(join(app, name), "abcd");
+  for (const name of [two, three, "code.js"]) write(join(app, name), "abcd");
   commit(app);
   git(app, 0, "checkout", "-q", "-");
+  const touch = (file: string, second: number) => utimesSync(file, now + second, now + second);
   const check = (expected: string[], act: (at: string, log: string) => void, seconds: number[], ...brought: number[]) => {
     const name = `.wt/${count}`, at = tree(app, name);
-    utimesSync(join(at, ".git"), now + 20, now + 20); // as "git worktree repair" does
+    touch(join(at, ".git"), 20); // as "git worktree repair" does
     for (const second of seconds) made(join(at, `${second}.png`), "abcd", second);
     act(at, join(git(at, 0, "rev-parse", "--absolute-git-dir"), "logs/HEAD"));
-    brought.forEach((second, i) => utimesSync(join(at, [two, three][i]!), now + second, now + second));
+    brought.forEach((second, i) => touch(join(at, [two, three][i]!), second));
     sees(app, own, ...expected.map(file => `${name}/${file}`));
     rmSync(at, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); // Windows may still look at what is new
   };
-  for (const args of [["merge"], ["pull", "."], ["reset", "--hard"], ["checkout", "--detach"]])
-    check(["1.png", "94.png", "101.png"], at => git(at, 100, args[0]!, "-q", ...args.slice(1), more), [1, 94, 101], 95, 100);
-  for (const args of [["rebase"], ["pull", "--rebase", "."]]) check(["99.png", two, three], at => { // also writes what was made there
+  for (const args of [["merge"], ["pull", "."], ["reset", "--hard"], ["checkout", "--detach"], ["cherry-pick"]])
+    check(["1.png", "94.png", "101.png"], at => git(at, 100, ...args, more), [1, 94, 101], 95, 100);
+  for (const args of [["rebase", more], ["pull", "--rebase", ".", `${more}:copy`]]) check(["99.png", two, three], at => { // also writes what was made there
     commit(at, 50);
-    git(at, 100, args[0]!, "-q", ...args.slice(1), more);
-    utimesSync(join(at, "99.png"), now + 99, now + 99);
+    git(at, 100, ...args);
+    touch(join(at, "99.png"), 99);
   }, [99], 95, 100);
-  check(["99.png"], at => git(at, 100, "checkout", "-q", "-b", "same"), [99]); // brings in nothing
-  const merge = (at: string, second: number) => { commit(at, second); git(at, 100, "merge", "-q", "--no-edit", more); };
-  check(["97.png"], at => merge(at, 97), [97], 98, 100); // what was made there last, and then a merge
+  check(["99.png"], at => git(at, 100, "checkout", "-b", "same"), [99]); // brings in nothing
+  const merge = (at: string, second: number) => { commit(at, second); git(at, 100, "merge", "--no-edit", more); };
+  for (const second of [95, 97]) check([`${second}.png`], at => merge(at, second), [second], second + 1, 100); // what was made there last, and then a merge
   check(["99.png"], at => merge(at, 100), [99], 100, 100);
-  check(["97.png"], at => { // away from what was made there, and back
-    commit(at, 97);
-    git(at, 100, "checkout", "-q", "--detach", "HEAD~1");
-    git(at, 103, "checkout", "-q", "-");
-    utimesSync(join(at, "97.png"), now + 103, now + 103);
-  }, [97]);
+  check(["90.png", two, three], at => { // away from what was made there, and back
+    merge(at, 97);
+    git(at, 110, "checkout", "--detach", "HEAD~1");
+    git(at, 120, "checkout", "-");
+    touch(join(at, "90.png"), 120);
+  }, [90], 120, 120);
+  for (const [solved, began] of [[false, 100], [true, 100], [true, 50], [true, 300]] as const) check(["53.png", "99.png", "106.png", "303.png", ...began === 100 ? [] : [two, three]], (at, log) => {
+    write(join(at, "code.js"), "other");
+    commit(at, 98);
+    assert.throws(() => git(at, 100, "merge", more)); // it stops, and only notes it when that is solved
+    touch(join(log, "../../ORIG_HEAD"), began); // this tells, unless something else wrote it since
+    if (solved) { write(join(at, "code.js"), "both"); commit(at, 200); }
+  }, [53, 99, 106, 303], 100, 105);
+  check(["103.png"], (_, log) => touch(join(log, "../../ORIG_HEAD"), 100), [103]); // nothing was merged
   const lines = (log: string, change: (first: string, second: string) => string) => { const [first, second] = readFileSync(log, "utf8").split("\n"); writeFileSync(log, change(first!, second!)); };
-  check(["41.png"], (_, log) => lines(log, (first, second) => `${first}\n${second.replace(String(now), String(now + 40))}\n`), [40, 41]); // it took long
+  const later = (line: string, second: number) => line.replace(String(now), String(now + second));
+  check(["-3600.png", "61.png"], (_, log) => lines(log, (first, second) => `${first}\n${later(second, 60)}\n`), [-3600, 60, 61]); // it took long, and one was older
+  check(["11.png"], (_, log) => lines(log, (first, second) => `${first}\n${later(second, 61)}\n`), [10, 11]); // that was another reset
   check(["11.png"], (_, log) => lines(log, first => `${first}\n`), [10, 11]); // not noted when it was done
-  check(["31.png"], (_, log) => lines(log, (_, second) => `${second.replace(String(now), String(now + 50))}\n`.repeat(2)), [30, 31]); // nor when it began
-  check(["31.png"], (_, log) => lines(log, first => `${first.replace(String(now), String(now + 50))}\tcommit (initial): a\n`), [30, 31]); // it began empty
+  check(["31.png"], (_, log) => lines(log, (_, second) => `${later(second, 50)}\n`.repeat(2)), [30, 31]); // nor when it began
+  check(["31.png"], (_, log) => lines(log, first => `${later(first, 50)}\tcommit (initial): a\n`), [30, 31]); // it began empty
   check(["31.png"], (_, log) => rmSync(log), [30, 31]);
 
   // It looks as deep into a worktree as into the project, and not at all that a build has written again.
@@ -249,11 +260,11 @@ export function worktrees(scan: (dir: string) => string) {
   sees(hub, "main/art/one.png", ".claude/worktrees/h/art/one.png");
   tree(join(hub, "main"), "wt/n");
   sees(join(hub, "main"), own);
-  const later = project("later");
-  tree(later, ".wt/m");
-  git(later, 0, "config", "core.bare", "true");
-  rmSync(join(later, "art"), { recursive: true });
-  sees(later, ".wt/m/art/one.png");
+  const turned = project("turned"); // and one that became that
+  tree(turned, ".wt/m");
+  git(turned, 0, "config", "core.bare", "true");
+  rmSync(join(turned, "art"), { recursive: true });
+  sees(turned, ".wt/m/art/one.png");
 }
 
 /** The width and height that a PNG says it has. */
