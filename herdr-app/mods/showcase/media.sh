@@ -474,7 +474,7 @@ inbox)
   ;;
 sweep)
   shift
-  mkdir -p "$@" && find "$@" -type f -mtime +2 -delete 2>/dev/null
+  mkdir -p "$@" && find "$@" -type f -mmin +2880 -delete 2>/dev/null # -mtime +2 would be three days
   exit 0
   ;;
 *) echo "usage: media.sh root|scan|facts|locate|folder|thumb|stash|before|bitmap|full|look|page|text|wave|play|stop|setting|hush|open|reveal|copy|language|inbox|sweep" >&2; exit 2 ;;
