@@ -175,6 +175,9 @@ Change the TypeScript, not them.
   which is lost when another file replaces it: focus the view again, if its pane is the focused one.
 - Start `watchFolder` before the scan, or a file made in between is missed. Never walk a home folder
   or a whole disk: scan only its top level every 5 seconds, without watching.
+- Leave out folders such as `node_modules`, `.git` and build output, and `.claude/worktrees`, which holds whole copies
+  of the project. Judge a path by its place in the project: the project may itself be a worktree. A file that an agent
+  showed is kept up to date wherever it is.
 - When a folder is moved in or out, only its own path is reported, not the files in it.
 - Find the git root by walking up to `.git`. On a Mac without Apple's developer tools, `git` asks to
   install them.

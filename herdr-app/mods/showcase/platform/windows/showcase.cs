@@ -249,8 +249,8 @@ static class Showcase {
         foreach (var entry in at.Key.EnumerateFileSystemInfos()) {
           var dir = entry as DirectoryInfo;
           if (dir != null) {
-            bool intermediates = dir.Name == "intermediates" && at.Key.Name == "build";
-            if (!shallow && at.Value < 8 && !intermediates && !Skipped.Contains(dir.Name) && !Within(dir.FullName, skip) && !Link(dir)) folders.Push(new KeyValuePair<DirectoryInfo, int>(dir, at.Value + 1));
+            bool skipped = dir.Name == "intermediates" && at.Key.Name == "build" || dir.Name == "worktrees" && at.Key.Name == ".claude";
+            if (!shallow && at.Value < 8 && !skipped && !Skipped.Contains(dir.Name) && !Within(dir.FullName, skip) && !Link(dir)) folders.Push(new KeyValuePair<DirectoryInfo, int>(dir, at.Value + 1));
             continue;
           }
           if (!kind.ContainsKey(Type(entry.Name)) || Starts(entry.Name, "._") || Starts(entry.Name, "~$")) continue;

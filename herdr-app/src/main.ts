@@ -8,7 +8,7 @@ import type { AsyncContext, Context, Element, FocusHandle, KeyEvent, MouseMoveEv
 import { v_flex, h_flex, ScrollHandle, Slider, SliderIndicator, SliderState, SliderThumb, SliderTrack, TextView } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, nextCommand, notify, panes, props, run, settings, spaces, theme, watchFolder, window } from "herdr";
 import type { Item, Kind, Loaded, Look, Part, Seen, Shown, Version, Volume, Words } from "./common.ts";
-import { FITTED, HTML, KINDS, MARKDOWN, SKIPPED, SOURCE, SVG, WORDS, backslashes, baseName, bytes, captions, clamp, clock, copied, drawnAs, edges, errorText, findVersions, isKept, kindOf, laid, missingFrom, moved, named, nextScale, opens, partner, pointIn, showVersion, since, slashes, stamp, tiled, typed, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia, within, zoomed } from "./common.ts";
+import { FITTED, HTML, KINDS, MARKDOWN, SOURCE, SVG, WORDS, backslashes, baseName, bytes, captions, clamp, clock, copied, drawnAs, edges, errorText, findVersions, isKept, kindOf, laid, missingFrom, moved, named, nextScale, opens, partner, pointIn, showVersion, since, skipped, slashes, stamp, tiled, typed, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia, within, zoomed } from "./common.ts";
 
 type Color = `#${string}`;
 type Colors = Record<string, Color>; // see theme()
@@ -345,7 +345,8 @@ export default class Showcase extends View {
           const watch = this.watch = watchFolder(root); // before the scan, so nothing falls between
           if (due) {
             await cx.sleep(300); // let the file finish
-            await this.scan(cx);
+            if (this.root === root) await this.scan(cx);
+            if (this.root !== root) continue; // moved on: look there once it is watched
           }
           const paths = windows() ? (await watch).map(slashes) : await watch;
           due = this.root === root && await this.matters(root, paths.filter(p => !p.startsWith(cache)));
@@ -359,8 +360,10 @@ export default class Showcase extends View {
 
   // Of a folder that is moved in or out only its own path is reported, not the files in it.
   async matters(root: string, paths: string[]) {
-    if (paths.some(p => p === root || (kindOf(p) && !SKIPPED.test(p)))) return true;
-    let rest = paths.filter(p => !kindOf(p) && !SKIPPED.test(p));
+    if (this.extra.some(e => paths.includes(e.path))) return true; // asked for, wherever it is
+    paths = paths.filter(p => !skipped(root, p));
+    if (paths.some(p => p === root || kindOf(p))) return true;
+    let rest = paths.filter(p => !kindOf(p));
     if (rest.some(p => this.items.some(i => i.path.startsWith(`${p}/`)))) return true;
     if (windows()) { // a look at them takes as long as a scan
       if (rest.some(p => !baseName(p).includes("."))) return true;

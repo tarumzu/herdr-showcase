@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, statSync, watch, writeFileSync } from "node:fs
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { HTML, KINDS, MARKDOWN, SKIPPED, SVG, WORDS, backslashes, clamp, copied, drawnAs, errorText, findVersions, isKept, kindOf, missingFrom, named, opens, partner, showVersion, slashes, typed, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia } from "../herdr-app/src/common.ts";
+import { HTML, KINDS, MARKDOWN, SVG, WORDS, backslashes, clamp, copied, drawnAs, errorText, findVersions, isKept, kindOf, missingFrom, named, opens, partner, showVersion, skipped, slashes, typed, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia } from "../herdr-app/src/common.ts";
 import type { Item, Lang, Loaded, Ran, Seen, Shown, Volume } from "../herdr-app/src/common.ts";
 import type { Act, Filter, Frame, Hit, Place, TerminalEvent, View } from "./draw.ts";
 import { FILTERS, blocks, bold, dim, frame, kitty, read, rekitty, unkitty, wrap } from "./draw.ts";
@@ -165,7 +165,7 @@ async function view(folder?: string) {
   /** Of a folder that is moved in or out only its own name is reported, not the files in it. */
   function matters(root: string, name: string) {
     const at = join(root, name);
-    if (SKIPPED.test(at)) return false;
+    if (skipped(root, at)) return false;
     if (kindOf(name) || v.all.some(i => i.path.startsWith(`${at}/`))) return true;
     try { return statSync(at).isDirectory(); } catch { return false; }
   }

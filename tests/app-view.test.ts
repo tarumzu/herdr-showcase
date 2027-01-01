@@ -213,6 +213,45 @@ test("the newest file is followed, also if it is elsewhere", async () => {
   await app.lists(">given.png", "two.png", "one.png");
 });
 
+test("a worktree's files are left out of its project, unless one is asked for", async () => {
+  const app = await pictures("one.png"), name = ".claude/worktrees/w/art/two.png", tree = join(app.project, ".claude/worktrees/w");
+  write(join(tree, ".git"), "gitdir: x");
+  const file = app.make(name, png(60, 30), -5);
+  app.make(".claude/worktrees/w/old.png", png(30, 15), 900);
+  app.make("three.png", png(50, 25));
+  await app.lists(">three.png", "one.png");
+  await ask(app, file);
+  await app.lists(">two.png", "three.png", "one.png");
+  await app.until(() => app.about.includes("60×30"));
+  app.make(name, png(90, 45), -10); // drawn again: seen without being asked for again
+  await app.until(() => app.screen.text.includes("90×45"));
+  app.panes[0]!.cwd = tree; app.cx.notify(); // a terminal in the worktree
+  await app.lists(">two.png", "old.png");
+  app.make(".claude/worktrees/w/art/four.png", png(40, 20), -20);
+  await app.lists(">four.png", "two.png", "old.png");
+  app.make(".claude/worktrees/w/art/five.png", png(41, 20), -30); // the first may be found by a look that was due anyway
+  await app.lists(">five.png", "four.png", "two.png", "old.png");
+});
+
+test("a file isn't missed that is made while another project comes in", async () => {
+  const app = await pictures("one.png"), other = join(app.dir, "other"), there = /^scan .*other/;
+  write(join(other, ".git/HEAD"), "ref: refs/heads/main\n");
+  write(join(other, "theirs.png"), png(70, 35));
+  app.hold(/^scan/);
+  app.make("two.png", png(60, 30));
+  await app.waits(/^scan/); // what changed is being looked at
+  app.panes[0]!.cwd = other; app.cx.notify();
+  await app.until(() => app.view.root?.endsWith("other"));
+  await app.release(/^scan/);
+  await app.waits(there);
+  await app.release(there);
+  await app.lists(">theirs.png");
+  const late = write(join(other, "late.png"), png(40, 20)), soon = Date.now() / 1000 + 5; // after the scan, and nobody watched yet
+  utimesSync(late, soon, soon);
+  await app.release();
+  await app.lists(">late.png", "theirs.png");
+});
+
 test("what was shared belongs to its project, and is there again with it", async () => {
   const app = await pictures("one.png", "two.png"), other = join(app.dir, "other"), file = write(join(app.dir, "elsewhere/given.png"), png(80, 40));
   write(join(other, ".git/HEAD"), "ref: refs/heads/main\n");

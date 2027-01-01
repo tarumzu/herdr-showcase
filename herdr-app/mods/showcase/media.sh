@@ -168,7 +168,7 @@ scan)
   find "$dir" -maxdepth "$depth" \
     \( -type d \( -name node_modules -o -name .git -o -name .venv -o -name venv -o -name site-packages \
        -o -name __MACOSX -o -name Pods -o -name DerivedData -o -name .gradle -o -name .next -o -name .cache \
-       -o -path '*/build/intermediates' -o -path "$skip" \) -prune \) -o \
+       -o -path '*/build/intermediates' -o -path '*/.claude/worktrees' -o -path "$skip" \) -prune \) -o \
     \( -type f -size +0 ! -name '._*' ! -name '~$*' \( "$@" \) -print0 \) 2>/dev/null |
     facts | sort -rn | awk -v kinds="$kinds" -v limit="$LIMIT" '
       BEGIN { n = split(kinds, list, " "); for (k = 1; k <= n; k++) { m = split(list[k], types, ","); for (i = 1; i <= m; i++) kind[types[i]] = k } }

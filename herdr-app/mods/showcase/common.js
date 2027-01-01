@@ -10,8 +10,9 @@ export const KINDS = [
   { id: "doc", types: "pdf md markdown txt csv tsv html htm docx xlsx pptx rtf" },
   { id: "other", types: "apk aab ipa zip dmg" }, // and any other file that is opened by hand
 ];
-// Changes in these folders don't matter: media.sh doesn't look there either.
-export const SKIPPED = /\/(node_modules|\.git|\.venv|venv|site-packages|__MACOSX|Pods|DerivedData|\.gradle|\.next|\.cache|build\/intermediates)(\/|$)/;
+const SKIPPED = /\/(node_modules|\.git|\.venv|venv|site-packages|__MACOSX|Pods|DerivedData|\.gradle|\.next|\.cache|build\/intermediates|\.claude\/worktrees)(\/|$)/;
+/** In a folder of the project where media.sh doesn't look either. The project itself may be in one, as a worktree is. */
+export const skipped = (root, path) => SKIPPED.test(path.startsWith(root) ? path.slice(root.length) : path);
 export const HTML = /\.html?$/i, SVG = /\.svg$/i;
 export const MARKDOWN = /\.(md|markdown)$/i, PLAIN = /\.(txt|csv|tsv)$/i, PDF = /\.pdf$/i;
 // Sounds that the system's player can't read: they are played from a copy as WAV.

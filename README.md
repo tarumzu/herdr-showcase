@@ -502,6 +502,8 @@ only. The parts for the others follow their documentation but haven't been tried
 - Source code and settings files aren't listed, because every edit would come up as the newest file.
 - It lists the newest 30 files of each kind, up to eight folders deep, and skips folders such as
   `node_modules`. In a home folder or at the top of a disk it only looks at the folder itself.
+- It also skips `.claude/worktrees`, where Claude Code keeps whole copies of the project. What an agent shows you from
+  there still comes up, and a terminal inside a worktree lists the files of that worktree.
 - Earlier versions are the ones Showcase saw while it was open, of pictures up to 10 MB and of documents you looked at.
   It keeps up to ten of each, for about two days.
 - Text is shown up to 64 KB. What is inside a package isn't shown.
