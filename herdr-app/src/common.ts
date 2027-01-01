@@ -49,7 +49,7 @@ export const SOURCE = /\.([cm]?[jt]sx?|json|css|scss|vue|svelte|py|rb|rs|go|java
 // Japanese if it is the first of the system's languages, else English.
 export const WORDS = {
   en: {
-    all: "All", image: "Images", sound: "Audio", video: "Video", doc: "Docs", other: "Other", follow: "Latest", followShort: "Latest", close: "Close",
+    all: "All", image: "Images", sound: "Audio", video: "Video", doc: "Docs", other: "Other", follow: "Latest", followShort: "Latest", close: "Close", shared: "Shared first", updated: "Last updated",
     hand: "To agent", handPart: "Part to agent", mark: "Mark", drag: "Drag over a part",
     part: (file: string, [left, top, right, bottom]: number[], [width, height]: number[]) => `(${file}: the part at x ${left}-${right}, y ${top}-${bottom} of ${width}x${height})`,
     asking: "The agent is waiting for an answer. Give it one first.", cantHand: "Couldn't hand this file over",
@@ -66,7 +66,7 @@ export const WORDS = {
     missing: (path: string) => `File not found: ${path}`, cantPlay: "Couldn't play this file", cantOpen: "Couldn't open this file",
   },
   ja: {
-    all: "すべて", image: "画像", sound: "音声", video: "動画", doc: "文書", other: "その他", follow: "最新を追う", followShort: "最新", close: "閉じる",
+    all: "すべて", image: "画像", sound: "音声", video: "動画", doc: "文書", other: "その他", follow: "最新を追う", followShort: "最新", close: "閉じる", shared: "共有順", updated: "更新順",
     hand: "AI に渡す", handPart: "囲んだ所を渡す", mark: "囲む", drag: "ドラッグで囲んでください",
     part: (file: string, [left, top, right, bottom]: number[], [width, height]: number[]) => `(${file}: ${width}x${height} のうち x ${left}-${right}, y ${top}-${bottom} の部分)`,
     asking: "AI が返事を待っています。先に答えてください", cantHand: "このファイルは渡せませんでした",

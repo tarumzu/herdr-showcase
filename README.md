@@ -294,6 +294,11 @@ Drag the seek bar and the volume, or click anywhere on them. In the TUI, click *
 While **Latest** is on, the preview moves to each new file, but never cuts off a sound that is playing.
 Choosing a file yourself turns it off.
 
+Once an agent has shown a file in the app, you can choose the order of the list. **Shared first** puts what was
+shown at the top, the latest first, and the other files below it by their age. **Last updated** lists everything by
+its age. Files you open from a link or drop on Showcase count as shown, and so do pictures an agent only looks at, if
+you set that up below.
+
 ## Show the pictures that agents look at
 
 Files that an agent saves in the project come up by themselves. If you like, the desktop app can also show the

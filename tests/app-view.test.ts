@@ -149,6 +149,62 @@ test("a file that an agent asks to show comes first, wherever it is", async () =
   await app.lists("given.png", ">three.png", "two.png", "one.png"); // it is followed again from here on
 });
 
+/** As `open` does it, in the order of its arguments. */
+async function ask(app: App, ...names: string[]) {
+  const box = join(app.home, "data/showcase/open");
+  write(join(box, "t1"), names.map(name => `${join(app.project, name).replaceAll("\\", "/")}\n`).join(""));
+  await app.until(() => app.watched.get(box.replaceAll("\\", "/"))?.tell);
+  app.watched.get(box.replaceAll("\\", "/"))!.tell!([join(box, "t1")]);
+}
+
+test("what an agent asks to show is above the others, or everything is listed by its time", async () => {
+  const app = await pictures("one.png", "two.png", "three.png", "four.png"), saved = join(app.home, "data/showcase/order");
+  assert.equal(app.has("order"), false); // there is nothing to choose yet
+  await ask(app, "two.png");
+  await app.lists(">two.png", "four.png", "three.png", "one.png");
+  await ask(app, "one.png", "three.png");
+  await app.lists(">one.png", "three.png", "two.png", "four.png");
+  assert.match(app.find("order").text, /^Shared first Last updated$/);
+  assert.deepEqual([app.find("order-shared"), app.find("order-updated")].map(e => e.calls.bg?.[0]), ["#selected", undefined]);
+
+  await app.click("order-updated");
+  await app.lists("four.png", "three.png", "two.png", ">one.png");
+  assert.equal(app.view.listScroll.at, 3); // what is chosen stays in sight
+  await ask(app, "two.png");
+  await app.lists("four.png", "three.png", ">two.png", "one.png");
+  await app.until(() => app.view.listScroll.at === 2);
+  await app.click("order-shared");
+  await app.click("order-updated");
+  await app.until(() => read(saved).trim() === "updated");
+  await app.close();
+
+  const again = new App();
+  write(join(again.home, "data/showcase/order"), read(saved));
+  for (const [i, name] of ["one.png", "two.png"].entries()) again.make(name, png(100 + i, 50), 60 * (2 - i));
+  await again.open();
+  await again.lists(">two.png", "one.png");
+  await ask(again, "one.png");
+  await again.lists("two.png", ">one.png");
+  assert.equal(again.find("order-updated").calls.bg?.[0], "#selected");
+});
+
+test("a file from elsewhere has its place by its time too, and a new one below those that were shared comes in sight", async () => {
+  const app = await pictures("one.png", "two.png"), file = write(join(app.dir, "elsewhere/given.png"), png(80, 40)), at = Date.now() / 1000 - 90;
+  utimesSync(file, at, at); // between the two
+  await app.until(() => app.watched.size > 1);
+  app.command(`open:${file.replaceAll("\\", "/")}`);
+  await app.lists(">given.png", "two.png", "one.png");
+  await app.click("order-updated");
+  await app.lists("two.png", ">given.png", "one.png");
+  await app.click("order-shared");
+  await app.click("follow");
+  await app.lists("given.png", ">two.png", "one.png");
+  app.view.listScroll.at = 0;
+  app.make("three.png", png(60, 30));
+  await app.lists("given.png", ">three.png", "two.png", "one.png");
+  await app.until(() => app.view.listScroll.at === 1);
+});
+
 // ---- comparing
 
 test("up to four pictures are compared, and a fifth box does nothing", async () => {

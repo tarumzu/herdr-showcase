@@ -23,8 +23,9 @@
 #   media.sh play  <src> <from-seconds> <marker> [volume file]  starts playing, prints the pid
 #   media.sh stop  <pid> [marker]             stops a player started by "play"; creating the marker
 #                                             stops every player that was given it, even a later one
-#   media.sh volume <file> [text]             writes the volume file, which players look at all the time: how
-#                                             loud, 0 to 1, then what the view notes; prints what is in it
+#   media.sh setting <file> [text]            writes the text to the file if there is one, and prints what is in it.
+#                                             Players look at the volume file all the time: how loud, 0 to 1,
+#                                             then what the view notes
 #   media.sh open|reveal <file>               in the default app, or in the file manager
 #   media.sh copy  <text>                     to the clipboard
 #   media.sh language                         "ja" or "en"
@@ -317,7 +318,7 @@ stop)
   case "$(ps -o command= -p "$2" 2>/dev/null)" in *"$PLAYER"*) kill "$2" ;; esac
   exit 0
   ;;
-volume)
+setting)
   if [ -n "$3" ]; then mkdir -p "$(dirname "$2")" && printf '%s\n' "$3" >"$2" || exit 1; fi
   cat "$2" 2>/dev/null
   exit 0
@@ -341,5 +342,5 @@ sweep)
   mkdir -p "$@" && find "$@" -type f -mtime +2 -delete 2>/dev/null
   exit 0
   ;;
-*) echo "usage: media.sh root|scan|facts|locate|folder|thumb|stash|before|bitmap|full|look|page|text|wave|play|stop|volume|hush|open|reveal|copy|language|inbox|sweep" >&2; exit 2 ;;
+*) echo "usage: media.sh root|scan|facts|locate|folder|thumb|stash|before|bitmap|full|look|page|text|wave|play|stop|setting|hush|open|reveal|copy|language|inbox|sweep" >&2; exit 2 ;;
 esac

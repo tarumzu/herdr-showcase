@@ -102,7 +102,7 @@ static class Showcase {
         break;
       case "player": return Play(a[0], Number(Arg(a, 1, "0")), Arg(a, 2), Arg(a, 3));
       case "stop": Stop(a[0], Arg(a, 1)); break;
-      case "volume":
+      case "setting":
         if (Arg(a, 1) != "") { Directory.CreateDirectory(Path.GetDirectoryName(Native(a[0]))); Write(a[0], a[1]); }
         if (File.Exists(a[0])) Console.Write(Shared(a[0]));
         break;
@@ -118,7 +118,7 @@ static class Showcase {
       case "sweep": Sweep(a); break;
       case "show": return Show(a);
       case "on-read": OnRead(a); break;
-      default: throw new Failure("usage: showcase.exe root|scan|facts|locate|folder|thumb|thumbs|stash|before|bitmap|full|look|page|text|wave|play|stop|volume|hush|open|reveal|copy|language|inbox|sweep|show|on-read", 2);
+      default: throw new Failure("usage: showcase.exe root|scan|facts|locate|folder|thumb|thumbs|stash|before|bitmap|full|look|page|text|wave|play|stop|setting|hush|open|reveal|copy|language|inbox|sweep|show|on-read", 2);
     }
     return 0;
   }

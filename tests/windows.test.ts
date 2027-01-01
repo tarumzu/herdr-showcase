@@ -273,9 +273,9 @@ test("a player ends with its marker, by its pid, and with all others", async () 
 });
 
 test("the volume is kept in a file, which a player reads while it plays", async () => {
-  const dir = folder(), file = join(dir, "new/volume"), src = write(join(dir, "quiet.wav"), wav(20)), text = () => good("volume", file).trim();
+  const dir = folder(), file = join(dir, "new/volume"), src = write(join(dir, "quiet.wav"), wav(20)), text = () => good("setting", file).trim();
   assert.equal(text(), "");
-  good("volume", file, "0.3600 60");
+  good("setting", file, "0.3600 60");
   assert.equal(text(), "0.3600 60");
   const player = spawn(exe, ["player", src, "1", join(dir, "closed"), file]);
   let said = "";

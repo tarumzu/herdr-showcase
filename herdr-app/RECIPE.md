@@ -40,7 +40,9 @@ One column, all colors from `theme()`, 13px text. From top to bottom:
    version that is shown. On the right To agent, filled with `solid`, if there is a terminal in the tab, then Copy path,
    Finder and Open with a 1px border. Copy path and Finder aren't here if the preview has them, and Open isn't for apk, aab and ipa,
    which nothing on a computer opens, nor for programs and scripts, which it would run.
-4. **List**, up to 36% of the height, scrolling. Rows are 48px: a 36px thumbnail, or an icon for
+4. **Order, 30px**, with a border above, only once a file was shared: given by an agent, opened from a link or a command,
+   or dropped. On the right Shared first and Last updated, as the buttons in 1.
+5. **List**, up to 36% of the height, scrolling. Rows are 48px: a 36px thumbnail, or an icon for
    sounds, text and Other; the name over its folder; the age on the right. The chosen row has `selected`
    behind it. While comparing, only pictures are listed, each with a 16px box to tick on the right.
    Below a picture that was made again are its earlier versions, the newest first, 24px further in: a thumbnail,
@@ -65,6 +67,9 @@ be previewed, and a program that has to be installed first.
 - **Following:** while Latest is on, a new file takes over the preview, but not while a sound
   plays; it catches up when the sound ends or is paused and something changes. Choosing a file by
   hand turns following off.
+- **Order:** shared files first, the last one at the top and up to 20 of them, and below them the others, newest first. Or all
+  of them newest first. The choice is one for all tabs, kept for the next time in `data/showcase/order`. Which files were
+  shared isn't kept. When another file takes over the preview, the list scrolls to it.
 - **Changed files:** a file rewritten on disk is loaded again. A deleted one leaves the list.
 - **Clicks:** a row shows that file. A picture or page switches between fitted and actual size. A video opens in the default app. The waveform seeks. The
   seek bar moves the position when it is let go, the volume bar is heard at once. Dragged to nothing it mutes, and

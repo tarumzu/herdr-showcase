@@ -419,9 +419,9 @@ test("on Linux a new volume is heard from where the sound is by now", async t =>
 
 test("the volume is kept in a file", () => {
   const file = join(folder(), "new/volume");
-  assert.equal(good("volume", file), "");
-  assert.equal(good("volume", file, "0.3600 60"), "0.3600 60\n");
-  assert.equal(good("volume", file), "0.3600 60\n");
+  assert.equal(good("setting", file), "");
+  assert.equal(good("setting", file, "0.3600 60"), "0.3600 60\n");
+  assert.equal(good("setting", file), "0.3600 60\n");
 });
 
 test("anything else is a mistake", () => assert.equal(media("nope").code, 2));
