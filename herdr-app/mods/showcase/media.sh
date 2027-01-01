@@ -204,11 +204,12 @@ bitmap)
   ;;
 full)
   # An agent may be writing it right now: then it is tried again. If that goes on, it is shown as it happens to be, but
-  # not under a name that counts as a version.
+  # not under a name that counts as a version. One that is empty is only begun, however long it stays so.
   for wait in 0.1 0.3 1 0 ''; do
     if [ -n "$wait" ]; then now=$(stamp "$2") name=$3; else now='' name=$3.now; fi
     if said=$(full "$2" "$name"); then echo "$said"; exit 0; else code=$?; fi
-    if [ -z "$wait" ] || [ "$(stamp "$2")" = "$now" ]; then break; fi
+    [ -n "$wait" ] || break
+    case "$now" in *-0) ;; *) [ "$(stamp "$2")" != "$now" ] || break ;; esac
     sleep "$wait"
   done
   exit "$code"

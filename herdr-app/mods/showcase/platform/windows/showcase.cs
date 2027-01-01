@@ -439,12 +439,12 @@ static class Showcase {
   }
 
   /// <summary>An agent may be writing it right now, or the copy is in use: then it is tried again. If that goes on, it is
-  /// shown as it happens to be, but not under a name that counts as a version.</summary>
+  /// shown as it happens to be, but not under a name that counts as a version. One that is empty is only begun.</summary>
   static void Full(string from, string to) {
     foreach (var wait in new[] { 100, 300, 1000, 0, -1 }) {
       var now = wait >= 0 ? Stamp(from) : null;
       try { Console.WriteLine(Full(from, wait >= 0 ? to : to + ".now", now)); return; }
-      catch (Exception e) { if (wait < 0 || (Stamp(from) == now && !(e is IOException || e is UnauthorizedAccessException || e is Win32Exception))) throw; }
+      catch (Exception e) { if (wait < 0 || (!now.EndsWith("-0") && Stamp(from) == now && !(e is IOException || e is UnauthorizedAccessException || e is Win32Exception))) throw; }
       Thread.Sleep(wait);
     }
   }
