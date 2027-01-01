@@ -41,7 +41,7 @@ One column, all colors from `theme()`, 13px text. From top to bottom:
    Finder and Open with a 1px border. Copy path and Finder aren't here if the preview has them, and Open isn't for apk, aab and ipa,
    which nothing on a computer opens, nor for programs and scripts, which it would run.
 4. **Order, 30px**, with a border above, only once a file was shared: given by an agent, opened from a link or a command,
-   or dropped. On the right Shared first and Last updated, as the buttons in 1.
+   or dropped. On the right Last updated and Shared first, as the buttons in 1.
 5. **List**, up to 36% of the height, scrolling. Rows are 48px: a 36px thumbnail, or an icon for
    sounds, text and Other; the name over its folder; the age on the right. The chosen row has `selected`
    behind it. While comparing, only pictures are listed, each with a 16px box to tick on the right.
@@ -64,11 +64,13 @@ be previewed, and a program that has to be installed first.
 - **Which folder:** the git root of the focused terminal's folder, or the folder itself. While the
   keyboard is in Showcase, the terminal used last in this tab. It changes when the focus does.
 - **Agent status:** not shown. Working, blocked, done and idle look the same.
-- **Following:** while Latest is on, a new file takes over the preview, but not while a sound
+- **Following:** while Latest is on, a new file takes over the preview (see Order), but not while a sound
   plays; it catches up when the sound ends or is paused and something changes. Choosing a file by
   hand turns following off.
-- **Order:** shared files first, the last one at the top and up to 20 of them, and below them the others, newest first. Or all
-  of them newest first. The choice is one for all tabs, kept for the next time in `data/showcase/order`. Which files were
+- **Order:** at first all files are listed newest first, and Latest follows the newest one. What an agent gives is shown
+  as well, until there is a newer file. With Shared first, the shared files are at the top, the last one first and up to 20
+  of them, and the others below. Latest then follows the top one, so a file that is only saved doesn't take its place,
+  unless none was shared yet. The choice is one for all tabs, kept for the next time in `data/showcase/order`. Which files were
   shared isn't kept. When another file takes over the preview, the list scrolls to it.
 - **Changed files:** a file rewritten on disk is loaded again. A deleted one leaves the list.
 - **Clicks:** a row shows that file. A picture or page switches between fitted and actual size. A video opens in the default app. The waveform seeks. The

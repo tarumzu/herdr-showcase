@@ -197,7 +197,7 @@ export default class Showcase extends View {
       const read = (file: string) => media("setting", file).catch(() => null);
       const [kept, sorted] = await Promise.all([known ? null : read(volumeFile()), order ? null : read(orderFile())]);
       if (kept !== null && !known) { volume = volumeFrom(kept); known = true; }
-      order ??= sorted?.trim() === "updated" ? "updated" : "shared";
+      order ??= sorted?.trim() === "shared" ? "shared" : "updated";
       this.worded = true;
       cx.notify();
     });
@@ -481,15 +481,16 @@ export default class Showcase extends View {
 
   // ---- choosing
 
-  /** Every file once: first what was asked for, the latest at the top, and then the others by their time. Or all by their time. */
+  /** Every file once, the newest first. Or first what was asked for, the latest at the top, and then the others. */
   all() {
     const found = new Set(this.items.map(i => i.path)), ticked = this.picks?.map(p => p.item).filter(i => !found.has(i.path)) ?? [];
     const all = [...new Map([...this.extra, ...ticked, ...this.items].map(i => [i.path, i])).values()]; // in the place of the first, as the last has it
-    return order === "updated" ? all.sort((a, b) => b.mtime - a.mtime) : all;
+    return order === "shared" ? all : all.sort((a, b) => b.mtime - a.mtime);
   }
-  setOrder(to: Order) {
+  setOrder(to: Order, cx: Context) {
     order = to;
     saveOrder();
+    this.settle(cx); // each has a latest file of its own
     this.reveal();
   }
   passes(item: Item) { return this.picks ? this.tickable(item) : this.filter === "all" || item.kind === this.filter; }
@@ -509,7 +510,9 @@ export default class Showcase extends View {
     if (version) { this.wanted = version.file; this.turnToWanted(cx); } else this.toVersion(Infinity, cx);
   }
   reveal() { const at = this.rows().findIndex(r => this.chosen(r)); if (at >= 0) this.listScroll.scroll_to_item(at); }
+  /** The file to follow: the one that was shared last, or the newest. What an agent asks for is shown in any case, until there is a newer one. */
   latest() {
+    if (order === "shared") return this.visible()[0] ?? null;
     const top = this.items.find(i => this.passes(i));
     const { given } = this, asked = given && (!top || top.mtime <= given.at) ? this.visible().find(i => i.path === given.path) : null;
     return asked ?? top ?? null;
@@ -1199,7 +1202,7 @@ export default class Showcase extends View {
       .child(div().flex_1().min_h(0).p(12).child(this.preview(item, box, t)))
       .when(Boolean(item), el => el.child(this.details(item!, size.width < 400, t))
         .when(choice, el => el.child(h_flex().id("order").h(ORDER).flex_none().px(narrow ? 8 : 12).gap(2).items_center().justify_end().border_t(1).border_color(t.border)
-          .children((["shared", "updated"] as Order[]).map(to => this.button(`order-${to}`, words[to], t, () => this.setOrder(to), (order ?? "shared") === to)))))
+          .children((["updated", "shared"] as Order[]).map(to => this.button(`order-${to}`, words[to], t, cx => this.setOrder(to, cx), (order ?? "updated") === to)))))
         .child(v_flex().id("list").h(rows).flex_none().p(6).when(!choice, el => el.border_t(1).border_color(t.border))
           .overflow_y_scroll().track_scroll(this.listScroll)
           .children(list.map(r => r.version ? this.versionRow({ ...r, version: r.version }, t) : this.row(r, t)))));

@@ -1,7 +1,7 @@
 // The app's view, in the stand-in for Herdr of herdr-app.ts.
 import assert from "node:assert/strict";
 import { mkdirSync, utimesSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { typed } from "../herdr-app/src/common.ts";
@@ -136,73 +136,83 @@ test("another project takes the place of the one before, and its files don't com
   assert.equal(app.rows.length, 0);
 });
 
-test("a file that an agent asks to show comes first, wherever it is", async () => {
-  const app = await pictures("one.png", "two.png"), file = write(join(app.dir, "elsewhere/given.png"), png(80, 40));
+/** As `open` does it, in the order of its arguments. */
+async function ask(app: App, ...names: string[]) {
+  const box = join(app.home, "data/showcase/open"), watch = () => app.watched.get(box.replaceAll("\\", "/"))?.tell;
+  write(join(box, "t1"), names.map(name => `${resolve(app.project, name).replaceAll("\\", "/")}\n`).join(""));
+  await app.until(watch);
+  watch()!([join(box, "t1")]);
+}
+
+test("a file that an agent asks to show is shown, wherever it is, until there is a newer one", async () => {
+  const app = await pictures("one.png", "two.png"), file = write(join(app.dir, "elsewhere/given.png"), png(80, 40)), at = Date.now() / 1000 - 90;
+  utimesSync(file, at, at); // between the two
+  assert.equal(app.has("order"), false); // there is nothing to choose yet
   await app.key("down");
-  const box = join(app.home, "data/showcase/open");
-  write(join(box, "t1"), `${file.replaceAll("\\", "/")}\n`);
-  app.watched.get(box.replaceAll("\\", "/"))!.tell!([join(box, "t1")]);
-  await app.lists(">given.png", "two.png", "one.png");
+  await ask(app, file);
+  await app.lists("two.png", ">given.png", "one.png");
+  await app.until(() => app.view.listScroll.at === 1);
   const later = Date.now() / 1000 + 5;
   utimesSync(write(join(app.project, "three.png"), png(60, 30)), later, later);
   app.changed("three.png");
-  await app.lists("given.png", ">three.png", "two.png", "one.png"); // it is followed again from here on
+  await app.lists(">three.png", "two.png", "given.png", "one.png"); // it is followed again from here on
 });
 
-/** As `open` does it, in the order of its arguments. */
-async function ask(app: App, ...names: string[]) {
-  const box = join(app.home, "data/showcase/open");
-  write(join(box, "t1"), names.map(name => `${join(app.project, name).replaceAll("\\", "/")}\n`).join(""));
-  await app.until(() => app.watched.get(box.replaceAll("\\", "/"))?.tell);
-  app.watched.get(box.replaceAll("\\", "/"))!.tell!([join(box, "t1")]);
-}
-
-test("what an agent asks to show is above the others, or everything is listed by its time", async () => {
+test("with what was shared first, the last of those is followed and not the newest file", async () => {
   const app = await pictures("one.png", "two.png", "three.png", "four.png"), saved = join(app.home, "data/showcase/order");
-  assert.equal(app.has("order"), false); // there is nothing to choose yet
   await ask(app, "two.png");
+  await app.lists("four.png", "three.png", ">two.png", "one.png");
+  assert.match(app.find("order").text, /^Last updated Shared first$/);
+  const on = (app: App) => ["updated", "shared"].filter(id => app.find(`order-${id}`).calls.bg?.[0] === "#selected");
+  assert.deepEqual(on(app), ["updated"]);
+
+  await app.click("order-shared");
+  assert.deepEqual(on(app), ["shared"]);
   await app.lists(">two.png", "four.png", "three.png", "one.png");
   await ask(app, "one.png", "three.png");
   await app.lists(">one.png", "three.png", "two.png", "four.png");
-  assert.match(app.find("order").text, /^Shared first Last updated$/);
-  assert.deepEqual([app.find("order-shared"), app.find("order-updated")].map(e => e.calls.bg?.[0]), ["#selected", undefined]);
-
+  const later = Date.now() / 1000 + 5;
+  utimesSync(write(join(app.project, "five.png"), png(60, 30)), later, later);
+  app.changed("five.png");
+  await app.lists(">one.png", "three.png", "two.png", "five.png", "four.png");
+  await app.key("down"); // and not that one any more, when it is chosen by hand
   await app.click("order-updated");
-  await app.lists("four.png", "three.png", "two.png", ">one.png");
-  assert.equal(app.view.listScroll.at, 3); // what is chosen stays in sight
-  await ask(app, "two.png");
-  await app.lists("four.png", "three.png", ">two.png", "one.png");
-  await app.until(() => app.view.listScroll.at === 2);
+  await app.lists("five.png", "four.png", ">three.png", "two.png", "one.png");
+  assert.equal(app.view.listScroll.at, 2); // it stays in sight
+  await app.click("follow");
+  await app.lists(">five.png", "four.png", "three.png", "two.png", "one.png");
   await app.click("order-shared");
-  await app.click("order-updated");
-  await app.until(() => read(saved).trim() === "updated");
+  await app.lists(">one.png", "three.png", "two.png", "five.png", "four.png");
+  app.remove("one.png");
+  await app.lists(">three.png", "two.png", "five.png", "four.png");
+  await app.until(() => read(saved).trim() === "shared");
   await app.close();
 
   const again = new App();
   write(join(again.home, "data/showcase/order"), read(saved));
   for (const [i, name] of ["one.png", "two.png"].entries()) again.make(name, png(100 + i, 50), 60 * (2 - i));
   await again.open();
-  await again.lists(">two.png", "one.png");
+  await again.lists(">two.png", "one.png"); // nothing is shared yet: the newest
+  again.make("three.png", png(60, 30));
+  await again.lists(">three.png", "two.png", "one.png");
   await ask(again, "one.png");
-  await again.lists("two.png", ">one.png");
-  assert.equal(again.find("order-updated").calls.bg?.[0], "#selected");
+  await again.lists(">one.png", "three.png", "two.png");
+  assert.deepEqual(on(again), ["shared"]);
 });
 
-test("a file from elsewhere has its place by its time too, and a new one below those that were shared comes in sight", async () => {
-  const app = await pictures("one.png", "two.png"), file = write(join(app.dir, "elsewhere/given.png"), png(80, 40)), at = Date.now() / 1000 - 90;
-  utimesSync(file, at, at); // between the two
-  await app.until(() => app.watched.size > 1);
-  app.command(`open:${file.replaceAll("\\", "/")}`);
-  await app.lists(">given.png", "two.png", "one.png");
-  await app.click("order-updated");
-  await app.lists("two.png", ">given.png", "one.png");
+test("the order is one of the files that the filter leaves", async () => {
+  const app = await pictures("one.png", "two.png");
+  app.make("old.md", "old", 300);
+  app.make("new.md", "new", 200);
+  await app.until(() => app.rows.length === 4);
+  await ask(app, "old.md");
+  await app.until(() => app.has("order"));
   await app.click("order-shared");
-  await app.click("follow");
-  await app.lists("given.png", ">two.png", "one.png");
-  app.view.listScroll.at = 0;
-  app.make("three.png", png(60, 30));
-  await app.lists("given.png", ">three.png", "two.png", "one.png");
-  await app.until(() => app.view.listScroll.at === 1);
+  await app.lists(">old.md", "two.png", "one.png", "new.md");
+  await app.click("filter-image");
+  await app.lists(">two.png", "one.png");
+  await app.click("filter-doc");
+  await app.lists(">old.md", "new.md");
 });
 
 // ---- comparing
