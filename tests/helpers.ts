@@ -124,7 +124,12 @@ export function worktrees(scan: (dir: string, more?: Env) => string) {
     cwd, stdio: "pipe", encoding: "utf8", env: env({ GIT_CONFIG_GLOBAL: join(dir, "none"), GIT_CONFIG_NOSYSTEM: "1" }),
   }).trim();
   let around: Env | undefined; // what the scan finds in its environment
-  const listed = (from: string) => scan(from, around).split("\n").filter(Boolean).map(line => line.split("\t")[2]!);
+  let busy = false; // whether the last one left something out that Git may just be writing
+  const listed = (from: string) => {
+    const lines = scan(from, around).split("\n").filter(Boolean);
+    busy = lines.at(-1) === "busy" && Boolean(lines.pop());
+    return lines.map(line => line.split("\t")[2]!);
+  };
   const sees = (from: string, ...names: string[]) => assert.deepEqual(listed(from).sort(), names.map(name => join(from, name).replaceAll("\\", "/")).sort());
   const made = (file: string, text: string, second = 90) => writeAt(file, text, now + second);
   const typed = (at: string) => existsSync(at); // in other upper and lower case, which most disks of a Mac or PC take
@@ -263,10 +268,13 @@ export function worktrees(scan: (dir: string, more?: Env) => string) {
     commit(at);
     git(at, "config", "--unset", "core.logAllRefUpdates");
   });
-  for (const age of [0, 700]) check(app, ["mine.png", ...age ? [two] : []], at => { // Git is writing there, or was stopped in the middle
-    made(join(at, two), "abcd");
-    writeAt(join(git(at, "rev-parse", "--absolute-git-dir"), "index.lock"), "", now + 80 - 2 * age);
-  });
+  for (const since of [80, 120, -700]) { // Git is writing there, or only begins, or was stopped in the middle
+    check(app, ["mine.png", ...since === 80 ? [] : [two]], at => {
+      made(join(at, two), "abcd");
+      writeAt(join(git(at, "rev-parse", "--absolute-git-dir"), "index.lock"), "", now + since);
+    });
+    assert.equal(busy, since === 80);
+  }
   let store = true; // where Git keeps what it notes: older ones don't know another way
   try { git(dir, "init", "-q", "--ref-format=reftable", "try"); } catch { store = false; }
   if (store) {

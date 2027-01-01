@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { typed } from "../herdr-app/src/common.ts";
 import { App } from "./herdr-app.ts";
-import { WINDOWS, pdf, png, read, until, wav, write } from "./helpers.ts";
+import { WINDOWS, pdf, png, read, until, wav, write, writeAt } from "./helpers.ts";
 
 /** A project with some pictures, the last one the newest, each as wide as its place in the list says. */
 async function pictures(...names: string[]) {
@@ -231,6 +231,18 @@ test("what is made in a worktree comes up in its project, but not the copies tha
   await app.lists(">four.png", "two.png", "one.png", "old.png");
   app.make(`${at}/art/five.png`, png(41, 20), -30); // the first may be found by a look that was due anyway
   await app.lists(">five.png", "four.png", "two.png", "one.png", "old.png");
+});
+
+test("what is made in a worktree while Git writes there comes up once that is done", async () => {
+  const app = await pictures("one.png"), at = join(app.project, ".claude/worktrees/w"), now = Date.now() / 1000;
+  writeAt(join(at, ".git"), "gitdir: ../../../.git/worktrees/w\n", now - 3600);
+  write(join(app.project, ".git/worktrees/w/commondir"), "../..\n");
+  const lock = write(join(app.project, ".git/worktrees/w/index.lock"), "");
+  writeAt(join(at, "two.png"), png(60, 30), now + 5);
+  app.make("three.png", png(50, 25), 5); // it looks once for this, and finds both
+  await app.lists(">three.png", "one.png");
+  rmSync(lock); // nobody tells of that
+  await app.lists(">two.png", "three.png", "one.png");
 });
 
 test("a file that was shown from a folder that is left out goes with it, and comes back with it", async () => {

@@ -279,7 +279,7 @@ static class Showcase {
     public string Home;
     public long Until, Busy = long.MaxValue;
     public readonly Dictionary<string, string> Has = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-    public bool Put(string place, long time, long size) { string has; return time <= Until || time >= Busy || Has.TryGetValue(place, out has) && has == time + "\t" + size; }
+    public bool Put(string place, long time, long size) { string has; return time <= Until || Has.TryGetValue(place, out has) && has == time + "\t" + size; }
   }
   /// <summary>Another worktree of the project, or one of a project in it. Null for any other folder. Any worktree counts where tools hide them.</summary>
   static Tree Worktree(string dir, string root, string project, string[] types) {
@@ -331,6 +331,7 @@ static class Showcase {
     foreach (var _ in start.EnumerateFileSystemInfos()) break; // says why, if it may not look
     string project = null;
     bool holds = false; // there to hold worktrees: they are like any other folder then
+    bool early = false; // something was left out that Git may just be writing
     try { var git = GitOf(start.FullName); project = git[1]; holds = git[0] == git[1] && Directory.Exists(git[0]) && Bare(git[0]); } catch (Exception) { } // not as Git writes it
     var folders = new Stack<Folder>();
     folders.Push(new Folder { Dir = start, Depth = 1, In = start.FullName });
@@ -354,6 +355,7 @@ static class Showcase {
           var file = new Listed { Line = line, File = entry.FullName, Time = long.Parse(facts[0]), Size = long.Parse(facts[1]), Kind = kind[type] };
           string home = at.In.TrimEnd('\\'), place = file.File.Substring(home.Length);
           if (at.Tree != null && at.Tree.Put(Slashes(place.Substring(1)), file.Time, file.Size)) continue;
+          if (at.Tree != null && file.Time >= at.Tree.Busy) { early = true; continue; }
           // Where tools hide them there are also clones, and what is left of a worktree. Git isn't asked about those.
           var copy = holds ? Match.Empty : Hidden.Match(place);
           if (copy.Success) file.Twin = home + place.Remove(copy.Index, copy.Length - 1);
@@ -378,6 +380,7 @@ static class Showcase {
       theirs[key] = file.File;
       Console.WriteLine(file.Line);
     }
+    if (early) Console.WriteLine("busy");
   }
 
   /// <summary>For the list: whether two files are the same, without having OneDrive download them.</summary>

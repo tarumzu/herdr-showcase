@@ -8,7 +8,7 @@ import type { AsyncContext, Context, Element, FocusHandle, KeyEvent, MouseMoveEv
 import { v_flex, h_flex, ScrollHandle, Slider, SliderIndicator, SliderState, SliderThumb, SliderTrack, TextView } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, nextCommand, notify, panes, props, run, settings, spaces, theme, watchFolder, window } from "herdr";
 import type { Item, Kind, Loaded, Look, Part, Seen, Shown, Version, Volume, Words } from "./common.ts";
-import { FITTED, HTML, KINDS, MARKDOWN, SOURCE, SVG, WORDS, backslashes, baseName, bytes, captions, clamp, clock, copied, drawnAs, edges, errorText, findVersions, isKept, kindOf, laid, missingFrom, moved, named, nextScale, opens, partner, pointIn, showVersion, since, skipped, slashes, stamp, tiled, typed, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia, within, zoomed } from "./common.ts";
+import { FITTED, HTML, KINDS, MARKDOWN, SOURCE, SVG, WORDS, backslashes, baseName, bytes, captions, clamp, clock, copied, drawnAs, edges, errorText, files, findVersions, isKept, kindOf, laid, missingFrom, moved, named, nextScale, opens, partner, pointIn, showVersion, since, skipped, slashes, stamp, tiled, typed, unfinished, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia, within, zoomed } from "./common.ts";
 
 type Color = `#${string}`;
 type Colors = Record<string, Color>; // see theme()
@@ -66,11 +66,6 @@ async function media(...given: (string | number)[]): Promise<string> {
   if (r.code !== 0) throw new Error(r.stderr.trim() || "failed");
   return r.stdout;
 }
-/** Files as the list has them; those that are gone are left out. */
-const files = (out: string): Item[] => out.split("\n").filter(Boolean).map(line => {
-  const [mtime, size, ...rest] = line.split("\t"), path = rest.join("\t");
-  return { path, mtime: Number(mtime), size: Number(size), kind: kindOf(path) ?? "other" };
-});
 
 const volumeFile = () => `${own()}/data/showcase/volume`, orderFile = () => `${own()}/data/showcase/order`;
 let saving: Promise<void> | null = null, unsaved = false;
@@ -148,6 +143,7 @@ export default class Showcase extends View {
   declare scanning: Promise<void> | null;
   declare scanAgain: boolean;
   declare restUntil: number;
+  declare busy: boolean | undefined; // Git was writing in a worktree
   declare drawing: boolean;
   declare drawAgain: boolean;
   declare box: string | undefined; // see inboxLoop
@@ -218,10 +214,10 @@ export default class Showcase extends View {
     this.watchLoop(cx);
     // For the clock and the playhead, and for the order of the list. Else it does nothing.
     cx.timer.every(250, cx => this.tick(cx));
-    // On Linux Herdr doesn't watch folders that Git ignores, and that is where builds go.
+    // On Linux Herdr doesn't watch folders that Git ignores, and that is where builds go. Nor does anything tell when Git is done.
     cx.timer.every(5000, cx => {
       const w = window();
-      if (w?.platform === "linux" && w.visible && this.root && this.mode !== "shallow" && !this.scanning && Date.now() > this.restUntil) cx.spawn(async cx => { await this.scan(cx).catch(() => null); });
+      if (w?.visible && (w.platform === "linux" || this.busy) && this.root && this.mode !== "shallow" && !this.scanning && Date.now() > this.restUntil) cx.spawn(async cx => { await this.scan(cx).catch(() => null); });
     });
   }
 
@@ -292,6 +288,7 @@ export default class Showcase extends View {
     if (this.root !== root) return;
     const first = !this.items.length;
     this.items = files(out);
+    this.busy = unfinished(out);
     this.status = "ready";
     this.settle(cx);
     if (first) this.reveal();

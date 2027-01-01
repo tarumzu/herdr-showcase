@@ -1,7 +1,7 @@
 // The TUI's pane from start to end, with a pipe in place of the terminal and a stand-in for herdr.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { cpSync, existsSync, readdirSync, renameSync, utimesSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, renameSync, rmSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -60,6 +60,24 @@ test("a folder that is moved in or out is noticed", async t => {
   v.type("");
   renameSync(join(project, "made"), join(dir, "made"));
   await v.shows(/first/);
+});
+
+test("what is made in a worktree while Git writes there comes up once that is done", async t => {
+  const dir = folder(), project = join(dir, "project"), tree = join(project, ".claude/worktrees/w"), own = join(project, ".git/worktrees/w");
+  write(join(project, ".git/index"), "DIRC");
+  write(join(own, "commondir"), "../..\n");
+  const lock = write(join(own, "index.lock"), "");
+  for (const file of [write(join(tree, ".git"), "gitdir: ../../../.git/worktrees/w\n"), write(join(project, "one.md"), "first")]) utimesSync(file, 1e9, 1e9);
+  const v = start(project, join(dir, "state"));
+  t.after(() => v.child.kill());
+  await v.shows(/first/);
+  await sleep(1000); // the watcher takes a moment to start
+  write(join(tree, "two.md"), "second");
+  write(join(project, "three.md"), "third");
+  await v.shows(/third/);
+  assert.doesNotMatch(v.said(), /two\.md/);
+  rmSync(lock); // nobody tells of that
+  await v.shows(/two\.md/);
 });
 
 test("without Kitty graphics a picture is made of blocks", async t => {

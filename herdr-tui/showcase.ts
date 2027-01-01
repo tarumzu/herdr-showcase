@@ -7,7 +7,7 @@ import { mkdirSync, readFileSync, statSync, watch, writeFileSync } from "node:fs
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { HTML, KINDS, MARKDOWN, SVG, WORDS, backslashes, clamp, copied, drawnAs, errorText, findVersions, isKept, kindOf, missingFrom, named, opens, partner, showVersion, skipped, slashes, typed, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia } from "../herdr-app/src/common.ts";
+import { HTML, KINDS, MARKDOWN, SVG, WORDS, backslashes, clamp, copied, drawnAs, errorText, files, findVersions, isKept, kindOf, missingFrom, named, opens, partner, showVersion, skipped, slashes, typed, unfinished, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia } from "../herdr-app/src/common.ts";
 import type { Item, Lang, Loaded, Ran, Seen, Shown, Volume } from "../herdr-app/src/common.ts";
 import type { Act, Filter, Frame, Hit, Place, TerminalEvent, View } from "./draw.ts";
 import { FILTERS, blocks, bold, dim, frame, kitty, read, rekitty, unkitty, wrap } from "./draw.ts";
@@ -54,7 +54,7 @@ async function view(folder?: string) {
   let cell: { w: number; h: number } | null = null, graphics: boolean | null = null, coarse = (() => { try { return readFileSync(style, "utf8") === "blocks"; } catch { return false; } })();
   let drawn: string[] = [], last: Frame = { rows: [], hits: [] }, mode = "deep", watcher: FSWatcher | null = null, source: string | null = null;
   let held: { hit: Hit; x: number; before: number; to?: number } | null = null, waiting = false; // a bar, while the mouse has it
-  let scanning = false, again = false, restUntil = 0, queued = false, quiet: NodeJS.Timeout | undefined;
+  let scanning = false, again = false, busy = false, restUntil = 0, queued = false, quiet: NodeJS.Timeout | undefined;
   let picture: { key: string; sent?: boolean } | null = null; // what is on the screen: its key, and whether it was sent to the terminal
   const id = 1 + process.pid % 1000000;
 
@@ -140,10 +140,8 @@ async function view(folder?: string) {
         if (!root) return;
         const out = await media("scan", root, mode, CACHE, ...KINDS.map(k => k.types.replaceAll(" ", ",")));
         if (root !== v.root) { again = true; continue; }
-        v.all = out.split("\n").filter(Boolean).map(line => {
-          const [mtime, size, ...rest] = line.split("\t"), file = rest.join("\t");
-          return { path: file, mtime: Number(mtime), size: Number(size), kind: kindOf(file) ?? "other" };
-        });
+        v.all = files(out);
+        busy = unfinished(out);
         v.status = "ready";
         settle();
         stash();
@@ -439,7 +437,7 @@ async function view(folder?: string) {
   source = context.focused_pane_id ?? null;
   await moveTo(folder ?? context.focused_pane_cwd ?? process.cwd()).catch(fail);
   if (TAB && !folder) setInterval(() => { whereabouts().catch(() => null); }, 2000);
-  setInterval(() => { if (!watcher && v.root && !scanning && Date.now() > restUntil) scan(); }, mac || WINDOWS ? 5000 : 2000);
+  setInterval(() => { if ((!watcher || busy) && v.root && !scanning && Date.now() > restUntil) scan(); }, mac || WINDOWS ? 5000 : 2000);
   setInterval(() => { draw(); }, 30000); // the ages
   setInterval(() => {
     if (!v.playing) return;

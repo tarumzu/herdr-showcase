@@ -3,7 +3,8 @@
 # "needs: <name>" among the errors says which program is missing.
 #   media.sh root  <dir>                      repo root of dir (or dir), and "deep" or "shallow"
 #   media.sh scan  <dir> <deep|shallow> <skip> <types>...  "mtime<TAB>size<TAB>path", newest first;
-#                                             each argument is one kind ("png,jpg") with its own limit
+#                                             each argument is one kind ("png,jpg") with its own limit.
+#                                             Then "busy" if something was left out that Git may just be writing
 #   media.sh facts <file>...                  the same for these files, without those that are gone
 #   media.sh locate <file>                    the same for one file, by the real path of its folder
 #   media.sh folder <path>...                 succeeds if one of them is a folder
@@ -287,7 +288,8 @@ scan)
         for (i = 1; i <= trees; i++) if (index(path, tree[i]) == 1 && (!at || length(tree[i]) > length(tree[at]))) at = i
         home = at ? substr(tree[at], 1, length(tree[at]) - 1) : ENVIRON["DIR"]
         place = substr(path, length(home) + 1) # with a slash first
-        if (at && ($1 + 0 <= until[at] || busy[at] != "" && $1 + 0 >= busy[at] + 0 || has[at, place] == $1 "\t" $2)) next
+        if (at && ($1 + 0 <= until[at] || has[at, place] == $1 "\t" $2)) next
+        if (at && busy[at] != "" && $1 + 0 >= busy[at] + 0) { early = 1; next }
         # Where tools hide them there are also clones, and what is left of a worktree. Git is not asked about those.
         if (!holds && match(place, /\/\.(.*\/)?worktrees\/[^\/]+\//)) to = home substr(place, 1, RSTART - 1) substr(place, RSTART + RLENGTH - 1)
         else if (!at) { to = ""; ours[path] = $2 }
@@ -302,6 +304,7 @@ scan)
           if (seen[k] >= limit || extra[k] >= more || ours[twin[i]] == size[i] && same(twin[i], i) || same(theirs[twin[i], size[i]], i)) continue
           extra[k]++; print line[i]; theirs[twin[i], size[i]] = file[i]
         }
+        if (early) print "busy"
       }'
   exit 0
   ;;

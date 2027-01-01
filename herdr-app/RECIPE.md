@@ -191,7 +191,8 @@ Change the TypeScript, not them.
   - What a merge or cherry-pick brings in is added, too, if it stops at a conflict. It is the same as in `MERGE_HEAD` or
     `CHERRY_PICK_HEAD` then. In the log, `commit (cherry-pick)` isn't a commit of the agent's own.
   - While Git writes files, its folder for the worktree has an `index.lock`, and the index tells nothing of them yet:
-    leave out what is newer than the lock, or the list would jump to it. A lock older than ten minutes was left behind.
+    leave out what is newer than the lock, or the list would jump to it. Nothing tells when Git is done: as long as
+    something was left out for that, look again every 5 seconds. A lock older than ten minutes was left behind.
   - Git may run programs that the settings of a project name, and fetch what is missing. Turn off `core.fsmonitor` and
     `log.showSignature`, allow no protocol, and don't let it compare what is in the files, which calls filters. On a Mac,
     see with `xcode-select -p` whether `/usr/bin/git` is more than a note to install it. On Windows look for `git.exe` in
