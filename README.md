@@ -291,12 +291,15 @@ through its versions.
 
 Drag the seek bar and the volume, or click anywhere on them. In the TUI, click **Volume** to mute.
 
+### Latest and the order of the list
+
 While **Latest** is on, the preview moves to each new file, but never cuts off a sound that is playing.
 Choosing a file yourself turns it off.
 
 Once an agent has shown a file in the app, you can choose the order of the list, and with it what **Latest** follows:
 
-- **Last updated** lists everything by its age. Latest follows the newest file, and also shows what an agent shows you.
+- **Last updated** (default) lists everything by its age. Latest follows the newest file, and also shows what an agent
+  shows you.
 - **Shared first** puts what was shown at the top, the last one first, and the other files below. Latest follows what
   was shown last, and a file that is only saved doesn't take its place.
 
