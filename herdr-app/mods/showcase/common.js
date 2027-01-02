@@ -185,6 +185,12 @@ export const captions = (picks, current, old) => picks.map(({ path, version }) =
   const name = end(path, parts);
   return [others.length ? name : null, version ? old(path, version) : picks.some(p => p.path === path && p.version) ? current : null].filter(Boolean).join(" · ");
 });
+/** Cuts a text into parts of up to n: the rest if it fits, else up to one of "/._- " in the second half, or just n. */
+const parts = (n) => new RegExp(`.{1,${n}}$|.{${n / 2},${n - 1}}[/._ -](?!\\p{M})|.{1,${n}}(?!\\p{M})|.{1,${n}}`, "gsu");
+const LETTERS = parts(60), WIDE = parts(36);
+/** A name or a path in lines, because Herdr's label doesn't wrap: of 60 letters, or of 36 if some are as wide as those
+ *  of Japanese. A mark stays with its letter. */
+export const folded = (text) => (text.match(/[\u2e80-\uffff]/.test(text) ? WIDE : LETTERS) ?? []).join("\n");
 /** The next round scale. */
 export const nextScale = (scale, by) => by > 0 ? SCALES.find(s => s > scale * 1.01) ?? SCALES.at(-1) : SCALES.findLast(s => s < scale * 0.99) ?? Math.min(scale, SCALES[0]);
 

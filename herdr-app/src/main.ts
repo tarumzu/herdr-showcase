@@ -8,7 +8,7 @@ import type { AsyncContext, Context, Element, FocusHandle, KeyEvent, MouseMoveEv
 import { v_flex, h_flex, ScrollHandle, Slider, SliderIndicator, SliderState, SliderThumb, SliderTrack, TextView } from "gpui-base";
 import { appHome, checking, closeOverlay, exec, focused, home, nextCommand, notify, panes, props, run, settings, spaces, theme, watchFolder, window } from "herdr";
 import type { Item, Kind, Loaded, Look, Part, Seen, Shown, Version, Volume, Words } from "./common.ts";
-import { FITTED, HTML, KINDS, MARKDOWN, SOURCE, SVG, WORDS, backslashes, baseName, bytes, captions, clamp, clock, copied, drawnAs, edges, errorText, files, findVersions, isKept, kindOf, laid, missingFrom, moved, named, nextScale, opens, partner, pointIn, showVersion, since, skipped, slashes, stamp, tiled, typed, unfinished, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia, within, zoomed } from "./common.ts";
+import { FITTED, HTML, KINDS, MARKDOWN, SOURCE, SVG, WORDS, backslashes, baseName, bytes, captions, clamp, clock, copied, drawnAs, edges, errorText, files, findVersions, folded, isKept, kindOf, laid, missingFrom, moved, named, nextScale, opens, partner, pointIn, showVersion, since, skipped, slashes, stamp, tiled, typed, unfinished, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, windowsMedia, within, zoomed } from "./common.ts";
 
 type Color = `#${string}`;
 type Colors = Record<string, Color>; // see theme()
@@ -907,6 +907,16 @@ export default class Showcase extends View {
     return this.button(id, label, t, onClick, false, 10).bg(t.solid).text_color(t.solid_foreground).hover(s => s.bg(t.solid).opacity(0.85));
   }
 
+  /** The folder that a file is in: from the project on, if it is part of that. */
+  folderOf(path: string) {
+    const at = within(this.root, path);
+    return at.slice(0, Math.max(0, at.lastIndexOf("/")));
+  }
+  /** What comes up where the pointer rests on a name, which may be cut short: all of it, and its folder below. */
+  inFull(path: string) {
+    return [baseName(path), this.folderOf(path)].filter(Boolean).map(folded).join("\n");
+  }
+
   note(title: string, hint: string | null, t: Colors) {
     return v_flex().size_full().items_center().justify_center().gap(6).p(20)
       .child(div().text_color(t.muted).child(title))
@@ -992,7 +1002,7 @@ export default class Showcase extends View {
     this.framed = { size: size(picks.at(-1)!, cell), box: cell };
     const names = captions(picks, words.current, (path, version) => `${this.versionName(path, version)} · ${ago(version.mtime)}`);
     const cells = picks.map((pick, i) => v_flex().flex_none().w(cell.width)
-      .child(div().h(CAPTION).flex_none().text_size(11).text_color(t.dim).truncate().child(names[i]!))
+      .child(div().id(`caption-${pick.key}`).h(CAPTION).flex_none().text_size(11).text_color(t.dim).truncate().tooltip(folded(names[i]!)).child(names[i]!))
       .child(pick.seen ? this.picture(`pick-${pick.key}`, { ...pick.seen, paper: pick.paper }, size(pick, cell), cell, t)
         : div().w(cell.width).h(cell.height).child(this.note(pick.seen === null ? words.broken : words.loading, null, t))));
     return v_flex().size_full().gap(gap).children(Array.from({ length: Math.ceil(cells.length / columns) }, (_, row) => h_flex().gap(gap).items_start().children(cells.slice(row * columns, (row + 1) * columns))));
@@ -1124,7 +1134,7 @@ export default class Showcase extends View {
     const { size: length, mtime } = version ?? item;
     const facts = [size, shown?.firstOnly ? words.firstOnly : null, shown?.duration ? clock(shown.duration) : null, bytes(length), ago(mtime)];
     return h_flex().h(DETAILS).flex_none().px(12).gap(6).items_center().border_t(1).border_color(t.border)
-      .child(v_flex().flex_1().min_w(0)
+      .child(v_flex().id("name").flex_1().min_w(0).tooltip(this.inFull(item.path))
         .child(div().truncate().child(baseName(item.path)))
         .child(div().truncate().text_size(11).text_color(t.dim).child(facts.filter(Boolean).join(" · "))))
       .when(Boolean(this.partner()), el => el.child(this.mainButton("hand", this.marking?.part ? words.handPart : words.hand, t, cx => this.handOver(item, cx))))
@@ -1133,10 +1143,8 @@ export default class Showcase extends View {
   }
 
   row(row: Row, t: Colors) {
-    const { item } = row, on = this.chosen(row), thumb = this.thumbs[keyOf(item)];
-    const folder = within(this.root, item.path);
-    const under = folder.includes("/") ? folder.slice(0, folder.lastIndexOf("/")) : "";
-    return h_flex().id(`row-${item.path}`).h(ROW).flex_none().px(8).gap(10).items_center().rounded(6).cursor_pointer()
+    const { item } = row, on = this.chosen(row), thumb = this.thumbs[keyOf(item)], under = this.folderOf(item.path);
+    return h_flex().id(`row-${item.path}`).h(ROW).flex_none().px(8).gap(10).items_center().rounded(6).cursor_pointer().tooltip(this.inFull(item.path))
       .when(on, el => el.bg(t.selected)).when(!on, el => el.hover(s => s.bg(t.hover)))
       .drag_paths([native(item.path)])
       .on_click((_e, cx) => { this.choose(row, cx); cx.notify(); })
@@ -1186,7 +1194,8 @@ export default class Showcase extends View {
     const t = theme() as Colors, overlay = props()?.overlay;
     const size = this.size ?? { width: 420, height: 700 };
     const list = this.rows(), item = this.current(), have = new Set(this.all().map(i => i.kind));
-    const narrow = size.width < 340, pad = size.width >= 380 ? 8 : have.size < KINDS.length ? 5 : 3; // the header's buttons just fit at 300
+    const narrow = size.width < 340, project = narrow ? "" : this.root ? baseName(this.root) || "/" : "Showcase";
+    const pad = size.width >= 380 ? 8 : have.size < KINDS.length ? 5 : 3; // the header's buttons just fit at 300
     const rows = item ? clamp(Math.round(size.height * 0.36), ROW + 12, list.length * ROW + 12) : 0;
     const choice = Boolean(item) && this.shared().length > 0; // without these both orders are the same
     const box = { width: size.width - 24, height: size.height - HEADER - DETAILS - (choice ? ORDER : 0) - rows - 24 };
@@ -1206,7 +1215,7 @@ export default class Showcase extends View {
         cx.notify();
       })
       .child(h_flex().h(HEADER).flex_none().px(narrow ? 8 : 12).gap(2).items_center().border_b(1).border_color(t.border)
-        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(narrow ? "" : this.root ? baseName(this.root) || "/" : "Showcase"))
+        .child(div().id("project").flex_1().min_w(0).truncate().text_color(t.muted).when(Boolean(project && this.root), el => el.tooltip(folded(this.root!))).child(project))
         .child(h_flex().id("filters").flex_initial().min_w(0).gap(2).overflow_x_scroll()
           .children((["all", ...KINDS.map(k => k.id).filter(id => id === this.filter || have.has(id))] as Filter[])
             .map(id => this.button(`filter-${id}`, words[id], t, cx => { this.filter = id; this.endAll(); this.settle(cx); }, this.filter === id, pad))))

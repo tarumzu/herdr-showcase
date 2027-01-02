@@ -38,6 +38,32 @@ test("the newest file is shown, and a new one takes its place", async () => {
   await app.lists(">two.png", "one.png");
 });
 
+test("a name that may be cut short is there in full where the pointer rests on it", async () => {
+  const long = "com.example.game.MessageWindowKt.LongMessagePreview.component_W411dp_ja_WITH_BACKGROUND.png";
+  const full = "com.example.game.MessageWindowKt.LongMessagePreview.\ncomponent_W411dp_ja_WITH_BACKGROUND.png";
+  const app = await pictures("one.png", "two.png", `out/shots/${long}`), slashed = (path: string) => path.replaceAll("\\", "/");
+  const says = (id: string) => app.find(id).calls.tooltip?.[0] as string | undefined, row = (file: string) => says(`row-${slashed(file)}`);
+  assert.equal(row(join(app.project, "one.png")), "one.png");
+  assert.equal(row(join(app.project, "out/shots", long)), `${full}\nout/shots`);
+  assert.equal(says("name"), `${full}\nout/shots`);
+  assert.equal(says("project")?.replaceAll("\n", ""), slashed(app.project));
+  const elsewhere = join(app.dir, "elsewhere");
+  await ask(app, write(join(elsewhere, "given.png"), png(80, 40)));
+  await app.until(() => says("name")?.startsWith("given.png\n"));
+  assert.equal(says("name")?.replaceAll("\n", ""), `given.png${slashed(elsewhere)}`);
+  // Compared pictures have theirs above them.
+  await app.until(() => app.has("compare"));
+  await app.click("compare");
+  await app.click(`tick-${slashed(join(app.project, "out/shots", long))}`);
+  await app.until(() => captions(app).length === 2);
+  assert.deepEqual(app.preview.all().filter(e => e.calls.h?.[0] === 20).map(e => e.calls.tooltip?.[0]), [full, "given.png"]);
+  // In a narrow pane the project isn't named.
+  app.screen.on.on_size_change!({ width: 320, height: 700 }, app.cx);
+  await app.drawn();
+  assert.equal(app.find("project").text, "");
+  assert.equal(says("project"), undefined);
+});
+
 test("a file that is made while the folder is looked at isn't missed", async () => {
   const app = new App();
   app.make("one.png", png(40, 20), 60);

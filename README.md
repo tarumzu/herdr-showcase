@@ -247,7 +247,8 @@ Press `Ctrl+Shift+P` (`Cmd+Shift+P` on macOS), type `showcase`, and choose one:
 
 <img src="screenshots/compare.png" width="420" alt="Three versions of a picture side by side, and the list where each has a box to tick">
 
-You can drop a file on Showcase to see it, and drag one from the list into a terminal.
+You can drop a file on Showcase to see it, and drag one from the list into a terminal. Rest the pointer on a name to
+see all of it, with its folder.
 
 - **To agent** puts the file into your agent's input, so that you can go on with what should change. After a picture
   comes its name, as Codex only knows a copy: `[Image #1] (art/harbor.png)`. It isn't sent until you press `Enter`.
