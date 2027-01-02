@@ -76,6 +76,11 @@ be previewed, and a program that has to be installed first.
 - **Clicks:** a row shows that file. A picture or page switches between fitted and actual size. A video opens in the default app. The waveform seeks. The
   seek bar moves the position when it is let go, the volume bar is heard at once. Dragged to nothing it mutes, and
   the speaker brings back the volume from before.
+- **Resting the pointer** on a row or on the name in the details shows all of the name, which may be cut short, in
+  Herdr's `tooltip`. Below it is the folder, from the project on, or the whole path if the file is elsewhere. On a
+  caption it shows all of that, and on the project's name the path. This label doesn't wrap: break what is long into
+  lines of 60 letters, or 36 if some are as wide as those of Japanese, after a `/`, `.`, `_`, `-` or space if there is
+  one in the second half.
 - **Keys:** up/down or k/j step through the list. Space plays or pauses a sound, opens a video, or
   switches between fitted and actual size. Left/right move 5 seconds in a sound, one page in a PDF or one
   version of a picture. Minus and plus change the volume by 10, or zoom a picture. M mutes, or is Mark for a picture, 0 fits the picture,

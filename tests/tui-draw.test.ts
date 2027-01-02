@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { stripVTControlCharacters as plain } from "node:util";
 import type { Item, Kind, Look, Shown } from "../herdr-app/src/common.ts";
-import { FITTED, captions, WORDS, edges, findVersions, laid, moved, named, nextScale, partner, pointIn, showVersion, tiled, typed, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, zoomed } from "../herdr-app/src/common.ts";
+import { FITTED, captions, WORDS, edges, findVersions, folded, laid, moved, named, nextScale, partner, pointIn, showVersion, tiled, typed, versionShown, versionsOf, volumeAt, volumeFrom, volumeStep, volumeText, zoomed } from "../herdr-app/src/common.ts";
 import type { View } from "../herdr-tui/draw.ts";
 import { blocks, clean, cut, frame, kitty, read as parse, slider, waveform, width, wrap } from "../herdr-tui/draw.ts";
 import { REPO, WINDOWS, folder, read, sh, write } from "./helpers.ts";
@@ -251,6 +251,21 @@ test("pictures that are compared get as large as they can, and names that tell t
   assert.deepEqual(name({ path: "/p/x/a.png" }, { path: "/p/y/a.png" }), ["x/a.png", "y/a.png"]);
   assert.deepEqual(name({ path: "/p/v1/out/a.png" }, { path: "/p/v2/out/a.png" }, { path: "/p/b.png" }), ["v1/out/a.png", "v2/out/a.png", "b.png"]);
   assert.deepEqual(name({ path: "/p/a.png", version: old }, { path: "/p/a.png" }, { path: "/p/b.png" }), ["a.png · Version 1", "a.png · Now", "b.png"]);
+});
+
+test("a long name is broken into lines where it is shown in full, and nothing of it is lost", () => {
+  const lines = (text: string) => { const out = folded(text); assert.equal(out.replaceAll("\n", ""), text.replaceAll("\n", "")); return out.split("\n"); };
+  const n = (times: number, text = "x") => text.repeat(times);
+  assert.deepEqual(lines(`${n(20)}-${n(35)}.png`), [`${n(20)}-${n(35)}.png`]); // it just fits
+  assert.deepEqual(lines("com.example.game.MessageWindowKt.LongMessagePreview.component_W411dp_ja_WITH_BACKGROUND_COLOR_4279242776_reference.webp"),
+    ["com.example.game.MessageWindowKt.LongMessagePreview.", "component_W411dp_ja_WITH_BACKGROUND_COLOR_4279242776_", "reference.webp"]);
+  assert.deepEqual(lines(`a_${n(100)}`), [`a_${n(58)}`, n(42)]); // no line is left almost empty
+  assert.deepEqual(lines("スクリーンショット 2027-01-02 19.33.00.png"), ["スクリーンショット 2027-01-02 19.33.00.png"]);
+  assert.deepEqual(lines(n(50, "船")), [n(36, "船"), n(14, "船")]); // these are twice as wide
+  assert.deepEqual(lines(`船${n(40, "か\u3099")}`).map(line => line.length), [35, 36, 10]); // a mark stays with its letter
+  lines(`か${n(90, "\u3099")}`);
+  lines("two\nlines 🐶.png");
+  assert.equal(folded(""), "");
 });
 
 test("the earlier versions of all files are asked for at once", async () => {
